@@ -138,7 +138,10 @@ def test_prefix_cache_groups():
 def test_bounds_and_throughput():
     b = ch.lower_bounds(100.0, 8000.0, 100, 2000, 2, 20.0, [30.0, 45.0])
     assert b["simulations_s"] == 80.0 and b["model_s"] == 50.0 and b["longest_agent_chain_s"] == 45.0
-    assert b["binding"] == "simulations_s" and b["wall_over_bound"] == 1.25
+    assert b["binding"] == "simulations_s" and b["wall_over_bound"] == 1.25 and b["over_wall"] == []
+    # a rate too low puts the model's bound above the wall: it does not bind
+    b = ch.lower_bounds(100.0, 8000.0, 100, 2000, 2, 5.0, [30.0])
+    assert b["model_s"] == 200.0 and b["over_wall"] == ["model_s"] and b["binding"] == "simulations_s"
     t = ch.throughput_over_time(0.0, 10.0, 5.0, [1, 2, 9], [0.5, 6, 7, 8], [11.0])
     assert t["agents_done_per_s"] == [0.4, 0.2] and t["model_calls_per_s"] == [0.2, 0.6]
     assert t["simulations_per_s"] == [0.0, 0.2]  # a late one counts in the last bin

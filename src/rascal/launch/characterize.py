@@ -311,19 +311,26 @@ def working_set(agents: int, replicas: int, calls: dict, kv_tokens: int | None, 
 
 def lower_bounds(wall: float, sim_core_s: float, workers: int, model_calls: int, replicas: int,
                  replica_rate: float | None, chains: list[float]) -> dict:  # fmt: skip
-    """Time to solution's lower bounds, and which binds."""
+    """Time to solution's lower bounds, and which binds.
+
+    The model's bound takes the fleet's rate as given (`replica_rate`, measured apart); a bound above
+    the wall time means that rate underestimates what the replicas served in this run, so it is
+    listed in `over_wall` and does not bind.
+    """
     bounds = {
         "simulations_s": round(sim_core_s / workers, 1) if workers else None,
         "model_s": round(model_calls / (replicas * replica_rate), 1) if replica_rate and replicas else None,
         "longest_agent_chain_s": round(max(chains), 1) if chains else None,
     }
     known = {k: v for k, v in bounds.items() if v}
-    binding = max(known, key=known.get) if known else None
+    valid = {k: v for k, v in known.items() if v <= wall}
+    binding = max(valid, key=valid.get) if valid else None
     return {
         **bounds,
         "replica_rate_calls_per_s": replica_rate,
         "binding": binding,
-        "wall_over_bound": round(wall / known[binding], 3) if binding else None,
+        "wall_over_bound": round(wall / valid[binding], 3) if binding else None,
+        "over_wall": sorted(k for k in known if k not in valid),
     }
 
 
@@ -331,8 +338,9 @@ def bottleneck(wall: float, compute: list[dict], hosts: list[dict], vllm: dict |
     """What ran out first: each resource's pressure (0 to 1), and the most pressed.
 
     - workers: their busy share of the wall time;
-    - model servers: the most of the share of time requests waited at a server, the KV cache's use
-      (p90), and the model bound over the wall time;
+    - model servers: the most of the share of time requests waited at a server and the KV cache's
+      use by running requests (p90), as the servers report them; the model bound over the wall time
+      is evidence only, since it rests on a rate measured apart;
     - admission: the share of time a replica's admission queue held a request (the busiest);
     - agent processes: their CPU, in cores (the busiest), with the loop lag as evidence.
     """
@@ -350,7 +358,7 @@ def bottleneck(wall: float, compute: list[dict], hosts: list[dict], vllm: dict |
         kv = [(v.get("kv_cache_usage") or {}).get("p90") or 0 for v in vllm.values()]
         model_bound = (bounds.get("model_s") or 0) / wall if wall else 0
         pressure["model_servers"] = {
-            "pressure": round(max(max(waiting, default=0), max(kv, default=0), model_bound), 3),
+            "pressure": round(max(max(waiting, default=0), max(kv, default=0)), 3),
             "waiting_share_max": max(waiting, default=None),
             "kv_cache_usage_p90_max": max(kv, default=None),
             "model_bound_over_wall": round(model_bound, 3),
