@@ -427,12 +427,12 @@ def summarize(cfg, runtime, timeline, t_go, t_done, hosts, service, verification
         "tool_calls_parse": deviations.get("invalid_tool_call", 0) == 0
         and deviations.get("unparsed_tool_call_text", 0) == 0,
         "suspensions_resume_from_store": (suspensions == resumes == from_store)
-        and (suspensions > 0 or not bench.suspend),
+        and (suspensions > 0 or bench.suspend_fraction == 0),
         "mcp_calls_return_through_service": (
             _sum(clients, "sent") == _sum(clients, "answered")
             and _sum(clients, "errors") == 0
             and sum(service["ok"].values()) == service["unique"]
-            and all(r["lookups"] >= 1 for r in rows)
+            and all(r["lookups"] >= bench.lookup_calls for r in rows)
         ),
         "tensors_to_store_and_back": (
             sims == int(_sum(computes, "submitted"))
@@ -484,6 +484,8 @@ def summarize(cfg, runtime, timeline, t_go, t_done, hosts, service, verification
             "suspensions": suspensions,
             "resumes_from_store": from_store,
             "agents_with_simulations": agents_with_sims,
+            # what an agent that follows the workflow would ask for, given the simulations it ran
+            "model_calls_scripted": sum(bench.model_calls_per_agent(len(r["sims"])) for r in rows),
             "model_admission_wait_s": percentiles(waits),
             "model_service_s": percentiles(services),
             "prompt_tokens": int(_sum(fleets, "prompt_tokens")),

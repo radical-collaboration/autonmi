@@ -20,6 +20,7 @@ from langchain_core.outputs import ChatGeneration, ChatResult
 from pydantic import ConfigDict
 
 from rascal.config import Benchmark
+from rascal.workflow import physics
 
 CID = re.compile(r"mat-\d{6}")
 
@@ -60,6 +61,9 @@ class WorkflowStub(BaseChatModel):
             return None
         if len(lookups) < bench.lookup_calls:
             return "lookup_reference", {"material": cid}
+        start = physics.reference(physics.candidate(physics.index_of(cid), bench), bench)
+        if not results:  # no look-ups asked for: start from the conditions in the task
+            return "simulate", {"temperature": start[0], "doping": start[1]}
         last = results[-1]
         data = _data(last)
         if last.name == "lookup_reference":
@@ -70,12 +74,7 @@ class WorkflowStub(BaseChatModel):
             return "simulate", {"temperature": data["next"]["temperature"], "doping": data["next"]["doping"]}
         good = [a for a in analyses if "score" in a]
         if not good:
-            ref = lookups[-1]
-            return "report", {
-                "temperature": ref["synthesis_temperature_k"],
-                "doping": ref["dopant_fraction"],
-                "score": 0.0,
-            }
+            return "report", {"temperature": start[0], "doping": start[1], "score": 0.0}
         best = max(good, key=lambda a: a["score"])
         return "report", {"temperature": best["temperature"], "doping": best["doping"], "score": best["score"]}
 

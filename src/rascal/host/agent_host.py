@@ -84,7 +84,7 @@ class AgentHost:
         self.session, self.backend = await make_session(self.cfg.compute, self.cfg.workers)
         self.compute = Compute(self.session, self.cfg.store_spec, self.bench, backend_workers(self.backend))
         self.fleet = make_fleet(self.cfg.model, self.states, self.bench)
-        self.graph = build_graph(self.fleet, make_tools(self), self.saver, self.bench.suspend)
+        self.graph = build_graph(self.fleet, make_tools(self), self.saver, self.bench)
         self.system = system_prompt(self.bench)
         self.startup_s = time.perf_counter() - t0
 
@@ -102,7 +102,9 @@ class AgentHost:
         self.states.enter(cid, HOST)
         self.started += 1
         config = {"configurable": {"thread_id": cid}, "recursion_limit": 100}
-        inp: dict | None = {"messages": [SystemMessage(self.system), HumanMessage(task_message(self.candidates[cid]))]}
+        inp: dict | None = {
+            "messages": [SystemMessage(self.system), HumanMessage(task_message(self.candidates[cid], self.bench))]
+        }
         try:
             while True:
                 out = await self.graph.ainvoke(inp, config, durability="exit")

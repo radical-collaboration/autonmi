@@ -17,10 +17,14 @@ from rascal.launch.campaign import LaunchConfig, run
 from rascal.workflow import physics
 
 
-def campaign(tmp_path, runtime: str, agents: int, **bench) -> dict:
-    b = Benchmark(
+def bench_for(agents: int, **bench) -> Benchmark:
+    return Benchmark(
         agents=agents, sim_median_s=bench.pop("sim_median_s", 0.02), sim_burn=bench.pop("sim_burn", False), **bench
     )
+
+
+def campaign(tmp_path, runtime: str, agents: int, **bench) -> dict:
+    b = bench_for(agents, **bench)
     cfg = LaunchConfig(
         run_id="test", run_dir=str(tmp_path / "run"), runtime=runtime, bench=b, model=ModelConfig(kind="stub", stub_replicas=2),
         processes=2, workers=8 if runtime == "local" else 4, managers=2, manager_gib=1.0, start_batch=25, start_interval_s=0.05,
@@ -32,6 +36,7 @@ def campaign(tmp_path, runtime: str, agents: int, **bench) -> dict:
 def check(summary: dict, agents: int, bench: Benchmark) -> None:
     assert summary["checks"] == {k: True for k in summary["checks"]}, summary["checks"]
     assert summary["ok"]
+    assert Benchmark.from_dict(summary["params"]["benchmark"]) == bench  # the parameters, recorded
     v = summary["verification"]
     assert v["verified"] == agents, v
     expected = {}
@@ -42,10 +47,21 @@ def check(summary: dict, agents: int, bench: Benchmark) -> None:
     r = summary["results"]
     assert r["simulations"] == sum(n * c for n, c in expected.items())
     # lookup, then (simulate, analyze) per simulation, then report and the final answer
-    assert r["model_calls"] == sum((2 * n + 3) * c for n, c in expected.items())
-    assert r["suspensions"] == r["simulations"] == r["resumes_from_store"]
+    assert (
+        r["model_calls"]
+        == r["model_calls_scripted"]
+        == sum(bench.model_calls_per_agent(n) * c for n, c in expected.items())
+    )
+    suspended = sum(
+        physics.suspends(physics.cid_of(i), k, bench)
+        for i in range(agents)
+        for k in range(1, physics.expected_sims(physics.candidate(i, bench), bench) + 1)
+    )
+    assert r["suspensions"] == r["resumes_from_store"] == suspended
     assert r["deviations"] == {}
-    assert summary["toolservice"]["ok"] == {"lookup_reference": agents}
+    assert summary["toolservice"]["ok"] == (
+        {"lookup_reference": agents * bench.lookup_calls} if bench.lookup_calls else {}
+    )
     assert len(summary["ranking_top10"]) == min(10, agents)
     states = summary["agent_states_over_time"]
     assert set(states) >= {"t_s", "working", "waiting", "model_request"}
@@ -55,14 +71,28 @@ def check(summary: dict, agents: int, bench: Benchmark) -> None:
 def test_local_campaign(tmp_path):
     agents = 100
     summary = campaign(tmp_path, "local", agents)
-    check(summary, agents, Benchmark(agents=agents))
+    check(summary, agents, bench_for(agents))
     assert json.loads((tmp_path / "run" / "summary.json").read_text())["ok"]
 
 
-def test_local_campaign_without_suspension(tmp_path):
-    summary = campaign(tmp_path, "local", 20, suspend=False)
-    assert summary["ok"], summary["checks"]
-    assert summary["results"]["suspensions"] == 0
+@pytest.mark.parametrize(
+    "shape",
+    [
+        # no suspension: agents wait for their simulations in memory
+        {"suspend_fraction": 0.0},
+        # another shape of the benchmark: four simulations each, two MCP calls, uniform durations,
+        # suspending before half of the simulations
+        {"sims_per_agent": 4, "lookup_calls": 2, "suspend_fraction": 0.5, "sim_distribution": "uniform",
+         "sim_range_s": (0.01, 0.04), "mcp_latency_ms": (1.0, 2.0)},
+        # no MCP call (the task gives the starting conditions) and one simulation each
+        {"sims_per_agent": 1, "lookup_calls": 0},
+    ],
+    ids=["no-suspension", "four-sims-two-lookups-half-suspend", "one-sim-no-lookup"],
+)  # fmt: skip
+def test_local_campaign_shapes(tmp_path, shape):
+    agents = 40
+    summary = campaign(tmp_path, "local", agents, **dict(shape))
+    check(summary, agents, bench_for(agents, **dict(shape)))
 
 
 @pytest.mark.dragon
@@ -72,4 +102,4 @@ def test_local_campaign_without_suspension(tmp_path):
 def test_dragon_campaign(tmp_path):
     agents = int(os.environ.get("RASCAL_DRAGON_AGENTS", "100"))
     summary = campaign(tmp_path, "dragon", agents, sim_median_s=0.5, sim_burn=True)
-    check(summary, agents, Benchmark(agents=agents))
+    check(summary, agents, bench_for(agents, sim_median_s=0.5, sim_burn=True))

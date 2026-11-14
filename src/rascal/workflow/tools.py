@@ -98,8 +98,9 @@ def make_tools(ctx) -> list:
             return json.dumps({"error": f"no result under {result_key!r}: {exc}"})
         c = ctx.candidates[cid]
         temperature, doping = round(float(tensor[0]), 3), round(float(tensor[1]), 5)
-        s = float(tensor[2:].max())
-        done = physics.converged(c, s, bench)
+        s = float(tensor[2:].max())  # the score, read from the simulation's result
+        n = 1 + [k for _, _, k in rec.sims].index(result_key)  # which of the agent's simulations
+        _, done, nxt = physics.analysis(c, temperature, doping, n, bench)
         out = {
             "result_key": result_key,
             "temperature": temperature,
@@ -107,9 +108,8 @@ def make_tools(ctx) -> list:
             "score": round(s, 4),
             "converged": done,
         }
-        if not done:
-            t_next, d_next = physics.next_point(c, temperature, doping, bench)
-            out["next"] = {"temperature": t_next, "doping": d_next}
+        if nxt is not None:
+            out["next"] = {"temperature": nxt[0], "doping": nxt[1]}
         rec.analyses += 1
         rec.tool_s["analyze"] += time.perf_counter() - t
         return json.dumps(out)

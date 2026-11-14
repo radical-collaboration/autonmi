@@ -35,14 +35,21 @@ def parse(argv: list[str] | None = None) -> LaunchConfig:
     p.add_argument("--workers", type=int, default=None, help="RHAPSODY pool workers per agent process")
     p.add_argument("--seed", type=int, default=d.seed)
     p.add_argument("--max-sims", type=int, default=d.max_sims)
+    p.add_argument("--sims-per-agent", type=int, default=d.sims_per_agent, help="0: the physics decides (2-3)")
     p.add_argument("--lookup-calls", type=int, default=d.lookup_calls)
-    p.add_argument("--sim-distribution", choices=["lognormal", "fixed"], default=d.sim_distribution)
+    p.add_argument("--sim-distribution", choices=["lognormal", "fixed", "uniform"], default=d.sim_distribution)
     p.add_argument("--sim-median", type=float, default=d.sim_median_s, help="seconds")
     p.add_argument("--sim-sigma", type=float, default=d.sim_sigma)
+    p.add_argument("--sim-range", type=float, nargs=2, default=d.sim_range_s, help="seconds, for uniform")
     p.add_argument("--sim-out-elems", type=int, default=d.sim_out_elems)
     p.add_argument("--no-burn", dest="burn", action="store_false", help="simulations sleep instead of spinning a CPU")
     p.add_argument("--mcp-latency-ms", type=float, nargs=2, default=d.mcp_latency_ms)
-    p.add_argument("--no-suspend", dest="suspend", action="store_false")
+    p.add_argument(
+        "--suspend-fraction", type=float, default=d.suspend_fraction, help="share of simulations agents suspend before"
+    )
+    p.add_argument(
+        "--no-suspend", dest="suspend_fraction", action="store_const", const=0.0, help="--suspend-fraction 0"
+    )
     p.add_argument("--agents-per-process", type=int, default=d.agents_per_process)
     p.add_argument("--model", choices=["stub", "openai"], default="stub")
     p.add_argument("--endpoints", default="", help="comma-separated vLLM base URLs")
@@ -68,10 +75,10 @@ def parse(argv: list[str] | None = None) -> LaunchConfig:
     p.add_argument("--label", default="")
     a = p.parse_args(argv)
     bench = Benchmark(
-        agents=a.agents, seed=a.seed, max_sims=a.max_sims, lookup_calls=a.lookup_calls,
-        sim_distribution=a.sim_distribution, sim_median_s=a.sim_median, sim_sigma=a.sim_sigma,
+        agents=a.agents, seed=a.seed, max_sims=a.max_sims, sims_per_agent=a.sims_per_agent, lookup_calls=a.lookup_calls,
+        sim_distribution=a.sim_distribution, sim_median_s=a.sim_median, sim_sigma=a.sim_sigma, sim_range_s=tuple(a.sim_range),
         sim_out_elems=a.sim_out_elems, sim_burn=a.burn, mcp_latency_ms=tuple(a.mcp_latency_ms),
-        suspend=a.suspend, agents_per_process=a.agents_per_process,
+        suspend_fraction=a.suspend_fraction, agents_per_process=a.agents_per_process,
     )  # fmt: skip
     model = ModelConfig(
         kind=a.model, endpoints=[u for u in a.endpoints.split(",") if u], name=a.model_name,

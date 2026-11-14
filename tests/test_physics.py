@@ -64,7 +64,55 @@ def test_simulation_durations_are_lognormal_and_seeded():
 
 def test_lookup_gives_the_reference_conditions():
     c = physics.candidate(11, B)
-    ref = physics.lookup(c)
+    ref = physics.lookup(c, B)
     assert ref["material"] == c.cid
     assert ref["synthesis_temperature_k"] == round(c.t_ref, 1)
     assert 5.0 <= physics.mcp_latency_ms(c.cid, 0, B) <= 50.0
+
+
+def test_a_fixed_number_of_simulations():
+    for k in (1, 2, 3, 4):
+        b = Benchmark(agents=500, sims_per_agent=k)
+        for i in range(200):
+            c = physics.candidate(i, b)
+            assert physics.expected_sims(c, b) == k
+            t, d = physics.reference(c, b)
+            for n in range(1, k + 1):
+                s, done, nxt = physics.analysis(c, t, d, n, b)
+                assert done == (n == k)
+                if not done:
+                    t, d = nxt
+            assert physics.verifies(c, t, d, b)  # the k-th simulation is at the optimum
+
+
+def test_uniform_durations_stay_in_range():
+    b = Benchmark(sim_distribution="uniform", sim_range_s=(30.0, 300.0))
+    xs = [physics.sim_seconds(physics.candidate(i, b), 800.0, 0.1, b) for i in range(2000)]
+    assert 30.0 <= min(xs) and max(xs) <= 300.0
+    assert 150 < sum(xs) / len(xs) < 180
+    assert b.sim_mean_s == 165.0
+
+
+def test_suspension_frequency():
+    assert all(physics.suspends("mat-000001", n, Benchmark()) for n in range(1, 5))
+    assert not any(physics.suspends("mat-000001", n, Benchmark(suspend_fraction=0.0)) for n in range(1, 5))
+    b = Benchmark(suspend_fraction=0.3)
+    share = sum(physics.suspends(physics.cid_of(i), n, b) for i in range(2000) for n in (1, 2)) / 4000
+    assert 0.27 < share < 0.33
+    assert physics.suspends("mat-000007", 2, b) == physics.suspends("mat-000007", 2, b)
+
+
+def test_model_calls_follow_the_tool_calls():
+    assert Benchmark().model_calls_per_agent(3) == 9  # lookup, 3 x (simulate, analyze), report, answer
+    assert Benchmark(lookup_calls=0).model_calls_per_agent(1) == 4
+
+
+def test_invalid_parameters_are_refused():
+    for bad in (
+        {"sims_per_agent": 5},
+        {"suspend_fraction": 1.5},
+        {"sim_distribution": "pareto"},
+        {"sim_range_s": (5.0, 1.0)},
+    ):
+        with pytest.raises(ValueError):
+            Benchmark(**bad)

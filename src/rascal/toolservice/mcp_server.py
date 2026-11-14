@@ -36,7 +36,7 @@ def make_server(bench: Benchmark) -> MCPServer:
             raise ValueError(f"unknown material {material!r}")
         c = physics.candidate(index, bench)
         await asyncio.sleep(physics.mcp_latency_ms(c.cid, 0, bench) / 1000)
-        return {**physics.lookup(c), "served_s": round(time.time() - t_start, 4)}
+        return {**physics.lookup(c, bench), "served_s": round(time.time() - t_start, 4)}
 
     return server
 

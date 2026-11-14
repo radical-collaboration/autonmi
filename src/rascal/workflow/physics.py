@@ -85,14 +85,57 @@ def next_point(c: Candidate, temperature: float, doping: float, bench: Benchmark
     return round(t, 1), round(d, 4)
 
 
+def optimum(c: Candidate) -> tuple[float, float]:
+    return round(c.t_opt, 1), round(c.d_opt, 4)
+
+
+def analysis(
+    c: Candidate, temperature: float, doping: float, n: int, bench: Benchmark
+) -> tuple[float, bool, tuple | None]:
+    """The analysis of the agent's `n`-th simulation (from 1): `(score, converged, next point or None)`.
+
+    With `bench.sims_per_agent` 0, an agent has converged once its score is within `converge_tol` of
+    the best, and the next point is `contraction` times as far from the optimum. With
+    `sims_per_agent` k, it has converged at its k-th simulation, and the (k-1)-th analysis points at
+    the optimum.
+    """
+    s = score(c, temperature, doping)
+    k = bench.sims_per_agent
+    if k:
+        done = n >= k
+        nxt = None if done else (optimum(c) if n == k - 1 else next_point(c, temperature, doping, bench))
+    else:
+        done = converged(c, s, bench)
+        nxt = None if done else next_point(c, temperature, doping, bench)
+    return s, done, nxt
+
+
+def reference(c: Candidate, bench: Benchmark) -> tuple[float, float]:
+    """The reference conditions an agent starts from: the optimum when one simulation must do."""
+    if bench.sims_per_agent == 1:
+        return optimum(c)
+    return round(c.t_ref, 1), round(c.d_ref, 4)
+
+
 def expected_sims(c: Candidate, bench: Benchmark) -> int:
     """Simulations an agent that follows every analysis runs: from the reference until it converges."""
-    t, d = round(c.t_ref, 1), round(c.d_ref, 4)
+    t, d = reference(c, bench)
     for n in range(1, bench.max_sims + 1):
-        if converged(c, score(c, t, d), bench):
+        _, done, nxt = analysis(c, t, d, n, bench)
+        if done:
             return n
-        t, d = next_point(c, t, d, bench)
+        t, d = nxt
     return bench.max_sims
+
+
+def suspends(cid: str, n: int, bench: Benchmark) -> bool:
+    """Whether the agent suspends before its `n`-th simulation: a seeded draw of `suspend_fraction`."""
+    f = bench.suspend_fraction
+    if f >= 1.0:
+        return True
+    if f <= 0.0:
+        return False
+    return random.Random(f"rascal-suspend/{bench.seed}/{cid}/{n}").random() < f
 
 
 def verifies(c: Candidate, temperature: float, doping: float, bench: Benchmark) -> bool:
@@ -104,6 +147,8 @@ def sim_seconds(c: Candidate, temperature: float, doping: float, bench: Benchmar
     if bench.sim_distribution == "fixed":
         return bench.sim_median_s
     r = random.Random(f"rascal-sim/{bench.seed}/{c.cid}/{temperature:.3f}/{doping:.5f}")
+    if bench.sim_distribution == "uniform":
+        return r.uniform(*bench.sim_range_s)
     return r.lognormvariate(math.log(bench.sim_median_s), bench.sim_sigma) if bench.sim_median_s > 0 else 0.0
 
 
@@ -120,15 +165,16 @@ def spectrum(c: Candidate, temperature: float, doping: float, n: int) -> list[fl
     return [temperature, doping, *ys]
 
 
-def lookup(c: Candidate) -> dict:
+def lookup(c: Candidate, bench: Benchmark) -> dict:
     """What the reference-data server knows about a candidate: a related compound's conditions."""
+    t, d = reference(c, bench)
     return {
         "material": c.cid,
         "reference_compound": f"{c.cid}-ref",
         "target_property": c.target,
-        "synthesis_temperature_k": round(c.t_ref, 1),
-        "dopant_fraction": round(c.d_ref, 4),
-        "figure_of_merit": round(score(c, round(c.t_ref, 1), round(c.d_ref, 4)), 4),
+        "synthesis_temperature_k": t,
+        "dopant_fraction": d,
+        "figure_of_merit": round(score(c, t, d), 4),
     }
 
 

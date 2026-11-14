@@ -13,34 +13,50 @@ from dataclasses import dataclass, field
 
 @dataclass(frozen=True)
 class Benchmark:
-    """What each agent does, and how much work that is.
+    """What each agent does, and how much work that is: the benchmark's parameters.
 
-    Simulations: `sim_median_s` and `sim_sigma` set a lognormal duration, drawn per simulation from
-    a seed of the candidate and the parameters, so a repeat asks for the same work.
+    Materials screening is the default setting. Every run records these in its summary.
+
+    Tool mix and calls. An agent following the workflow calls `lookup_reference` (MCP)
+    `lookup_calls` times, then `simulate` and `analyze` once per simulation, then `report`; each
+    tool call is one model call, plus the final answer. So model calls per agent are
+    `lookup_calls + 2 * simulations + 2` (`model_calls_per_agent`).
+
+    Simulations per agent. With `sims_per_agent` 0 the physics decides: an agent starts from its
+    reference conditions, at a seeded distance of `start_offset` widths from its candidate's
+    optimum in each parameter; each analysis points at a next point `contraction` times as far from
+    the optimum; the agent has converged when its score is within `converge_tol` of its
+    candidate's best. With the defaults that is 2 or 3 simulations. With `sims_per_agent` k (1 to
+    `max_sims`), every agent needs exactly k: the analyses say converged only at the k-th, and the
+    one before it points at the optimum. `verify_tol` is how close a report must come to the best.
+
+    Simulation durations, drawn per simulation from a seed of the candidate and the parameters,
+    so a repeat asks for the same work: `lognormal` (median `sim_median_s`, shape `sim_sigma`),
+    `fixed` (`sim_median_s`) or `uniform` (between the two values of `sim_range_s`).
     `sim_out_elems` float64 values go to the store per simulation.
 
-    Convergence: an agent starts from its reference conditions, at a seeded distance of
-    `start_offset` widths from its candidate's optimum in each parameter. Each analysis points at
-    a next point `contraction` times as far from the optimum. An agent has converged when its score
-    is within `converge_tol` of its candidate's best. With the defaults, agents converge after 2 or
-    3 simulations. `verify_tol` is how close a report must come to the best to verify.
+    Suspension. Before each simulation an agent suspends (checkpoint to the store, state dropped,
+    resumed from the store when the simulation ends) with probability `suspend_fraction`, drawn per
+    simulation from a seed; otherwise it waits for the simulation in memory.
     """
 
     agents: int = 100
     seed: int = 0
     # tools and their calls
     max_sims: int = 4
+    sims_per_agent: int = 0  # 0: the physics decides (2-3); k: exactly k per agent
     lookup_calls: int = 1  # MCP reference look-ups per agent
     # simulations
     sim_distribution: str = "lognormal"
     sim_median_s: float = 10.0
     sim_sigma: float = 0.5
+    sim_range_s: tuple[float, float] = (30.0, 300.0)  # the uniform distribution's bounds
     sim_out_elems: int = 1024
     sim_burn: bool = True  # spin a CPU for the duration; False sleeps (local runs, tests)
     # the MCP tool
     mcp_latency_ms: tuple[float, float] = (5.0, 50.0)
-    # suspension
-    suspend: bool = True  # suspend before every simulation, checkpoint, resume when it ends
+    # suspension: the share of simulations an agent suspends before
+    suspend_fraction: float = 1.0
     # convergence of the synthetic physics
     start_offset: tuple[float, float] = (0.3, 1.2)
     contraction: float = 0.2
@@ -52,8 +68,16 @@ class Benchmark:
     def __post_init__(self) -> None:
         if self.max_sims < 1:
             raise ValueError("max_sims must be at least 1")
-        if self.sim_distribution not in ("lognormal", "fixed"):
+        if not 0 <= self.sims_per_agent <= self.max_sims:
+            raise ValueError("sims_per_agent must be 0 (the physics decides) or 1 to max_sims")
+        if self.lookup_calls < 0:
+            raise ValueError("lookup_calls must be 0 or more")
+        if self.sim_distribution not in ("lognormal", "fixed", "uniform"):
             raise ValueError(f"unknown sim_distribution {self.sim_distribution!r}")
+        if self.sim_range_s[0] > self.sim_range_s[1] or self.sim_range_s[0] < 0:
+            raise ValueError("sim_range_s must be (low, high) with 0 <= low <= high")
+        if not 0.0 <= self.suspend_fraction <= 1.0:
+            raise ValueError("suspend_fraction must be in [0, 1]")
         if not 0 < self.contraction < 1:
             raise ValueError("contraction must be in (0, 1)")
 
@@ -61,7 +85,13 @@ class Benchmark:
     def sim_mean_s(self) -> float:
         if self.sim_distribution == "fixed":
             return self.sim_median_s
+        if self.sim_distribution == "uniform":
+            return sum(self.sim_range_s) / 2
         return self.sim_median_s * math.exp(self.sim_sigma**2 / 2)
+
+    def model_calls_per_agent(self, sims: int) -> int:
+        """Model calls of an agent that follows the workflow and runs `sims` simulations."""
+        return self.lookup_calls + 2 * sims + 2
 
     def asdict(self) -> dict:
         return dataclasses.asdict(self)
