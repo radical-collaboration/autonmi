@@ -40,11 +40,11 @@ records the parameters it used:
 | Package | What |
 |---|---|
 | `rascal.workflow` | the candidates and their physics, the four tools, the agent graph, the prompt, the stub model |
-| `rascal.fleet` | the model fleet's client: a `ChatOpenAI` per vLLM replica, stable routing by thread id, an admission cap per replica |
+| `rascal.fleet` | the model fleet's client: a `ChatOpenAI` per vLLM replica, stable routing by thread id, admission per replica in tokens of live context and in requests, shared by the agent processes |
 | `rascal.host` | an agent process: its share of agents in batches, the collector defaults, its own RHAPSODY session for simulations, suspend and resume |
 | `rascal.store` | RaDEX (or an in-process dictionary), and a LangGraph checkpointer on it |
 | `rascal.toolservice` | the tool service (MCP calls through a supervised client pool, fed over queues) and the reference-data MCP server |
-| `rascal.telemetry` | agents in each state over time (working, waiting, making a model request), loop lag, collector pauses, CPU and memory |
+| `rascal.telemetry` | agents in each state over time (working, waiting, making a model request), loop lag, collector pauses, CPU and memory; the model servers' own counters |
 | `rascal.launch` | `rascal-launch`: starts the store, the MCP server and the tool service, checks the model fleet, starts the agent processes, runs the campaign, verifies, ranks, writes `summary.json`, tears down |
 
 Everything but the model servers runs under one Dragon runtime. The model servers are vLLM's
@@ -66,7 +66,7 @@ the paths and Slurm settings. Then:
 
 ```bash
 jobs/submit test --cpus-per-task=32 --mem=64G --time=00:30:00          # the end-to-end test under Dragon, stub model
-jobs/submit model FLEET --cpus-per-task=8 --mem=64G --time=01:30:00    # vLLM on one GPU
+jobs/submit model FLEET --cpus-per-task=8 --mem=64G --time=01:30:00    # vLLM on one GPU (one server per GPU of --gres)
 jobs/submit campaign RUN FLEET --cpus-per-task=112 --mem=200G --time=01:00:00 -- \
     --agents 1000 --processes 2 --workers 50 --model openai --stop-file FLEET/stop
 ```
@@ -77,6 +77,30 @@ to `RUN/summary.json`; per-agent records, state counts and logs to `RUN/raw/`.
 
 Cluster names, paths and logs stay out of this repository: they belong in `jobs/local.env` and in
 the run directories.
+
+## Admission and characterization
+
+Each model replica admits requests while the tokens of live context in flight stay under
+`--cap-tokens` (220,000 by default: about where one 96 GB GPU's throughput peaks for Qwen3-8B
+conversations, before its prefix cache starts evicting contexts about to be reused) and the requests
+under `--cap` (1,024, vLLM's own limit). The caps hold per replica across all agent processes: each
+process gets an equal share. The model servers run with `--enable-prompt-tokens-details`, so each
+call records how much of its prompt was still in the replica's prefix cache.
+
+Every `summary.json` has a `characterization` section:
+
+- time to solution and its lower bounds: simulation core-seconds over workers, model calls over the
+  fleet's rate (give it with `--replica-rate`, calls/s per replica), the longest agent's own
+  simulations;
+- throughput over time (agents finished, model calls, simulations per second);
+- each agent's time split into model queue, model service, tool queue, tool run and host, with the
+  detail and the collector's pauses;
+- the model servers' counters over time (requests running and waiting, KV cache, prompt, computed and
+  generated tokens, prefix hits), sampled from vLLM's `/metrics`;
+- the admission gates over time;
+- the prefix cache per call: how often an agent's context was still cached after a simulation and
+  after a quick tool, what an evicted context cost, and how many agents' contexts a replica holds;
+- what ran out first.
 
 ## Tests
 
