@@ -410,6 +410,9 @@ def summarize(cfg, runtime, timeline, t_go, t_done, hosts, service, verification
     nudges = int(_sum(hosts, "nudges"))
     if nudges:
         deviations["ended_without_report"] = nudges
+    wrong_keys = int(_sum(hosts, "analyze_wrong_keys"))
+    if wrong_keys:
+        deviations["analyze_wrong_key"] = wrong_keys
     waits, services = [], []
     for i in range(cfg.processes):
         f = Path(cfg.run_dir) / "raw" / f"fleet-{i}.json"
@@ -433,7 +436,7 @@ def summarize(cfg, runtime, timeline, t_go, t_done, hosts, service, verification
         ),
         "tensors_to_store_and_back": (
             sims == int(_sum(computes, "submitted"))
-            and int(_sum(hosts, "analyze_misses")) == 0
+            and int(_sum(hosts, "store_misses")) == 0
             and all(r["analyses"] >= 1 for r in rows if r["sims"])
         ),
     }

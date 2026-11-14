@@ -84,12 +84,16 @@ def make_tools(ctx) -> list:
         cid = _thread(config)
         rec = ctx.records[cid]
         t = time.perf_counter()
+        written = {s[2] for s in rec.sims}  # the keys this agent's simulations returned
         try:
-            if not result_key.startswith(f"res/{cid}/"):
-                raise KeyError(f"{result_key} is not a result of {cid}")
+            if result_key not in written:
+                raise KeyError(f"{result_key} is not a result_key that simulate returned for {cid}")
             tensor = ctx.store.get_tensor(result_key)
         except KeyError as exc:
-            rec.analyze_misses += 1
+            if result_key in written:
+                rec.store_misses += 1  # written by a simulation, gone from the store: a system failure
+            else:
+                rec.wrong_keys.append(str(result_key)[:160])  # the model asked for a key it was never given
             rec.tool_s["analyze"] += time.perf_counter() - t
             return json.dumps({"error": f"no result under {result_key!r}: {exc}"})
         c = ctx.candidates[cid]

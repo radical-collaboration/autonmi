@@ -57,7 +57,8 @@ class AgentRecord:
     sim_wait_s: float = 0.0
     lookups: int = 0
     analyses: int = 0
-    analyze_misses: int = 0
+    store_misses: int = 0  # analyses of a key a simulation wrote that the store did not have
+    wrong_keys: list = field(default_factory=list)  # keys the model passed to analyze that no simulation returned
     sims: list = field(default_factory=list)  # (temperature, doping, result key)
     report: dict | None = None
     tool_s: dict = field(default_factory=lambda: defaultdict(float))
@@ -217,7 +218,9 @@ class AgentHost:
             "nudges": sum(r.nudges for r in recs),
             "lookups": sum(r.lookups for r in recs),
             "analyses": sum(r.analyses for r in recs),
-            "analyze_misses": sum(r.analyze_misses for r in recs),
+            "store_misses": sum(r.store_misses for r in recs),
+            "analyze_wrong_keys": sum(len(r.wrong_keys) for r in recs),
+            "wrong_key_examples": [(r.cid, k) for r in recs for k in r.wrong_keys][:5],
             "agent_lifetime_s": percentiles(lifetimes),
             "time_split_agent_s": {
                 "model_queue": round(model_wait, 1),
