@@ -81,8 +81,8 @@ the run directories.
 ## Admission and characterization
 
 Each model replica admits requests while the tokens of live context in flight stay under
-`--cap-tokens` (220,000 by default: about where one 96 GB GPU's throughput peaks for Qwen3-8B
-conversations, before its prefix cache starts evicting contexts about to be reused) and the requests
+`--cap-tokens` (235,000 by default: where one 96 GB GPU's throughput peaks for Qwen3-8B
+conversations, well before its prefix cache starts evicting contexts about to be reused) and the requests
 under `--cap` (1,024, vLLM's own limit). The caps hold per replica across all agent processes: each
 process gets an equal share. The model servers run with `--enable-prompt-tokens-details`, so each
 call records how much of its prompt was still in the replica's prefix cache.
