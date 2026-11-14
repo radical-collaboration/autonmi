@@ -61,7 +61,7 @@ class LogHistogram:
         for i, c in enumerate(self.counts):
             seen += c
             if seen >= rank and c:
-                return 10 ** (self.low_exp + (i + 1) / self.PER_DECADE)
+                return min(10 ** (self.low_exp + (i + 1) / self.PER_DECADE), self.max)
         return self.max
 
     def summary(self, scale: float = 1.0, digits: int = 4) -> dict:

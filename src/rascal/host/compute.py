@@ -144,7 +144,9 @@ class Compute:
             "submitted": self.submitted,
             "completed": self.completed,
             "failed": self.failed,
-            "repeats": self.repeats,
+            # A suspended agent's simulation is asked for twice by design: by the host as the agent
+            # suspends, and by the tool as it resumes. The second call submits nothing.
+            "repeat_calls": self.repeats,
             "refused_over_budget": self.refused,
             "running_max": self.running_max,
             "failures": self.failures,
