@@ -1,10 +1,10 @@
 #!/bin/bash
 # The model fleet's GPU job: one vLLM server (Qwen3-8B, spike part 2's G0 settings) on the job's GPU.
-# Writes into RUN_DIR: `endpoints` (the base URL, once healthy), `api-key` (readable by the owner
-# only), `gpu.csv` (nvidia-smi every second) and `vllm.log`. Ends when `RUN_DIR/stop` appears or
-# the server dies. Submit with `jobs/submit model RUN_DIR`.
+# Writes into FLEET_DIR: `endpoints` (the base URL, once healthy), `api-key` (readable by the owner
+# only), `gpu.csv` (nvidia-smi every second) and `vllm.log`. Ends when `FLEET_DIR/stop` appears or
+# the server dies. Submit with `jobs/submit model FLEET_DIR`.
 set -u
-run=${1:?run directory}
+run=${1:?fleet directory}
 # shellcheck source=/dev/null
 source "$RASCAL_REPO/jobs/env.sh"
 echo "model job $SLURM_JOB_ID on $(hostname -s), $(date -Is), commit $RASCAL_COMMIT"

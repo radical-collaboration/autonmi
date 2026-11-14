@@ -93,6 +93,8 @@ def main(argv: list[str] | None = None) -> int:
     if cfg.runtime == "dragon":
         import multiprocessing
 
+        import dragon  # noqa: F401 - registers Dragon's multiprocessing start method
+
         multiprocessing.set_start_method("dragon", force=True)
     print(f"[launch] run {cfg.run_id}: {cfg.bench.agents} agents, {cfg.processes} processes, {cfg.runtime}", flush=True)
     summary = asyncio.run(run(cfg))

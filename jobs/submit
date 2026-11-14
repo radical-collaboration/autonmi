@@ -1,9 +1,12 @@
 #!/bin/bash
 # Submit the demo's jobs with this cluster's settings, read from jobs/local.env (not committed).
 #
-#   jobs/submit model    RUN_DIR [sbatch options]                          the model servers' GPU job
-#   jobs/submit campaign RUN_DIR [sbatch options] -- [rascal-launch options] the campaign, under Dragon
-#   jobs/submit test     [sbatch options]                                  the end-to-end test under Dragon
+#   jobs/submit model    FLEET_DIR [sbatch options]                                 the model servers' GPU job
+#   jobs/submit campaign RUN_DIR FLEET_DIR [sbatch options] -- [rascal-launch options] a campaign, under Dragon
+#   jobs/submit test     [sbatch options]                                           the end-to-end test under Dragon
+#
+# One model job can serve several campaigns: it ends when FLEET_DIR/stop appears, which a campaign
+# writes only when given `--stop-file FLEET_DIR/stop`, or at its time limit.
 #
 # Give the job's size and place as sbatch options (--cpus-per-task, --mem, --time, -w, -J, -d).
 set -euo pipefail
@@ -15,19 +18,20 @@ what=${1:?model, campaign or test}
 shift
 case $what in
 model)
-	run=$(realpath -m "${1:?run directory}"); shift
-	mkdir -p "$run"
-	sbatch -A "$SLURM_ACCOUNT" -p "$SLURM_GPU_PARTITION" --gres="$SLURM_GPU_GRES" -o "$run/model-%j.out" "$@" \
-		"$RASCAL_REPO/jobs/model.sh" "$run"
+	fleet=$(realpath -m "${1:?fleet directory}"); shift
+	mkdir -p "$fleet"
+	sbatch -A "$SLURM_ACCOUNT" -p "$SLURM_GPU_PARTITION" --gres="$SLURM_GPU_GRES" -o "$fleet/model-%j.out" "$@" \
+		"$RASCAL_REPO/jobs/model.sh" "$fleet"
 	;;
 campaign)
 	run=$(realpath -m "${1:?run directory}"); shift
+	fleet=$(realpath -m "${1:?fleet directory}"); shift
 	mkdir -p "$run"
 	sb=()
 	while [ $# -gt 0 ] && [ "$1" != "--" ]; do sb+=("$1"); shift; done
 	[ $# -gt 0 ] && shift
 	sbatch -A "$SLURM_ACCOUNT" -p "$SLURM_CPU_PARTITION" -o "$run/campaign-%j.out" "${sb[@]}" \
-		"$RASCAL_REPO/jobs/campaign.sh" "$run" "$@"
+		"$RASCAL_REPO/jobs/campaign.sh" "$run" "$fleet" "$@"
 	;;
 test)
 	mkdir -p "$RASCAL_RUNS"

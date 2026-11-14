@@ -56,12 +56,14 @@ the paths and Slurm settings. Then:
 
 ```bash
 jobs/submit test --cpus-per-task=32 --mem=64G --time=00:30:00          # the end-to-end test under Dragon, stub model
-jobs/submit model RUN --cpus-per-task=8 --mem=64G --time=01:30:00      # vLLM on one GPU
-jobs/submit campaign RUN --cpus-per-task=112 --mem=200G --time=01:30:00 -- --agents 1000 --processes 2 --model openai
+jobs/submit model FLEET --cpus-per-task=8 --mem=64G --time=01:30:00    # vLLM on one GPU
+jobs/submit campaign RUN FLEET --cpus-per-task=112 --mem=200G --time=01:00:00 -- \
+    --agents 1000 --processes 2 --workers 50 --model openai --stop-file FLEET/stop
 ```
 
-The campaign waits for the model job's endpoint, and ends the model job when it is done. Results
-go to `RUN/summary.json`; per-agent records, state counts and logs to `RUN/raw/`.
+A campaign waits for the model job's endpoint. With `--stop-file FLEET/stop` it ends the model job
+when it is done; without, the model job serves the next campaign until its time limit. Results go
+to `RUN/summary.json`; per-agent records, state counts and logs to `RUN/raw/`.
 
 Cluster names, paths and logs stay out of this repository: they belong in `jobs/local.env` and in
 the run directories.
