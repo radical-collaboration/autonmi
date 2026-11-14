@@ -1,0 +1,503 @@
+"""The campaign: start the components in order, run the agents, verify, rank, report, tear down.
+
+Order: the store (RaDEX on a Dragon dictionary), the MCP reference-data server, the tool service,
+the model fleet (checked, not started: vLLM runs as a separate GPU job reached over HTTP), then the
+agent processes. Each component reports ready before the next starts. The agents start together on
+one signal; the campaign's wall time runs from that signal to the last agent process's report.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import platform
+import socket
+import subprocess
+import sys
+import time
+import urllib.request
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from rascal.config import Benchmark, HostConfig, ModelConfig
+from rascal.host.agent_host import host_main
+from rascal.launch.runtime import DragonRuntime, LocalRuntime
+from rascal.launch.verify import rank, read_reports, verify
+from rascal.store import open_store
+from rascal.telemetry import CATEGORY, STATE_NAMES, percentiles
+from rascal.toolservice.service import pack, service_main
+
+
+@dataclass
+class LaunchConfig:
+    run_id: str
+    run_dir: str
+    runtime: str = "local"  # local or dragon
+    bench: Benchmark = field(default_factory=Benchmark)
+    model: ModelConfig = field(default_factory=ModelConfig)
+    processes: int = 2
+    workers: int | None = None  # per agent process
+    managers: int = 4
+    manager_gib: float = 2.0
+    mcp_clients: int = 8
+    mcp_per_client: int = 16
+    start_batch: int = 100
+    start_interval_s: float = 0.5
+    endpoints_file: str | None = None  # written by the GPU job: one base URL per line
+    api_key_file: str | None = None
+    stop_file: str | None = None  # touched at the end, so the GPU job ends
+    gpu_log: str | None = None  # nvidia-smi samples written by the GPU job
+    model_wait_s: float = 1800.0
+    timeout_s: float = 7200.0
+    label: str = ""
+
+
+class ComponentFailed(RuntimeError):
+    pass
+
+
+class Control:
+    """Reads the control queue: `(kind, ...)` messages from the tool service and the agent processes."""
+
+    def __init__(self, q) -> None:
+        self.q = q
+        self.log: list[tuple] = []
+
+    async def expect(self, kind: str, count: int, timeout: float) -> list[tuple]:
+        import queue as _queue
+
+        got: list[tuple] = []
+        end = time.monotonic() + timeout
+        while len(got) < count:
+            left = end - time.monotonic()
+            if left <= 0:
+                raise TimeoutError(f"waited {timeout:.0f} s for {count} {kind!r}, got {len(got)}")
+            try:
+                msg = await asyncio.to_thread(self.q.get, True, min(left, 5.0))
+            except _queue.Empty:
+                continue
+            except Exception as exc:
+                if "Empty" in type(exc).__name__:
+                    continue
+                raise
+            self.log.append((msg[0], time.time()))
+            if msg[0].endswith("-failed"):
+                raise ComponentFailed(f"{msg[0]} {msg[1:]}"[:5000])
+            if msg[0] == kind:
+                got.append(msg)
+            else:
+                print(f"control: unexpected {msg[0]} while waiting for {kind}", flush=True)
+        return got
+
+
+def free_port() -> int:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def wait_port(port: int, timeout: float) -> None:
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        try:
+            with socket.create_connection(("127.0.0.1", port), timeout=1):
+                return
+        except OSError:
+            time.sleep(0.2)
+    raise TimeoutError(f"nothing listens on 127.0.0.1:{port} after {timeout} s")
+
+
+def http_get(url: str, timeout: float = 10.0, key: str | None = None) -> str:
+    req = urllib.request.Request(url, headers={"Authorization": f"Bearer {key}"} if key else {})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return r.read().decode()
+
+
+def vllm_counters(url: str, key: str | None) -> dict:
+    """vLLM's Prometheus counters and gauges, summed over labels."""
+    try:
+        text = http_get(url.rstrip("/") + "/metrics", key=key)
+    except Exception as exc:  # noqa: BLE001
+        return {"error": str(exc)[:200]}
+    out: dict[str, float] = {}
+    for line in text.splitlines():
+        if not line.startswith("vllm:"):
+            continue
+        name, _, value = line.rpartition(" ")
+        name = name.split("{", 1)[0]
+        if name.endswith(("_bucket", "_created")):
+            continue
+        try:
+            out[name] = out.get(name, 0.0) + float(value)
+        except ValueError:
+            pass
+    return out
+
+
+async def wait_models(cfg: LaunchConfig) -> dict:
+    """The fleet's endpoints, ready: read from the GPU job's file, then each `/health` answers 200."""
+    model = cfg.model
+    if model.kind != "openai":
+        return {"kind": model.kind}
+    end = time.monotonic() + cfg.model_wait_s
+    if not model.endpoints:
+        if not cfg.endpoints_file:
+            raise ValueError("an openai fleet needs endpoints or an endpoints file")
+        path = Path(cfg.endpoints_file)
+        while not (path.exists() and path.read_text().strip()):
+            if time.monotonic() > end:
+                raise TimeoutError(f"no endpoints file after {cfg.model_wait_s} s")
+            await asyncio.sleep(5)
+        model.endpoints = [line.strip() for line in path.read_text().splitlines() if line.strip()]
+    if cfg.api_key_file:
+        model.api_key = Path(cfg.api_key_file).read_text().strip()
+    info = {}
+    for url in model.endpoints:
+        t = time.monotonic()
+        while True:
+            try:
+                http_get(url.rstrip("/") + "/health", timeout=5)
+                break
+            except Exception:  # noqa: BLE001
+                if time.monotonic() > end:
+                    raise TimeoutError(f"{url} not healthy after {cfg.model_wait_s} s") from None
+                await asyncio.sleep(5)
+        try:
+            version = json.loads(http_get(url.rstrip("/") + "/version")).get("version")
+        except Exception:  # noqa: BLE001
+            version = None
+        info[url] = {"waited_s": round(time.monotonic() - t, 1), "vllm": version}
+    return info
+
+
+def gpu_summary(path: str | None, t0: float, t1: float) -> dict | None:
+    """From `nvidia-smi --query-gpu=timestamp,index,utilization.gpu,memory.used --format=csv,noheader,nounits -l 1`."""
+    if not path or not Path(path).exists():
+        return None
+    from datetime import datetime
+
+    util: dict[str, list[float]] = {}
+    mem: dict[str, list[float]] = {}
+    for line in Path(path).read_text().splitlines():
+        parts = [p.strip() for p in line.split(",")]
+        if len(parts) < 4:
+            continue
+        try:
+            ts = datetime.strptime(parts[0], "%Y/%m/%d %H:%M:%S.%f").timestamp()
+            gpu, u, m = parts[1], float(parts[2]), float(parts[3])
+        except ValueError:
+            continue
+        if t0 <= ts <= t1:
+            util.setdefault(gpu, []).append(u)
+            mem.setdefault(gpu, []).append(m)
+    return {
+        gpu: {
+            "samples": len(us),
+            "utilization_mean_percent": round(sum(us) / len(us), 1),
+            "utilization_p50_percent": sorted(us)[len(us) // 2],
+            "busy_share": round(sum(1 for u in us if u > 0) / len(us), 3),
+            "memory_used_max_mib": max(mem[gpu]),
+        }
+        for gpu, us in util.items()
+        if us
+    }
+
+
+def merged_states(raw_dir: Path, processes: int, t0: float, step: float = 5.0) -> dict:
+    """Agents in each state over time, summed over the agent processes, every `step` seconds."""
+    rows: dict[int, list[int]] = {}
+    for i in range(processes):
+        f = raw_dir / f"states-{i}.json"
+        if not f.exists():
+            continue
+        s = json.loads(f.read_text())
+        last: dict[int, list[int]] = {}
+        for k, t in enumerate(s["t"]):
+            last[int((t - t0) // step)] = [s[n][k] for n in STATE_NAMES]
+        for b, counts in last.items():
+            acc = rows.setdefault(b, [0] * len(STATE_NAMES))
+            for j, c in enumerate(counts):
+                acc[j] += c
+    out = {"t_s": [], **{n: [] for n in STATE_NAMES}}
+    for b in sorted(rows):
+        out["t_s"].append(b * step)
+        for j, n in enumerate(STATE_NAMES):
+            out[n].append(rows[b][j])
+    for cat in ("working", "waiting", "model_request"):
+        names = [n for n, c in CATEGORY.items() if c == cat]
+        out[cat] = [sum(out[n][k] for n in names) for k in range(len(out["t_s"]))]
+    return out
+
+
+def versions() -> dict:
+    from importlib import metadata
+
+    out = {"python": platform.python_version()}
+    for dist in ("langgraph", "langchain-core", "langchain-openai", "mcp", "rhapsody-py", "dragonhpc", "numpy"):
+        try:
+            out[dist] = metadata.version(dist)
+        except metadata.PackageNotFoundError:
+            pass
+    try:
+        import rhapsody
+
+        out["rhapsody_path"] = os.path.dirname(rhapsody.__file__)
+    except ImportError:
+        pass
+    try:
+        import radex
+
+        out["radex_path"] = os.path.dirname(radex.__file__)
+    except ImportError:
+        pass
+    out["rascal_commit"] = os.environ.get("RASCAL_COMMIT")
+    return out
+
+
+def _sum(dicts: list[dict], key: str) -> float:
+    return sum(d.get(key) or 0 for d in dicts)
+
+
+async def run(cfg: LaunchConfig) -> dict:
+    bench, model = cfg.bench, cfg.model
+    n, p = bench.agents, cfg.processes
+    if -(-n // p) > bench.agents_per_process:
+        raise ValueError(f"{n} agents over {p} processes is more than {bench.agents_per_process} per process")
+    run_dir = Path(cfg.run_dir)
+    raw_dir = run_dir / "raw"
+    raw_dir.mkdir(parents=True, exist_ok=True)
+    runtime = DragonRuntime(cfg.managers, cfg.manager_gib) if cfg.runtime == "dragon" else LocalRuntime()
+    timeline: dict[str, float] = {"launch": time.time()}
+    mcp_proc = None
+    summary: dict = {}
+    t_go = t_done = None
+    try:
+        # 1. the store
+        store_spec = await runtime.start_store()
+        store = open_store(store_spec)
+        timeline["store_ready"] = time.time()
+        print(f"[launch] store ready: {runtime.describe()}", flush=True)
+
+        # 2. the MCP server
+        port = free_port()
+        mcp_log = open(raw_dir / "mcp-server.log", "w")  # noqa: SIM115 - open for the run
+        mcp_proc = subprocess.Popen(
+            [
+                sys.executable,
+                "-m",
+                "rascal.toolservice.mcp_server",
+                "--port",
+                str(port),
+                "--bench",
+                json.dumps(bench.asdict()),
+            ],
+            stdout=mcp_log,
+            stderr=subprocess.STDOUT,
+        )
+        await asyncio.to_thread(wait_port, port, 60.0)
+        timeline["mcp_ready"] = time.time()
+        print(f"[launch] MCP server ready on port {port}", flush=True)
+
+        # 3. the tool service
+        req_q = runtime.queue(8192)
+        reply_qs = [runtime.queue(4096) for _ in range(p)]
+        ctrl_q = runtime.queue(256)
+        go_q = runtime.queue(p + 1)
+        control = Control(ctrl_q)
+        svc_cfg = {
+            "mcp_url": f"http://127.0.0.1:{port}/mcp",
+            "clients": cfg.mcp_clients,
+            "per_client": cfg.mcp_per_client,
+        }
+        runtime.start(service_main, (svc_cfg, req_q, reply_qs, ctrl_q), "toolservice")
+        await control.expect("service-ready", 1, 120.0)
+        timeline["service_ready"] = time.time()
+        print("[launch] tool service ready", flush=True)
+
+        # 4. the model fleet
+        fleet_info = await wait_models(cfg)
+        timeline["models_ready"] = time.time()
+        print(f"[launch] model fleet ready: {fleet_info}", flush=True)
+        vllm_before = {u: vllm_counters(u, model.api_key) for u in model.endpoints} if model.kind == "openai" else {}
+
+        # 5. the agent processes
+        share, extra = divmod(n, p)
+        first = 0
+        hosts = []
+        for i in range(p):
+            count = share + (i < extra)
+            hosts.append(
+                HostConfig(
+                    index=i, first=first, count=count, bench=bench, model=model, store_spec=store_spec,
+                    compute=runtime.compute, workers=cfg.workers, start_batch=cfg.start_batch,
+                    start_interval_s=cfg.start_interval_s, raw_dir=str(raw_dir),
+                )
+            )  # fmt: skip
+            first += count
+        for h in hosts:
+            runtime.start(host_main, (h, req_q, reply_qs[h.index], ctrl_q, go_q), f"agent-host-{h.index}")
+        ready = await control.expect("host-ready", p, 900.0)
+        timeline["hosts_ready"] = time.time()
+        print(f"[launch] {p} agent processes ready: {[m[2] for m in ready]}", flush=True)
+
+        # 6. the campaign
+        t_go = time.time()
+        for _ in range(p):
+            go_q.put("go")
+        print(f"[launch] go: {n} agents", flush=True)
+        done = await control.expect("host-done", p, cfg.timeout_s)
+        t_done = time.time()
+        host_metrics = sorted((m[2] for m in done), key=lambda m: m["index"])
+        print(f"[launch] all agents done in {t_done - t_go:.1f} s", flush=True)
+
+        # 7. stop the tool service, read the counters, verify and rank
+        req_q.put(pack(None))
+        service_metrics = (await control.expect("service-done", 1, 120.0))[0][1]
+        vllm_after = {u: vllm_counters(u, model.api_key) for u in model.endpoints} if model.kind == "openai" else {}
+        reports = await asyncio.to_thread(read_reports, store, n)
+        rows = []
+        for i in range(p):
+            with open(raw_dir / f"agents-{i}.jsonl") as f:
+                rows += [json.loads(line) for line in f]
+        verification = verify(bench, reports, rows)
+        ranking = rank(reports)
+        timeline["verified"] = time.time()
+        dict_stats = runtime.dictionary_stats() if isinstance(runtime, DragonRuntime) else None
+        summary = summarize(
+            cfg, runtime, timeline, t_go, t_done, host_metrics, service_metrics, verification, ranking, rows,
+            fleet_info, vllm_before, vllm_after, dict_stats, merged_states(raw_dir, p, t_go),
+        )  # fmt: skip
+        (run_dir / "summary.json").write_text(json.dumps(summary, indent=1) + "\n")
+        print(f"[launch] summary: {run_dir / 'summary.json'}; ok={summary['ok']}", flush=True)
+        return summary
+    finally:
+        if cfg.stop_file:
+            Path(cfg.stop_file).touch()
+        if mcp_proc is not None:
+            mcp_proc.terminate()
+            try:
+                mcp_proc.wait(10)
+            except subprocess.TimeoutExpired:
+                mcp_proc.kill()
+        try:
+            await asyncio.wait_for(runtime.stop(), 180)
+        except Exception as exc:  # noqa: BLE001 - the summary is already written
+            print(f"[launch] teardown: {type(exc).__name__}: {exc}", flush=True)
+
+
+def summarize(cfg, runtime, timeline, t_go, t_done, hosts, service, verification, ranking, rows, fleet_info,
+              vllm_before, vllm_after, dict_stats, states) -> dict:  # fmt: skip
+    bench = cfg.bench
+    wall = t_done - t_go
+    fleets = [h["fleet"] for h in hosts]
+    computes = [h["compute"] for h in hosts]
+    clients = [h["toolservice_client"] for h in hosts]
+    model_calls = int(_sum(fleets, "calls"))
+    sims = int(_sum(computes, "completed"))
+    split = {k: round(sum(h["time_split_agent_s"][k] for h in hosts), 1) for k in hosts[0]["time_split_agent_s"]}
+    total = split.pop("total") or 1.0
+    shares = {k: round(v / total, 4) for k, v in split.items()}
+    cats = {"working": 0.0, "waiting": 0.0, "model_request": 0.0}
+    for h in hosts:
+        for k, v in h["states"]["agent_seconds_by_category"].items():
+            cats[k] += v
+    cat_total = sum(cats.values()) or 1.0
+    deviations: dict[str, int] = {}
+    for f in fleets:
+        for k, v in f["deviations"].items():
+            deviations[k] = deviations.get(k, 0) + v
+    nudges = int(_sum(hosts, "nudges"))
+    if nudges:
+        deviations["ended_without_report"] = nudges
+    waits, services = [], []
+    for i in range(cfg.processes):
+        f = Path(cfg.run_dir) / "raw" / f"fleet-{i}.json"
+        if f.exists():
+            d = json.loads(f.read_text())
+            waits += d["waits"]
+            services += d["services"]
+    suspensions, resumes, from_store = (int(_sum(hosts, k)) for k in ("suspensions", "resumes", "resumes_from_store"))
+    agents_with_sims = sum(1 for r in rows if r["sims"])
+    checks = {
+        "every_agent_finishes_and_verifies": verification["verified"] == bench.agents,
+        "tool_calls_parse": deviations.get("invalid_tool_call", 0) == 0
+        and deviations.get("unparsed_tool_call_text", 0) == 0,
+        "suspensions_resume_from_store": (suspensions == resumes == from_store)
+        and (suspensions > 0 or not bench.suspend),
+        "mcp_calls_return_through_service": (
+            _sum(clients, "sent") == _sum(clients, "answered")
+            and _sum(clients, "errors") == 0
+            and sum(service["ok"].values()) == service["unique"]
+            and all(r["lookups"] >= 1 for r in rows)
+        ),
+        "tensors_to_store_and_back": (
+            sims == int(_sum(computes, "submitted"))
+            and int(_sum(hosts, "analyze_misses")) == 0
+            and all(r["analyses"] >= 1 for r in rows if r["sims"])
+        ),
+    }
+    gpu = gpu_summary(cfg.gpu_log, t_go, t_done)
+    vllm = {}
+    for u, after in vllm_after.items():
+        before = vllm_before.get(u, {})
+        vllm[u] = {k: round(v - before.get(k, 0.0), 3) for k, v in after.items() if not isinstance(v, str)}
+    sim_core_s = sum(c["drawn_seconds"] for c in computes)
+    workers = sum(c["workers"] or 0 for c in computes)
+    return {
+        "run_id": cfg.run_id,
+        "label": cfg.label,
+        "ok": all(checks.values()),
+        "checks": checks,
+        "verification": verification,
+        "ranking_top10": ranking,
+        "params": {
+            "benchmark": bench.asdict(),
+            "model": cfg.model.asdict(),
+            "runtime": runtime.describe(),
+            "processes": cfg.processes,
+            "workers_per_process": cfg.workers,
+            "mcp_clients": cfg.mcp_clients,
+            "mcp_per_client": cfg.mcp_per_client,
+            "start_batch": cfg.start_batch,
+            "start_interval_s": cfg.start_interval_s,
+        },
+        "results": {
+            "wall_s": round(wall, 1),
+            "agents_per_s": round(bench.agents / wall, 2),
+            "model_calls": model_calls,
+            "model_calls_per_agent": round(model_calls / bench.agents, 2),
+            "model_calls_per_s": round(model_calls / wall, 2),
+            "simulations": sims,
+            "simulations_per_s": round(sims / wall, 3),
+            "simulation_core_s": round(sim_core_s, 1),
+            "lower_bound_simulations_s": round(sim_core_s / workers, 1) if workers else None,
+            "workers": workers,
+            "agent_time_split": split,
+            "agent_time_shares": shares,
+            "agent_seconds_by_category": {k: round(v, 1) for k, v in cats.items()},
+            "agent_share_by_category": {k: round(v / cat_total, 4) for k, v in cats.items()},
+            "deviations": deviations,
+            "suspensions": suspensions,
+            "resumes_from_store": from_store,
+            "agents_with_simulations": agents_with_sims,
+            "model_admission_wait_s": percentiles(waits),
+            "model_service_s": percentiles(services),
+            "prompt_tokens": int(_sum(fleets, "prompt_tokens")),
+            "completion_tokens": int(_sum(fleets, "completion_tokens")),
+        },
+        "timeline_s": {k: round(v - timeline["launch"], 2) for k, v in timeline.items()}
+        | {
+            "go": round(t_go - timeline["launch"], 2),
+            "done": round(t_done - timeline["launch"], 2),
+        },
+        "agent_states_over_time": states,
+        "gpu": gpu,
+        "vllm_counters_delta": vllm,
+        "fleet_endpoints": fleet_info,
+        "toolservice": service,
+        "dictionary": dict_stats,
+        "hosts": hosts,
+        "versions": versions(),
+        "node": socket.gethostname(),
+    }

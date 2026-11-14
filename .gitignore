@@ -1,0 +1,8 @@
+__pycache__/
+*.egg-info/
+.venv/
+.pytest_cache/
+.ruff_cache/
+runs/
+# The cluster's paths and Slurm settings: local, never committed
+jobs/local.env

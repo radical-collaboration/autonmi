@@ -1,0 +1,101 @@
+"""A stub chat model that plays the workflow exactly as the prompt asks, without a GPU.
+
+It reads the conversation (the candidate in the first human message, then the tool results) and
+answers with the next tool call: look the material up `bench.lookup_calls` times, simulate at the
+reference's conditions, analyze, simulate at each analysis's next point until one says converged
+(or the simulation budget is spent), report the best analysis, then say DONE. Every reply carries
+`usage_metadata` at characters / 4. With `latency_s` it sleeps that long per call, as a server would.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import re
+from typing import Any
+
+from langchain_core.language_models.chat_models import BaseChatModel
+from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, ToolMessage
+from langchain_core.outputs import ChatGeneration, ChatResult
+from pydantic import ConfigDict
+
+from rascal.config import Benchmark
+
+CID = re.compile(r"mat-\d{6}")
+
+
+def _data(m: ToolMessage) -> dict:
+    try:
+        d = json.loads(m.content)
+    except (TypeError, ValueError):
+        return {"error": str(m.content)}
+    return d if isinstance(d, dict) else {"error": str(d)}
+
+
+class WorkflowStub(BaseChatModel):
+    model_config = ConfigDict(arbitrary_types_allowed=True)
+
+    bench: Any = None
+    latency_s: float = 0.0
+
+    @property
+    def _llm_type(self) -> str:
+        return "rascal-workflow-stub"
+
+    def bind_tools(self, tools: list, **kwargs: Any) -> WorkflowStub:
+        return self
+
+    def _generate(self, messages, stop=None, run_manager=None, **kwargs):
+        raise NotImplementedError("WorkflowStub is async only")
+
+    def next_call(self, messages: list[BaseMessage]) -> tuple[str, dict] | None:
+        """The next tool call, `(name, args)`, or None when the agent is done."""
+        bench: Benchmark = self.bench or Benchmark()
+        human = next(m for m in messages if isinstance(m, HumanMessage))
+        cid = CID.search(str(human.content)).group(0)
+        results = [m for m in messages if isinstance(m, ToolMessage)]
+        by = lambda name: [_data(m) for m in results if m.name == name]
+        lookups, sims, analyses = by("lookup_reference"), by("simulate"), by("analyze")
+        if by("report"):
+            return None
+        if len(lookups) < bench.lookup_calls:
+            return "lookup_reference", {"material": cid}
+        last = results[-1]
+        data = _data(last)
+        if last.name == "lookup_reference":
+            return "simulate", {"temperature": data["synthesis_temperature_k"], "doping": data["dopant_fraction"]}
+        if last.name == "simulate" and "result_key" in data:
+            return "analyze", {"result_key": data["result_key"]}
+        if last.name == "analyze" and "next" in data and not data.get("converged") and len(sims) < bench.max_sims:
+            return "simulate", {"temperature": data["next"]["temperature"], "doping": data["next"]["doping"]}
+        good = [a for a in analyses if "score" in a]
+        if not good:
+            ref = lookups[-1]
+            return "report", {
+                "temperature": ref["synthesis_temperature_k"],
+                "doping": ref["dopant_fraction"],
+                "score": 0.0,
+            }
+        best = max(good, key=lambda a: a["score"])
+        return "report", {"temperature": best["temperature"], "doping": best["doping"], "score": best["score"]}
+
+    async def _agenerate(self, messages: list[BaseMessage], stop=None, run_manager=None, **kwargs: Any) -> ChatResult:
+        if self.latency_s > 0:
+            await asyncio.sleep(self.latency_s)
+        else:
+            await asyncio.sleep(0)
+        call = self.next_call(messages)
+        if call is None:
+            reply = AIMessage("DONE")
+        else:
+            name, args = call
+            n = sum(1 for m in messages if isinstance(m, ToolMessage))
+            reply = AIMessage("", tool_calls=[{"name": name, "args": args, "id": f"call-{n}", "type": "tool_call"}])
+        prompt_chars = sum(len(str(m.content)) for m in messages)
+        out_chars = len(str(reply.content)) + sum(len(json.dumps(c["args"])) for c in reply.tool_calls)
+        reply.usage_metadata = {
+            "input_tokens": prompt_chars // 4,
+            "output_tokens": out_chars // 4,
+            "total_tokens": (prompt_chars + out_chars) // 4,
+        }
+        return ChatResult(generations=[ChatGeneration(message=reply)])

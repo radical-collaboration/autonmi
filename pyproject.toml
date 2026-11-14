@@ -1,0 +1,42 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "rascal"
+version = "0.1.0"
+description = "RASCAL: LangGraph agents at HPC scale on RHAPSODY, RaDEX and Dragon"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "langgraph>=1.2,<1.3",
+    "langgraph-checkpoint>=4.3,<5",
+    "langgraph-prebuilt>=1.1,<1.2",
+    "langchain-core>=1.7,<1.8",
+    "langchain-openai>=1.7,<1.8",
+    "mcp>=2.3,<2.4",
+    "uvicorn>=0.30",
+    "numpy>=2.0",
+    "psutil>=6",
+    "rhapsody-py",
+]
+
+[project.optional-dependencies]
+test = ["pytest>=8", "anyio>=4"]
+
+[project.scripts]
+rascal-launch = "rascal.launch.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = [
+    "dragon: needs a Dragon runtime, RaDEX and RHAPSODY's native backend (run on a cluster, under `dragon`)",
+    "live: starts local servers (an MCP server on 127.0.0.1)",
+]
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"
