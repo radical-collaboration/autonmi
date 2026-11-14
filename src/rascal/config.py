@@ -112,10 +112,10 @@ class ModelConfig:
     name: str = "Qwen3-8B"
     api_key: str = "EMPTY"
     # Admission per replica, across all agent processes (each process gets an equal share): tokens
-    # of live context in flight (G2: about 220K keeps a 96 GB GPU's prefix cache whole with
-    # Qwen3-8B; 0 turns the token cap off), and requests in flight (vLLM's own limit on such a GPU
-    # is 1,024 sequences).
-    cap_tokens_per_replica: int = 220_000
+    # of live context in flight (G2: a 96 GB GPU's throughput with Qwen3-8B peaks near 235K, and its
+    # prefix cache keeps a 90 % hit rate to about 350K; 0 turns the token cap off), and requests in
+    # flight (vLLM's own limit on such a GPU is 1,024 sequences).
+    cap_tokens_per_replica: int = 235_000
     cap_per_replica: int = 1024
     reply_reserve_tokens: int = 64  # counted with each request's context, for its reply
     max_tokens: int = 512
