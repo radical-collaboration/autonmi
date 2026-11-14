@@ -48,6 +48,16 @@ def test_a_key_no_simulation_returned_is_the_models_deviation():
     assert rec.wrong_keys == [f"res/{cid}/made-up"] and rec.store_misses == 0
 
 
+def test_a_wrong_key_is_answered_with_the_keys_simulate_returned():
+    cid = "mat-000003"
+    _ctx, rec, tools = ctx_for(cid)
+    good = f"res/{cid}/chatcmpl-tool-98f6d3e3dc001aef"
+    rec.sims.append((800.0, 0.1, good))
+    out = call(tools["analyze"], {"result_key": good + "8"}, cid)  # one character too many
+    assert out["result_keys_returned_by_simulate"] == [good]
+    assert rec.wrong_keys == [good + "8"]
+
+
 def test_a_written_key_missing_from_the_store_is_a_store_miss():
     cid = "mat-000003"
     _ctx, rec, tools = ctx_for(cid)
