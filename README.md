@@ -21,9 +21,19 @@ The physics is a seeded function of the candidate and the parameters, so every c
 score is known in advance and the run verifies itself: every agent finishes, its report lies within
 5 % of its candidate's best, and it ran 1 to 4 simulations. A final step ranks the candidates.
 
-The workflow is one setting of a parameterized benchmark (`rascal.config.Benchmark`): simulations
-per agent and their duration distribution and output size, MCP calls and their latency, whether
-agents suspend, and agents per process. Every run records the parameters it used.
+The workflow is one setting of a parameterized benchmark (`rascal.config.Benchmark`), and every run
+records the parameters it used:
+
+| Parameter | Flag | Default (materials screening) |
+|---|---|---|
+| Simulations per agent | `--sims-per-agent` | 0: the physics decides, 2 or 3; k gives every agent exactly k (at most `--max-sims`, 4) |
+| MCP calls per agent | `--lookup-calls` | 1; 0 puts the starting conditions in the task |
+| Model calls per agent | follows from the tool calls | `lookup_calls + 2 × simulations + 2` |
+| Simulation durations | `--sim-distribution`, `--sim-median`, `--sim-sigma`, `--sim-range` | lognormal, median 10 s, σ 0.5; or `fixed`, or `uniform` over a range such as `--sim-range 30 300` |
+| Simulation output | `--sim-out-elems` | 1,024 float64 values to RaDEX |
+| MCP latency | `--mcp-latency-ms` | 5 to 50 ms |
+| How often agents suspend | `--suspend-fraction` | 1: before every simulation; a seeded draw per simulation otherwise |
+| Agents per process | `--agents-per-process`, `--processes` | at most 5,000 |
 
 ## The system
 
