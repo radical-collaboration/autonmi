@@ -34,7 +34,8 @@ class AgentStates:
     """How many agents are in each state, and the agent-seconds spent in each.
 
     `enter(agent, state)` moves an agent; it is called on the event loop. A sampler thread reads
-    the counts every `interval` seconds into a time series.
+    the counts every `interval` seconds into a time series, and with them any probes added with
+    `add_probe(name, fn)`: `fn()` returns a list of numbers, read the same way.
     """
 
     def __init__(self, agents: Iterable[str], interval: float = 1.0) -> None:
@@ -48,6 +49,12 @@ class AgentStates:
         self.series = [array("l") for _ in STATE_NAMES]
         self._halt = threading.Event()
         self._thread: threading.Thread | None = None
+        self.probes: dict = {}
+        self.probe_series: dict[str, list] = {}
+
+    def add_probe(self, name: str, fn) -> None:
+        self.probes[name] = fn
+        self.probe_series[name] = []
 
     def _advance(self, now: float) -> None:
         dt = now - self._t
@@ -76,6 +83,11 @@ class AgentStates:
                 self.series_t.append(time.time())
                 for s, c in enumerate(counts):
                     self.series[s].append(c)
+                for name, fn in self.probes.items():
+                    try:
+                        self.probe_series[name].append(list(fn()))
+                    except Exception:  # noqa: BLE001 - a probe must not stop the sampler
+                        self.probe_series[name].append(None)
 
         self._thread = threading.Thread(target=run, name="agent-states", daemon=True)
         self._thread.start()
@@ -102,7 +114,10 @@ class AgentStates:
         }
 
     def series_dict(self) -> dict:
-        return {"t": list(self.series_t), **{n: list(self.series[i]) for i, n in enumerate(STATE_NAMES)}}
+        out = {"t": list(self.series_t), **{n: list(self.series[i]) for i, n in enumerate(STATE_NAMES)}}
+        if self.probe_series:
+            out["probes"] = self.probe_series
+        return out
 
 
 # --- loop lag, collector pauses, process resources -------------------------------------------------
