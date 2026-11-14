@@ -92,10 +92,21 @@ def make_tools(ctx) -> list:
         except KeyError as exc:
             if result_key in written:
                 rec.store_misses += 1  # written by a simulation, gone from the store: a system failure
-            else:
-                rec.wrong_keys.append(str(result_key)[:160])  # the model asked for a key it was never given
+                rec.tool_s["analyze"] += time.perf_counter() - t
+                return json.dumps({"error": f"no result under {result_key!r}: {exc}"})
+            # The model asked for a key it was never given, usually a long key copied with a character
+            # wrong. Name the keys its simulations returned, so it can copy one: at temperature 0 the
+            # same error would bring the same call back until the graph's recursion limit (M2, 5K run).
+            rec.wrong_keys.append(str(result_key)[:160])
             rec.tool_s["analyze"] += time.perf_counter() - t
-            return json.dumps({"error": f"no result under {result_key!r}: {exc}"})
+            keys = [k for _, _, k in rec.sims]
+            return json.dumps(
+                {
+                    "error": f"{result_key!r} is not a result_key that simulate returned.",
+                    "result_keys_returned_by_simulate": keys,
+                    "hint": "Call analyze with one of these keys, copied exactly." if keys else "Call simulate first.",
+                }
+            )
         c = ctx.candidates[cid]
         temperature, doping = round(float(tensor[0]), 3), round(float(tensor[1]), 5)
         s = float(tensor[2:].max())  # the score, read from the simulation's result
