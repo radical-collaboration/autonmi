@@ -83,7 +83,8 @@ class AgentHost:
         self.saver = StoreSaver(self.store)
         self.session, self.backend = await make_session(self.cfg.compute, self.cfg.workers)
         self.compute = Compute(self.session, self.cfg.store_spec, self.bench, backend_workers(self.backend))
-        self.fleet = make_fleet(self.cfg.model, self.states, self.bench)
+        self.fleet = make_fleet(self.cfg.model, self.states, self.bench, share=self.cfg.cap_share)
+        self.states.add_probe("gates", self.fleet.gate_snapshot)
         self.graph = build_graph(self.fleet, make_tools(self), self.saver, self.bench)
         self.system = system_prompt(self.bench)
         self.startup_s = time.perf_counter() - t0
@@ -204,6 +205,34 @@ class AgentHost:
         sim_wait = sum(r.sim_wait_s for r in recs)
         other_tools = sum(v for k, v in tools.items() if k != "simulate")  # simulate's wait is in sim_wait
         host = busy - model_wait - model_service - sim_wait - other_tools
+        # The same agent-seconds, with the tools split into queue and run (M2's harness):
+        # - a simulation's queue is submit to start in a worker; its run, start to result written;
+        #   the rest of the agent's wait (the result back to the agent, the resume) is the host's;
+        # - an MCP call's run is its time at the tool service, its queue the rest (queues and loops);
+        # - analyze and report run in the agent process: tool run.
+        c, ts = self.compute, self.toolservice
+        sim_queue, sim_run = sum(c.queue_s), sum(c.run_s)
+        mcp_total = sum(ts.total_s)
+        mcp_run = sum(ts.at_service_s)
+        in_process = sum(v for k, v in tools.items() if k not in ("simulate", "lookup_reference"))
+        tool_queue = sim_queue + (mcp_total - mcp_run)
+        tool_run = sim_run + mcp_run + in_process
+        split = {
+            "model_queue": round(model_wait, 1),
+            "model_service": round(model_service, 1),
+            "tool_queue": round(tool_queue, 1),
+            "tool_run": round(tool_run, 1),
+            "host": round(busy - model_wait - model_service - tool_queue - tool_run, 1),
+            "total": round(busy, 1),
+        }
+        split_detail = {
+            "simulation_queue": round(sim_queue, 1),
+            "simulation_run": round(sim_run, 1),
+            "simulation_return": round(sim_wait - sim_queue - sim_run, 1),
+            "mcp_queue": round(mcp_total - mcp_run, 1),
+            "mcp_run": round(mcp_run, 1),
+            "in_process_tools": round(in_process, 1),
+        }
         return {
             "index": self.cfg.index,
             "agents": len(recs),
@@ -232,9 +261,11 @@ class AgentHost:
                 "host": round(host, 1),
                 "total": round(busy, 1),
             },
+            "time_split": split,
+            "time_split_detail": split_detail,
             "tool_s": {k: round(v, 2) for k, v in tools.items()},
             "states": self.states.summary(),
-            "fleet": self.fleet.metrics(),
+            "fleet": self.fleet.metrics(wall),
             "compute": self.compute.metrics(wall),
             "toolservice_client": self.toolservice.metrics(),
             "store": self.store.metrics(),
@@ -252,6 +283,7 @@ class AgentHost:
             d["tool_s"] = dict(r.tool_s)
             calls, wait, service = per_agent.get(r.cid, (0, 0.0, 0.0))
             d.update(model_calls=calls, model_wait_s=wait, model_service_s=service)
+            d["sim_drawn_s"] = round(self.compute.thread_seconds.get(r.cid, 0.0), 3)
             rows.append(d)
         return rows
 
@@ -262,6 +294,7 @@ class AgentHost:
             f.writelines(json.dumps(row) + "\n" for row in self.agent_rows())
         (d / f"states-{self.cfg.index}.json").write_text(json.dumps(self.states.series_dict()))
         (d / f"fleet-{self.cfg.index}.json").write_text(json.dumps(self.fleet.raw()))
+        (d / f"compute-{self.cfg.index}.json").write_text(json.dumps(self.compute.raw()))
 
 
 def host_main(cfg: HostConfig, req_q, reply_q, ctrl_q, go_q) -> None:

@@ -56,10 +56,28 @@ def parse(argv: list[str] | None = None) -> LaunchConfig:
     p.add_argument("--endpoints-file", default=None)
     p.add_argument("--api-key-file", default=None)
     p.add_argument("--model-name", default="Qwen3-8B")
-    p.add_argument("--cap", type=int, default=256, help="admission cap per model replica")
+    m = ModelConfig()
+    p.add_argument(
+        "--cap-tokens", type=int, default=m.cap_tokens_per_replica,
+        help="admission cap per model replica, in tokens of live context in flight, across all agent processes (0: off)",
+    )  # fmt: skip
+    p.add_argument(
+        "--cap", type=int, default=m.cap_per_replica,
+        help="admission cap per model replica, in requests in flight, across all agent processes",
+    )  # fmt: skip
+    p.add_argument("--reply-reserve", type=int, default=m.reply_reserve_tokens, help="tokens counted for each reply")
+    p.add_argument(
+        "--replica-rate",
+        type=float,
+        default=None,
+        help="model calls/s one replica serves (G2), for the model's lower bound",
+    )
     p.add_argument("--max-tokens", type=int, default=512)
     p.add_argument("--stub-replicas", type=int, default=1)
     p.add_argument("--stub-latency", type=float, default=0.0, help="seconds per stub model call")
+    p.add_argument("--stub-kv-tokens", type=int, default=0, help="the stub's prefix cache per replica, in tokens")
+    p.add_argument("--vllm-interval", type=float, default=2.0, help="seconds between reads of the servers' counters")
+    p.add_argument("--step", type=float, default=5.0, help="seconds per bin of the summary's time series")
     p.add_argument("--managers", type=int, default=4, help="RaDEX dictionary managers")
     p.add_argument("--manager-gib", type=float, default=2.0)
     p.add_argument("--mcp-clients", type=int, default=8)
@@ -82,9 +100,11 @@ def parse(argv: list[str] | None = None) -> LaunchConfig:
     )  # fmt: skip
     model = ModelConfig(
         kind=a.model, endpoints=[u for u in a.endpoints.split(",") if u], name=a.model_name,
-        cap_per_replica=a.cap, max_tokens=a.max_tokens, stub_replicas=a.stub_replicas, stub_latency_s=a.stub_latency,
+        cap_tokens_per_replica=a.cap_tokens, cap_per_replica=a.cap, reply_reserve_tokens=a.reply_reserve,
+        max_tokens=a.max_tokens, stub_replicas=a.stub_replicas, stub_latency_s=a.stub_latency,
+        stub_kv_tokens=a.stub_kv_tokens,
     )  # fmt: skip
-    run_id = a.run_id or f"m1-{a.runtime}-{a.model}-{a.agents}-{time.strftime('%Y%m%dT%H%M%S')}"
+    run_id = a.run_id or f"{a.runtime}-{a.model}-{a.agents}-{time.strftime('%Y%m%dT%H%M%S')}"
     runs = Path(a.runs_dir or os.environ.get("RASCAL_RUNS", "runs"))
     return LaunchConfig(
         run_id=run_id, run_dir=str(runs / run_id), runtime=a.runtime, bench=bench, model=model,
@@ -92,6 +112,7 @@ def parse(argv: list[str] | None = None) -> LaunchConfig:
         mcp_clients=a.mcp_clients, mcp_per_client=a.mcp_per_client, start_batch=a.start_batch,
         start_interval_s=a.start_interval, endpoints_file=a.endpoints_file, api_key_file=a.api_key_file,
         stop_file=a.stop_file, gpu_log=a.gpu_log, model_wait_s=a.model_wait, timeout_s=a.timeout, label=a.label,
+        replica_rate=a.replica_rate, vllm_interval_s=a.vllm_interval, step_s=a.step,
     )  # fmt: skip
 
 
@@ -106,9 +127,11 @@ def main(argv: list[str] | None = None) -> int:
     print(f"[launch] run {cfg.run_id}: {cfg.bench.agents} agents, {cfg.processes} processes, {cfg.runtime}", flush=True)
     summary = asyncio.run(run(cfg))
     r = summary["results"]
+    c = summary["characterization"]
     print(
         f"[launch] ok={summary['ok']} checks={summary['checks']} verified={summary['verification']['verified']}"
-        f"/{cfg.bench.agents} wall={r['wall_s']} s model_calls/s={r['model_calls_per_s']} sims/s={r['simulations_per_s']}",
+        f"/{cfg.bench.agents} wall={r['wall_s']} s model_calls/s={r['model_calls_per_s']} sims/s={r['simulations_per_s']}"
+        f" bounds={c['lower_bounds']} first_out={c['bottleneck']['first']}",
         flush=True,
     )
     return 0 if summary["ok"] else 1

@@ -5,6 +5,10 @@ answers with the next tool call: look the material up `bench.lookup_calls` times
 reference's conditions, analyze, simulate at each analysis's next point until one says converged
 (or the simulation budget is spent), report the best analysis, then say DONE. Every reply carries
 `usage_metadata` at characters / 4. With `latency_s` it sleeps that long per call, as a server would.
+
+With `kv_tokens` it keeps a prefix cache of that many tokens, least recently used first out, one
+entry per conversation, and reports the prompt tokens it found there (`cache_read`), as vLLM does
+with `--enable-prompt-tokens-details`.
 """
 
 from __future__ import annotations
@@ -12,6 +16,7 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+from collections import OrderedDict
 from typing import Any
 
 from langchain_core.language_models.chat_models import BaseChatModel
@@ -38,6 +43,8 @@ class WorkflowStub(BaseChatModel):
 
     bench: Any = None
     latency_s: float = 0.0
+    kv_tokens: int = 0
+    kv: Any = None  # conversation -> tokens cached, oldest first
 
     @property
     def _llm_type(self) -> str:
@@ -92,9 +99,22 @@ class WorkflowStub(BaseChatModel):
             reply = AIMessage("", tool_calls=[{"name": name, "args": args, "id": f"call-{n}", "type": "tool_call"}])
         prompt_chars = sum(len(str(m.content)) for m in messages)
         out_chars = len(str(reply.content)) + sum(len(json.dumps(c["args"])) for c in reply.tool_calls)
-        reply.usage_metadata = {
-            "input_tokens": prompt_chars // 4,
-            "output_tokens": out_chars // 4,
-            "total_tokens": (prompt_chars + out_chars) // 4,
-        }
+        prompt, out = prompt_chars // 4, out_chars // 4
+        reply.usage_metadata = {"input_tokens": prompt, "output_tokens": out, "total_tokens": prompt + out}
+        if self.kv_tokens > 0:
+            reply.usage_metadata["input_token_details"] = {"cache_read": self._cache(messages, prompt, out)}
         return ChatResult(generations=[ChatGeneration(message=reply)])
+
+    def _cache(self, messages: list[BaseMessage], prompt: int, out: int) -> int:
+        """The prompt tokens found in the cache; then cache this conversation, evicting the oldest."""
+        if self.kv is None:
+            self.kv = OrderedDict()
+        human = next((m for m in messages if isinstance(m, HumanMessage)), None)
+        key = str(human.content)[:200] if human is not None else ""
+        hit = min(self.kv.pop(key, 0), prompt)
+        self.kv[key] = prompt + out
+        total = sum(self.kv.values())
+        while total > self.kv_tokens and len(self.kv) > 1:
+            _, n = self.kv.popitem(last=False)
+            total -= n
+        return hit

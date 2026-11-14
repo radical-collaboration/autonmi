@@ -111,11 +111,18 @@ class ModelConfig:
     endpoints: list[str] = field(default_factory=list)
     name: str = "Qwen3-8B"
     api_key: str = "EMPTY"
-    cap_per_replica: int = 256
+    # Admission per replica, across all agent processes (each process gets an equal share): tokens
+    # of live context in flight (G2: about 220K keeps a 96 GB GPU's prefix cache whole with
+    # Qwen3-8B; 0 turns the token cap off), and requests in flight (vLLM's own limit on such a GPU
+    # is 1,024 sequences).
+    cap_tokens_per_replica: int = 220_000
+    cap_per_replica: int = 1024
+    reply_reserve_tokens: int = 64  # counted with each request's context, for its reply
     max_tokens: int = 512
     timeout_s: float = 600.0
     stub_replicas: int = 1
     stub_latency_s: float = 0.0
+    stub_kv_tokens: int = 0  # the stub's prefix cache per replica, in tokens (0: it reports none)
 
     def asdict(self) -> dict:
         d = dataclasses.asdict(self)
@@ -139,3 +146,4 @@ class HostConfig:
     start_interval_s: float = 0.5
     gc_threshold: int = 100_000
     raw_dir: str | None = None
+    cap_share: float = 1.0  # this process's share of each replica's admission caps
