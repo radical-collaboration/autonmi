@@ -1,83 +1,25 @@
-"""M2's harness: the admission gate, the token estimate, and the characterization's arithmetic."""
+"""M2's harness: the caps' shares, the fleet's records, and the characterization's arithmetic. The
+admission gate and the token estimate are Flowgentic's, and tested there."""
 
 import asyncio
 import math
 
-import pytest
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
 from rascal.config import ModelConfig
-from rascal.fleet import AdmissionGate, Fleet, TokenEstimator, make_fleet, share_of
+from rascal.fleet import Fleet, make_fleet, share_of
 from rascal.launch import characterize as ch
 from rascal.telemetry.vllm import kv_capacity, parse
-
-
-def test_gate_counts_tokens_and_requests():
-    async def go():
-        gate = AdmissionGate(tokens=100, requests=3)
-        order = []
-
-        async def req(name, n, hold):
-            await gate.acquire(n)
-            order.append(name)
-            await asyncio.sleep(hold)
-            gate.release(n)
-
-        # a and b fit (90 tokens); c (30) waits for a; d is behind c, though it would fit
-        await asyncio.gather(req("a", 60, 0.05), req("b", 30, 0.2), req("c", 30, 0.01), req("d", 5, 0.01))
-        return gate, order
-
-    gate, order = asyncio.run(go())
-    assert order == ["a", "b", "c", "d"]  # first come, first served
-    m = gate.metrics(1.0)
-    assert m["tokens_in_flight_max"] <= 100 and m["queued"] == 2 and m["blocked_s"] > 0
-    assert gate.tokens == 0 and gate.requests == 0
-
-
-def test_gate_admits_an_oversized_request_alone():
-    async def go():
-        gate = AdmissionGate(tokens=10, requests=8)
-        await gate.acquire(50)
-        assert gate.tokens == 50
-        gate.release(50)
-
-    asyncio.run(go())
-
-
-def test_gate_request_cap_and_cancellation():
-    async def go():
-        gate = AdmissionGate(tokens=10**6, requests=1)
-        await gate.acquire(1)
-        waiter = asyncio.ensure_future(gate.acquire(1))
-        await asyncio.sleep(0.01)
-        assert gate.waiting == 1
-        waiter.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await waiter
-        assert gate.waiting == 0
-        gate.release(1)
-        await gate.acquire(1)  # the cancelled waiter took nothing
-        assert gate.requests == 1
-
-    asyncio.run(go())
 
 
 def test_caps_are_shared_over_processes():
     assert share_of(220_000, 0.5) == 110_000 and share_of(1, 0.25) == 1
     fleet = make_fleet(ModelConfig(kind="stub", cap_tokens_per_replica=220_000, cap_per_replica=1024), None, share=0.5)
-    assert fleet.gates[0].cap_tokens == 110_000 and fleet.gates[0].cap_requests == 512
+    gate = fleet.fleet.stats()["gates"][0]
+    assert gate["cap_tokens"] == 110_000 and gate["cap_requests"] == 512
     off = make_fleet(ModelConfig(kind="stub", cap_tokens_per_replica=0, cap_per_replica=4), None)
-    assert off.cap_tokens is None and off.gates[0].cap_requests == 4
-
-
-def test_token_estimate_follows_the_server():
-    est = TokenEstimator()
-    assert est.estimate("a", 1000) == 450  # first call, the starting ratio
-    est.update("a", 1000, 100, prompt=600, completion=30)
-    # the agent's own size from the server, plus what was added since at the delta ratio
-    assert est.estimate("a", 1100 + 200) == 630 + int(200 * est.delta_ratio)
-    est.update("a", 1300, 0, prompt=700, completion=20)
-    assert est.delta_ratio != 0.3
+    gate = off.fleet.stats()["gates"][0]
+    assert off.cap_tokens is None and gate["cap_tokens"] is None and gate["cap_requests"] == 4
 
 
 class Usage:

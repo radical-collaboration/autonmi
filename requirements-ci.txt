@@ -8,3 +8,5 @@ mcp==2.3.0
 mcp-types==2.3.0
 # RHAPSODY at rhapsody#121's head: the native Dragon backend, with its shutdown and watcher fixes
 rhapsody-py @ git+https://github.com/radical-cybertools/rhapsody@2523ead4a182987b7094b4c6584b57f80d7de6fc
+# Flowgentic's agents-at-scale layer: the prototype of 0.5.0 (stride-research/flowgentic#132), by commit
+flowgentic[langgraph,rhapsody,mcp] @ git+https://github.com/stride-research/flowgentic@ac8e6d311fd238dc19baa489252ca30fa0a52b67

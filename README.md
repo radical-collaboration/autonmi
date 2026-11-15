@@ -58,12 +58,16 @@ the scoring function (`rascal.workflow.physics`); the knobs, not the domain, set
 | Package | What |
 |---|---|
 | `rascal.workflow` | the candidates and their seeded scoring function, the four tools, the agent graph, the prompt, the stub model |
-| `rascal.fleet` | the model fleet's client: a `ChatOpenAI` per vLLM replica, stable routing by thread id, admission per replica in tokens of live context and in requests, shared by the agent processes |
-| `rascal.host` | an agent process: its share of agents in batches, the collector defaults, its own RHAPSODY session for simulations, suspend and resume |
-| `rascal.store` | RaDEX (or an in-process dictionary), and a LangGraph checkpointer on it |
-| `rascal.toolservice` | the tool services (MCP calls through a supervised client pool, fed over queues), the reference-data MCP servers, and a benchmark of the two |
+| `rascal.fleet` | the model fleet: a `ChatOpenAI` per vLLM replica behind Flowgentic's fleet client (stable routing by thread id, admission per replica in tokens of live context and in requests, shared by the agent processes), with the characterization's per-call records |
+| `rascal.host` | an agent process on Flowgentic's agent host (agents in batches, the collector defaults, suspend and resume), with its own RHAPSODY session for simulations as Flowgentic task tools |
+| `rascal.store` | RaDEX (Flowgentic's client, timed) or an in-process dictionary; Flowgentic's LangGraph checkpointer keeps the agents' state in it |
+| `rascal.toolservice` | the tool service processes (Flowgentic's tool service and supervised MCP pool, fed over queues), the reference-data MCP servers, and a benchmark of the two |
 | `rascal.telemetry` | agents in each state over time (working, waiting, making a model request), loop lag, collector pauses, CPU and memory; the model servers' own counters |
 | `rascal.launch` | `rascal-launch`: starts the store, the MCP servers and the tool services, checks the model fleet, starts the agent processes, runs the campaign, verifies, ranks, writes `summary.json`, tears down |
+
+The agent host, the tools' placement, the checkpointer, the tool service and the fleet's client are
+[Flowgentic](https://github.com/stride-research/flowgentic)'s; this repository holds the benchmark,
+the launcher and the characterization.
 
 Everything but the model servers runs under one Dragon runtime. The model servers are vLLM's
 OpenAI-compatible HTTP servers in a separate GPU job.

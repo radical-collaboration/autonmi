@@ -1,14 +1,14 @@
-"""An agent process: runs its share of the campaign's agents.
+"""An agent process: runs its share of the campaign's agents on Flowgentic's agent host.
 
 It opens the store, starts its own RHAPSODY session for simulations, connects to the tool service
-and the model fleet, and builds the agent graph. After start-up it sets the collector's first
-threshold (`gc.set_threshold(100_000, 10, 10)`); it starts agents in batches; once all have
-started, it runs `gc.collect(); gc.freeze()` (the agent-host defaults, MTU-79). Each agent:
+and the model fleet, and builds the agent graph, with Flowgentic's checkpointer on the store. Then
+Flowgentic's `AgentHost` runs the agents: it sets the collector's first threshold
+(`gc.set_threshold(100_000, 10, 10)`), starts agents in batches, and once all have started runs
+`gc.collect(); gc.freeze()` (the agent-host defaults, MTU-79). Each agent:
 
-- runs its graph until it stops before a simulation (the graph's interrupt; the checkpoint is in
-  the store), then submits the simulation, drops its state and waits;
-- when the simulation ends, checks that the store holds the suspended checkpoint, and resumes from
-  it (`ainvoke(None)`): the `simulate` tool finds the finished task by its key;
+- runs its graph until its `simulate` tool suspends it (Flowgentic's task tool: the checkpoint is
+  in the store, the agent's state dropped); the host awaits the simulation and resumes the agent
+  from the store, and `simulate` finds the finished task by its key;
 - ends when the model answers without a tool call. An agent that ends without a report is asked
   once to report (a deviation, counted).
 
@@ -28,14 +28,16 @@ from collections import Counter, defaultdict
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
+from flowgentic.host import Agent, AgentState, Collector, Finished, Stagger, Suspended
+from flowgentic.host import AgentHost as FlowgenticHost
+from flowgentic.langgraph import GraphRunner, KeyValueSaver
 from langchain_core.messages import HumanMessage, SystemMessage
 
 from rascal.config import HostConfig
 from rascal.fleet import make_fleet
 from rascal.host.compute import Compute, backend_workers, make_session
 from rascal.store import open_store
-from rascal.store.saver import StoreSaver
-from rascal.telemetry import DONE, HOST, SIM_WAIT, AgentStates, GcTimer, LoopLag, ProcessSampler, percentiles
+from rascal.telemetry import AgentStates, ProcessSampler, percentiles
 from rascal.toolservice.client import ToolServiceClient
 from rascal.workflow import physics
 from rascal.workflow.graph import build_graph
@@ -64,6 +66,39 @@ class AgentRecord:
     tool_s: dict = field(default_factory=lambda: defaultdict(float))
 
 
+class _Runner(GraphRunner):
+    """Flowgentic's graph runner, with the records: suspensions, resumes checked against the store,
+    and the nudge to an agent that ends without a report."""
+
+    def __init__(self, host: AgentHost, graph) -> None:
+        super().__init__(graph, config={"recursion_limit": 100}, durability="exit")
+        self.host = host
+
+    async def start(self, agent: Agent):
+        return await self._after(agent, await super().start(agent))
+
+    async def resume(self, agent: Agent, done: dict):
+        rec = self.host.records[agent.id]
+        snapshot = await self.graph.aget_state(self._config(agent))  # read back from the store
+        if snapshot.next:
+            rec.resumes_from_store += 1
+        rec.resumes += 1
+        return await self._after(agent, await super().resume(agent, done))
+
+    async def _after(self, agent: Agent, step):
+        rec = self.host.records[agent.id]
+        if isinstance(step, Suspended):
+            rec.suspensions += 1
+            return step
+        if isinstance(step, Finished):
+            if rec.report is None and rec.nudges < 1:
+                rec.nudges += 1
+                nudge = Agent(agent.id, {"messages": [HumanMessage(NUDGE)]}, agent.config)
+                return await self.start(nudge)
+            rec.finished = rec.report is not None
+        return step
+
+
 class AgentHost:
     def __init__(self, cfg: HostConfig, toolservice) -> None:
         self.cfg = cfg
@@ -73,21 +108,28 @@ class AgentHost:
         self.candidates = {physics.cid_of(i): physics.candidate(i, self.bench) for i in indices}
         self.records = {cid: AgentRecord(cid) for cid in self.candidates}
         self.states = AgentStates(self.candidates)
-        self.started = 0
         self.problems: list[str] = []
         self.errors: Counter[str] = Counter()
 
     async def start(self) -> None:
         t0 = time.perf_counter()
         self.store = open_store(self.cfg.store_spec)
-        self.saver = StoreSaver(self.store)
+        self.saver = KeyValueSaver(self.store)
         self.session, self.backend = await make_session(self.cfg.compute, self.cfg.workers)
-        self.compute = Compute(self.session, self.cfg.store_spec, self.bench, backend_workers(self.backend))
+        self.compute = Compute(
+            self.session, self.cfg.store_spec, self.bench, backend_workers(self.backend), self.toolservice
+        )
+        self.compute.on_sim = self._on_sim
         self.fleet = make_fleet(self.cfg.model, self.states, self.bench, share=self.cfg.cap_share)
         self.states.add_probe("gates", self.fleet.gate_snapshot)
         self.graph = build_graph(self.fleet, make_tools(self), self.saver, self.bench)
         self.system = system_prompt(self.bench)
         self.startup_s = time.perf_counter() - t0
+
+    def _on_sim(self, cid: str, temperature: float, doping: float, key: str) -> None:
+        rec = self.records[cid]
+        if not any(s[2] == key for s in rec.sims):
+            rec.sims.append((temperature, doping, key))
 
     async def close(self, timeout: float = 120.0) -> None:
         try:
@@ -95,105 +137,56 @@ class AgentHost:
         except Exception as exc:  # noqa: BLE001 - a slow shutdown must not lose the run's data
             print(f"host {self.cfg.index}: session close: {type(exc).__name__}: {exc}", flush=True)
 
-    # --- one agent ------------------------------------------------------------------------------
-
-    async def run_agent(self, cid: str) -> None:
-        rec = self.records[cid]
-        rec.t_start = time.time()
-        self.states.enter(cid, HOST)
-        self.started += 1
-        config = {"configurable": {"thread_id": cid}, "recursion_limit": 100}
-        inp: dict | None = {
-            "messages": [SystemMessage(self.system), HumanMessage(task_message(self.candidates[cid], self.bench))]
-        }
-        try:
-            while True:
-                out = await self.graph.ainvoke(inp, config, durability="exit")
-                last = out["messages"][-1]
-                if last.tool_calls:  # stopped before a simulation
-                    calls = [c for c in last.tool_calls if c["name"] == "simulate"]
-                    if not calls:
-                        raise RuntimeError(f"stopped before {[c['name'] for c in last.tool_calls]}")
-                    del out, last  # the agent's state lives in the store until it resumes
-                    await self._suspend(cid, rec, calls, config)
-                    inp = None
-                    continue
-                if rec.report is None and rec.nudges < 1:
-                    rec.nudges += 1
-                    inp = {"messages": [HumanMessage(NUDGE)]}
-                    continue
-                rec.finished = rec.report is not None
-                break
-        except Exception as exc:  # noqa: BLE001 - one agent's failure must not stop the others
-            rec.error = f"{type(exc).__name__}: {exc}"[:500]
-            self.errors[type(exc).__name__] += 1
+    def _done(self, result, output) -> None:
+        rec = self.records[result.id]
+        rec.t_start, rec.t_end = result.t_start, result.t_end
+        if result.status == "failed":
+            rec.error = result.error
+            kind = (result.error or "Error").split(":", 1)[0]
+            self.errors[kind] += 1
             if len(self.problems) < 5:
-                self.problems.append(f"{cid}: {''.join(traceback.format_exception(exc)[-6:])}"[:3000])
-        finally:
-            rec.t_end = time.time()
-            self.states.enter(cid, DONE)
-
-    async def _suspend(self, cid: str, rec: AgentRecord, calls: list, config: dict) -> None:
-        rec.suspensions += 1
-        t = time.perf_counter()
-        self.states.enter(cid, SIM_WAIT)
-        try:
-            jobs = [
-                self.compute.simulate(cid, c["id"], c["args"].get("temperature"), c["args"].get("doping"))
-                for c in calls
-            ]
-            await asyncio.gather(*jobs)
-        finally:
-            self.states.enter(cid, HOST)
-            rec.sim_wait_s += time.perf_counter() - t
-        snapshot = await self.graph.aget_state(config)  # read back from the store
-        if snapshot.next == ("simulate",):
-            rec.resumes_from_store += 1
-        rec.resumes += 1
+                self.problems.append(f"{result.id}: {result.error}"[:3000])
+        elif result.status == "interrupted":
+            rec.error = f"interrupted: {result.interrupts!r}"[:500]
+            self.errors["Interrupted"] += 1
 
     # --- the campaign ---------------------------------------------------------------------------
 
     async def run(self) -> dict:
         cfg = self.cfg
-        gc.collect()
-        _, t1, t2 = gc.get_threshold()
-        gc.set_threshold(cfg.gc_threshold, t1, t2)
-        lag, gct, sampler = LoopLag(), GcTimer(), ProcessSampler()
-        lag.start()
-        gct.start()
+        sampler = ProcessSampler()
         sampler.start()
         self.states.start()
+        host = FlowgenticHost(
+            _Runner(self, self.graph),
+            max_live_agents=max(1, cfg.count),
+            stagger=Stagger(batch=cfg.start_batch, interval_s=cfg.start_interval_s),
+            collector=Collector(threshold=cfg.gc_threshold),
+            on_done=self._done,
+            states=self.states,
+        )
+        agents = [
+            Agent(cid, {"messages": [SystemMessage(self.system), HumanMessage(task_message(c, self.bench))]})
+            for cid, c in self.candidates.items()
+        ]
         cpu0 = os.times()
         t0 = time.time()
-        tasks: list[asyncio.Task] = []
-        cids = list(self.candidates)
-        loop = asyncio.get_running_loop()
-        for i in range(0, len(cids), cfg.start_batch):
-            if i:
-                await asyncio.sleep(cfg.start_interval_s)
-            tasks += [loop.create_task(self.run_agent(cid)) for cid in cids[i : i + cfg.start_batch]]
-        t_all_started = time.time()
-        await asyncio.sleep(0)
-        t = time.perf_counter()
-        gc.collect()
-        gc.freeze()
-        freeze = {
-            "at_s": round(time.time() - t0, 3),
-            "call_s": round(time.perf_counter() - t, 4),
-            "frozen": gc.get_freeze_count(),
-        }
-        await asyncio.gather(*tasks)
+        report = await host.run(agents)
         wall = time.time() - t0
         cpu1 = os.times()
         self.states.stop()
         sampler.stop()
-        gct.stop()
-        lag.stop()
+        for cid, (calls, seconds) in self.toolservice.lookups_by_agent.items():
+            rec = self.records.get(cid)
+            if rec is not None:
+                rec.lookups += calls
+                rec.tool_s["lookup_reference"] += seconds
+        freeze = report.collector.get("freeze") or {}
         return self.metrics(
-            t0, wall, t_all_started - t0, cpu1.user + cpu1.system - cpu0.user - cpu0.system, lag, gct, sampler, freeze
+            t0, wall, freeze.get("at_s", 0.0), cpu1.user + cpu1.system - cpu0.user - cpu0.system, report, sampler
         )
 
-    def metrics(self, t0, wall, start_s, cpu_s, lag, gct, sampler, freeze) -> dict:
+    def metrics(self, t0, wall, start_s, cpu_s, report, sampler) -> dict:
         recs = list(self.records.values())
         tools = Counter()
         for r in recs:
@@ -202,8 +195,9 @@ class AgentHost:
         model_service = sum(v[2] for v in self.fleet.per_agent.values())
         lifetimes = [r.t_end - r.t_start for r in recs if r.t_end]
         busy = sum(lifetimes)
-        sim_wait = sum(r.sim_wait_s for r in recs)
-        other_tools = sum(v for k, v in tools.items() if k != "simulate")  # simulate's wait is in sim_wait
+        # agent-seconds waiting for a simulation, suspended or not (Flowgentic's TOOL_WAIT)
+        sim_wait = self.states.agent_seconds()[AgentState.TOOL_WAIT]
+        other_tools = sum(v for k, v in tools.items() if k != "simulate")
         host = busy - model_wait - model_service - sim_wait - other_tools
         # The same agent-seconds, with the tools split into queue and run (M2's harness):
         # - a simulation's queue is submit to start in a worker; its run, start to result written;
@@ -233,6 +227,9 @@ class AgentHost:
             "mcp_run": round(mcp_run, 1),
             "in_process_tools": round(in_process, 1),
         }
+        collector = dict(report.collector)
+        freeze = collector.pop("freeze", {})
+        collector.pop("settings", None)
         return {
             "index": self.cfg.index,
             "agents": len(recs),
@@ -269,9 +266,9 @@ class AgentHost:
             "compute": self.compute.metrics(wall),
             "toolservice_client": self.toolservice.metrics(),
             "store": self.store.metrics(),
-            "saver": self.saver.metrics(),
-            "loop_lag": lag.weighted(),
-            "gc": {**gct.summary(), "threshold": list(gc.get_threshold()), "freeze": freeze},
+            "saver": self.saver.stats(),
+            "loop_lag": report.loop_lag,
+            "gc": {**collector, "threshold": [self.cfg.gc_threshold, *gc.get_threshold()[1:]], "freeze": freeze},
             "process": {**sampler.summary(), "cpu_s": round(cpu_s, 1), "cpu_share_of_wall": round(cpu_s / wall, 3)},
         }
 

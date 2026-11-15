@@ -1,11 +1,12 @@
-"""The store checkpointer: an interrupted graph resumes from the store, and old checkpoints are dropped."""
+"""Flowgentic's checkpointer on rascal's store: an interrupted graph resumes from the store, and old
+checkpoints are dropped."""
 
 import asyncio
 
+from flowgentic.langgraph import KeyValueSaver as StoreSaver
 from langgraph.graph import END, START, MessagesState, StateGraph
 
 from rascal.store import MemoryStore
-from rascal.store.saver import StoreSaver
 
 
 def graph(saver):
