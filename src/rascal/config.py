@@ -160,6 +160,10 @@ class ModelConfig:
     # counted from the reasoning text, with this tokenizer (a model directory or its tokenizer.json)
     # when given, otherwise as the reasoning's share of the reply's characters.
     tokenizer: str | None = None
+    # The model's thinking switch, as chat-template arguments: off for every call without a thinking
+    # budget, on for a call with one. Qwen3's by default; NVIDIA Nemotron 3 takes the same.
+    thinking_off: dict = field(default_factory=lambda: {"enable_thinking": False})
+    thinking_on: dict = field(default_factory=lambda: {"enable_thinking": True})
 
     def asdict(self) -> dict:
         d = dataclasses.asdict(self)

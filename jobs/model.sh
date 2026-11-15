@@ -8,9 +8,14 @@
 # The servers report per request how many prompt tokens they found in their prefix cache
 # (`--enable-prompt-tokens-details`), which the fleet client records to measure evictions.
 #
-# The reasoning knob: with RASCAL_REASONING set to a reasoning parser (`qwen3` for Qwen3-8B), the
-# servers split the model's thinking from its answer and honour a per-request thinking budget
-# (`thinking_token_budget`, vLLM 0.19). Without it they serve as before, and requests with a budget fail.
+# The model's settings, from jobs/local.env or the environment, Qwen3-8B's by default:
+# RASCAL_MODEL_NAME (the served name, Qwen3-8B) and RASCAL_TOOL_PARSER (hermes).
+#
+# The reasoning knob: with RASCAL_REASONING set to a reasoning parser (`qwen3` for Qwen3-8B,
+# `nemotron_v3` for Nemotron 3), the servers split the model's thinking from its answer and honour a
+# per-request thinking budget (`thinking_token_budget`, vLLM 0.19), counted from
+# RASCAL_REASONING_START to RASCAL_REASONING_END (`<think>` and `</think>`). Without it they serve as
+# before, and requests with a budget fail.
 set -u
 run=${1:?fleet directory}
 # shellcheck source=/dev/null
@@ -26,8 +31,8 @@ nvidia-smi --query-gpu=timestamp,index,utilization.gpu,memory.used --format=csv,
 smi=$!
 reasoning=()
 if [ -n "${RASCAL_REASONING:-}" ]; then
-	reasoning=(--reasoning-parser "$RASCAL_REASONING"
-		--reasoning-config '{"reasoning_start_str": "<think>", "reasoning_end_str": "</think>"}')
+	reasoning=(--reasoning-parser "$RASCAL_REASONING" --reasoning-config
+		"{\"reasoning_start_str\": \"${RASCAL_REASONING_START:-<think>}\", \"reasoning_end_str\": \"${RASCAL_REASONING_END:-</think>}\"}")
 	echo "reasoning: ${reasoning[*]}"
 fi
 pids=()
@@ -39,8 +44,9 @@ stop_all() {
 # One server at a time, so they do not race on vLLM's compile cache.
 for i in "${!devices[@]}"; do
 	port=$(python -c 'import socket; s = socket.socket(); s.bind(("", 0)); print(s.getsockname()[1])')
-	CUDA_VISIBLE_DEVICES=${devices[$i]} vllm serve "$RASCAL_MODEL" --served-model-name Qwen3-8B --host 0.0.0.0 --port "$port" \
-		--enable-prefix-caching --enable-auto-tool-choice --tool-call-parser hermes --enable-prompt-tokens-details \
+	CUDA_VISIBLE_DEVICES=${devices[$i]} vllm serve "$RASCAL_MODEL" --served-model-name "${RASCAL_MODEL_NAME:-Qwen3-8B}" \
+		--host 0.0.0.0 --port "$port" --enable-prefix-caching --enable-auto-tool-choice \
+		--tool-call-parser "${RASCAL_TOOL_PARSER:-hermes}" --enable-prompt-tokens-details \
 		--gpu-memory-utilization 0.9 --max-model-len 32768 "${reasoning[@]}" ${RASCAL_VLLM_ARGS:-} > "$run/vllm-$i.log" 2>&1 &
 	pids+=($!)
 	t0=$(date +%s)

@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import json
 import os
 import sys
 import time
@@ -105,6 +106,14 @@ def parse(argv: list[str] | None = None) -> LaunchConfig:
         "--tokenizer", default=None,
         help="the model's tokenizer (its directory or tokenizer.json), to count thinking tokens exactly",
     )  # fmt: skip
+    p.add_argument(
+        "--thinking-off", type=json.loads, default=m.thinking_off,
+        help="the model's chat-template arguments for thinking off, as JSON (default Qwen3's)",
+    )  # fmt: skip
+    p.add_argument(
+        "--thinking-on", type=json.loads, default=m.thinking_on,
+        help="the model's chat-template arguments for thinking on, as JSON (default Qwen3's)",
+    )  # fmt: skip
     p.add_argument("--vllm-interval", type=float, default=2.0, help="seconds between reads of the servers' counters")
     p.add_argument("--step", type=float, default=5.0, help="seconds per bin of the summary's time series")
     p.add_argument("--managers", type=int, default=4, help="RaDEX dictionary managers")
@@ -141,7 +150,7 @@ def parse(argv: list[str] | None = None) -> LaunchConfig:
         cap_tokens_per_replica=a.cap_tokens, cap_per_replica=a.cap, reply_reserve_tokens=a.reply_reserve,
         max_tokens=a.max_tokens, stub_replicas=a.stub_replicas, stub_latency_s=a.stub_latency,
         stub_kv_tokens=a.stub_kv_tokens, stub_tool_retries=a.stub_tool_retries, stub_decode_tps=a.stub_decode_rate,
-        tokenizer=a.tokenizer,
+        tokenizer=a.tokenizer, thinking_off=a.thinking_off, thinking_on=a.thinking_on,
     )  # fmt: skip
     run_id = a.run_id or f"{a.runtime}-{a.model}-{a.agents}-{time.strftime('%Y%m%dT%H%M%S')}"
     runs = Path(a.runs_dir or os.environ.get("RASCAL_RUNS", "runs"))

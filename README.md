@@ -72,8 +72,14 @@ modeled gain:
   B × s_i, its candidate's cost scale (`--sim-cost-sigma`), clipped to `--think-budget-max`.
 
 Every agent's decision calls have the same budget, so the scoring function still knows each agent's
-simulations in advance, and the run still verifies itself. The model servers need Qwen3's reasoning
-parser: set `RASCAL_REASONING=qwen3` when submitting the model job. vLLM 0.19's chat API does not
+simulations in advance, and the run still verifies itself. The model servers need a reasoning
+parser: set `RASCAL_REASONING=qwen3` when submitting the model job. The knob does not depend on
+Qwen3: the model's settings are configuration, Qwen3-8B's by default. The model job takes
+`RASCAL_MODEL_NAME`, `RASCAL_TOOL_PARSER`, `RASCAL_REASONING` and the strings that start and end the
+thinking (`RASCAL_REASONING_START`, `RASCAL_REASONING_END`; see `jobs/local.env.example`), and
+`rascal-launch` takes the thinking switch (`--thinking-off`, `--thinking-on`, as chat-template
+arguments in JSON) and `--model-name`. A budget of 0 with thinking on does not stop the thinking in
+vLLM 0.19.1, so calls without a budget keep thinking off. vLLM 0.19's chat API does not
 split thinking tokens out of its usage, so the fleet counts them from the reasoning text, exactly with
 `--tokenizer <model directory>` and otherwise by the reasoning's share of the reply's characters.
 The text itself is dropped, as `ChatOpenAI` drops it, so it stays out of the conversation. The stub

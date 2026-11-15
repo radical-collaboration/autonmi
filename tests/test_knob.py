@@ -305,3 +305,19 @@ def test_admission_counts_the_thinking_budget_and_the_estimate_leaves_the_thinki
     assert fleet.gates[0].tokens_max >= plain + 4000
     known = fleet.tokens.known["mat-000001"][1]
     assert known == fleet.rec["prompt"][-1] + fleet.rec["completion"][-1] - 4000  # without the thinking
+
+
+def test_the_thinking_switch_is_the_models_configuration():
+    other = {"thinking_off": {"thinking": False}, "thinking_on": {"thinking": True, "effort": "high"}}
+    cfg = ModelConfig(kind="openai", endpoints=["http://127.0.0.1:1"], **other)
+    model = openai_models(cfg)[0]
+    msgs = [HumanMessage("hi")]
+    assert model._get_request_payload(msgs)["extra_body"] == {"chat_template_kwargs": {"thinking": False}}
+    on = model._get_request_payload(msgs, **openai_think_kwargs(cfg)(256))["extra_body"]
+    assert on == {"chat_template_kwargs": {"thinking": True, "effort": "high"}, "thinking_token_budget": 256}
+    flags = parse(["--thinking-off", '{"thinking": false}', "--thinking-on", '{"thinking": true}']).model
+    assert (flags.thinking_off, flags.thinking_on) == ({"thinking": False}, {"thinking": True})
+    assert (parse([]).model.thinking_off, parse([]).model.thinking_on) == (
+        {"enable_thinking": False},
+        {"enable_thinking": True},
+    )

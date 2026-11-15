@@ -23,9 +23,10 @@ since the agent's previous call, and whether a simulation ran in between. From t
 works out how often an agent's context was evicted while it waited, and what that cost.
 
 The reasoning knob. A call can carry a thinking budget (`ainvoke(..., think_budget=b)`): to vLLM,
-`chat_template_kwargs: {enable_thinking: true}` and `thinking_token_budget: b` (the servers need
-`--reasoning-parser qwen3` and `--reasoning-config`), with `max_tokens` raised by b; to the stub,
-the budget itself. A call without one is sent as before, with thinking off. Per call the fleet
+the model's thinking switch turned on (`ModelConfig.thinking_on`, `chat_template_kwargs:
+{enable_thinking: true}` for Qwen3) and `thinking_token_budget: b` (the servers need a reasoning
+parser and `--reasoning-config`), with `max_tokens` raised by b; to the stub, the budget itself. A
+call without one is sent as before, with thinking off (`thinking_off`). Per call the fleet
 records the budget and the thinking tokens. vLLM 0.19's chat API does not split those out of its
 usage, so `ReasoningChatOpenAI` counts them from the reasoning text, which it then drops: like
 `ChatOpenAI`, it keeps the thinking out of the reply, and so out of the conversation's history.
@@ -509,8 +510,8 @@ def reasoning_chat_openai():
 
 
 def openai_models(cfg: ModelConfig) -> list:
-    """A `ChatOpenAI` per vLLM server, with G0's settings: temperature 0, thinking off. The calls
-    with a thinking budget turn thinking on (`openai_think_kwargs`)."""
+    """A `ChatOpenAI` per vLLM server, with G0's settings: temperature 0, thinking off (the model's
+    `thinking_off` switch). The calls with a thinking budget turn thinking on (`openai_think_kwargs`)."""
     cls = reasoning_chat_openai()
     return [
         cls(
@@ -521,7 +522,7 @@ def openai_models(cfg: ModelConfig) -> list:
             max_tokens=cfg.max_tokens,
             timeout=cfg.timeout_s,
             max_retries=2,
-            extra_body={"chat_template_kwargs": {"enable_thinking": False}},
+            extra_body={"chat_template_kwargs": dict(cfg.thinking_off)} if cfg.thinking_off else None,
             tokenizer_path=cfg.tokenizer,
         )
         for url in cfg.endpoints
@@ -529,12 +530,13 @@ def openai_models(cfg: ModelConfig) -> list:
 
 
 def openai_think_kwargs(cfg: ModelConfig):
-    """What a call with thinking budget `b` sends to vLLM 0.19: thinking on, the budget, and room
-    for it in `max_tokens`."""
+    """What a call with thinking budget `b` sends to vLLM 0.19: the model's thinking switch on, the
+    budget, and room for it in `max_tokens`. (A budget of 0 with thinking on does not stop the
+    thinking in vLLM 0.19.1, so a call without a budget keeps thinking off instead.)"""
 
     def kwargs(b: int) -> dict:
         return {
-            "extra_body": {"chat_template_kwargs": {"enable_thinking": True}, "thinking_token_budget": b},
+            "extra_body": {"chat_template_kwargs": dict(cfg.thinking_on), "thinking_token_budget": b},
             "max_tokens": cfg.max_tokens + b,
         }
 
