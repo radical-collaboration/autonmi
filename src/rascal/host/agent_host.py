@@ -79,8 +79,9 @@ class _Runner(GraphRunner):
 
     async def resume(self, agent: Agent, done: dict):
         rec = self.host.records[agent.id]
-        snapshot = await self.graph.aget_state(self._config(agent))  # read back from the store
-        if snapshot.next:
+        # Read back from the store; keep only the answer: the snapshot is the agent's whole state,
+        # and the agent runs on, through its model calls' admission waits, before this returns.
+        if (await self.graph.aget_state(self._config(agent))).next:
             rec.resumes_from_store += 1
         rec.resumes += 1
         return await self._after(agent, await super().resume(agent, done))
