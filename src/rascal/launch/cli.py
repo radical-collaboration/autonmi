@@ -76,6 +76,10 @@ def parse(argv: list[str] | None = None) -> LaunchConfig:
     p.add_argument("--stub-replicas", type=int, default=1)
     p.add_argument("--stub-latency", type=float, default=0.0, help="seconds per stub model call")
     p.add_argument("--stub-kv-tokens", type=int, default=0, help="the stub's prefix cache per replica, in tokens")
+    p.add_argument(
+        "--stub-tool-retries", type=int, default=m.stub_tool_retries,
+        help="times the stub asks again for a lookup that failed, as a model reading the error would",
+    )  # fmt: skip
     p.add_argument("--vllm-interval", type=float, default=2.0, help="seconds between reads of the servers' counters")
     p.add_argument("--step", type=float, default=5.0, help="seconds per bin of the summary's time series")
     p.add_argument("--managers", type=int, default=4, help="RaDEX dictionary managers")
@@ -102,7 +106,7 @@ def parse(argv: list[str] | None = None) -> LaunchConfig:
         kind=a.model, endpoints=[u for u in a.endpoints.split(",") if u], name=a.model_name,
         cap_tokens_per_replica=a.cap_tokens, cap_per_replica=a.cap, reply_reserve_tokens=a.reply_reserve,
         max_tokens=a.max_tokens, stub_replicas=a.stub_replicas, stub_latency_s=a.stub_latency,
-        stub_kv_tokens=a.stub_kv_tokens,
+        stub_kv_tokens=a.stub_kv_tokens, stub_tool_retries=a.stub_tool_retries,
     )  # fmt: skip
     run_id = a.run_id or f"{a.runtime}-{a.model}-{a.agents}-{time.strftime('%Y%m%dT%H%M%S')}"
     runs = Path(a.runs_dir or os.environ.get("RASCAL_RUNS", "runs"))

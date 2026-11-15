@@ -402,10 +402,8 @@ def make_fleet(cfg: ModelConfig, states: AgentStates | None, bench: Any = None, 
     elif cfg.kind == "stub":
         from rascal.workflow.stub import WorkflowStub
 
-        models = [
-            WorkflowStub(bench=bench, latency_s=cfg.stub_latency_s, kv_tokens=cfg.stub_kv_tokens)
-            for _ in range(cfg.stub_replicas)
-        ]
+        stub = {"latency_s": cfg.stub_latency_s, "kv_tokens": cfg.stub_kv_tokens, "tool_retries": cfg.stub_tool_retries}
+        models = [WorkflowStub(bench=bench, **stub) for _ in range(cfg.stub_replicas)]
     else:
         raise ValueError(f"unknown model kind {cfg.kind!r}")
     cap_tokens = share_of(cfg.cap_tokens_per_replica, share) if cfg.cap_tokens_per_replica else None

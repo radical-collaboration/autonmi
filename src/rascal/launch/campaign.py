@@ -509,6 +509,9 @@ def summarize(cfg, runtime, timeline, t_go, t_done, hosts, service, verification
     wrong_keys = int(_sum(hosts, "analyze_wrong_keys"))
     if wrong_keys:
         deviations["analyze_wrong_key"] = wrong_keys
+    lookups_again = sum(max(0, r["lookups"] - bench.lookup_calls) for r in rows)
+    if lookups_again:
+        deviations["lookup_asked_again"] = lookups_again  # after a failed lookup, or by the model's choice
     calls = load_calls(Path(cfg.run_dir) / "raw", cfg.processes)
     waits, services = calls["wait"], calls["service"]
     suspensions, resumes, from_store = (int(_sum(hosts, k)) for k in ("suspensions", "resumes", "resumes_from_store"))

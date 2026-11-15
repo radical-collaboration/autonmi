@@ -6,6 +6,10 @@ reference's conditions, analyze, simulate at each analysis's next point until on
 (or the simulation budget is spent), report the best analysis, then say DONE. Every reply carries
 `usage_metadata` at characters / 4. With `latency_s` it sleeps that long per call, as a server would.
 
+A lookup that fails (the tool answers `{"error": ...}`, e.g. after the tool service's timeout) is
+asked for again, as a model that reads the error would, up to `tool_retries` times in a row; after
+that the stub raises `ToolGaveUp`, and the agent ends with that error (MTU-120).
+
 With `kv_tokens` it keeps a prefix cache of that many tokens, least recently used first out, one
 entry per conversation, and reports the prompt tokens it found there (`cache_read`), as vLLM does
 with `--enable-prompt-tokens-details`.
@@ -30,6 +34,10 @@ from rascal.workflow import physics
 CID = re.compile(r"mat-\d{6}")
 
 
+class ToolGaveUp(RuntimeError):
+    """A tool kept failing after the stub's retries."""
+
+
 def _data(m: ToolMessage) -> dict:
     try:
         d = json.loads(m.content)
@@ -45,6 +53,7 @@ class WorkflowStub(BaseChatModel):
     latency_s: float = 0.0
     kv_tokens: int = 0
     kv: Any = None  # conversation -> tokens cached, oldest first
+    tool_retries: int = 3
 
     @property
     def _llm_type(self) -> str:
@@ -66,7 +75,15 @@ class WorkflowStub(BaseChatModel):
         lookups, sims, analyses = by("lookup_reference"), by("simulate"), by("analyze")
         if by("report"):
             return None
-        if len(lookups) < bench.lookup_calls:
+        found = [d for d in lookups if "error" not in d]
+        if len(found) < bench.lookup_calls:
+            failed = 0  # the lookups that failed since the last that did not
+            for d in reversed(lookups):
+                if "error" not in d:
+                    break
+                failed += 1
+            if failed > self.tool_retries:
+                raise ToolGaveUp(f"lookup_reference failed {failed} times in a row: {lookups[-1]['error']}"[:400])
             return "lookup_reference", {"material": cid}
         start = physics.reference(physics.candidate(physics.index_of(cid), bench), bench)
         if not results:  # no look-ups asked for: start from the conditions in the task
