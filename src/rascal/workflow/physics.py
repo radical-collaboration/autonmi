@@ -14,6 +14,12 @@ the next conditions, `contraction` times as far from the optimum as the ones sim
 whether the score has converged. Everything is a function of the run's seed and the candidate, so
 every process computes the same values.
 
+The reasoning knob. Each candidate has a seeded simulation-cost scale (`cost_scale`), which
+multiplies its simulations' durations and sets its agent's thinking budget under the proportional
+policy (`think_budget`). Reasoning makes the analyses point closer to the optimum: the analysis of
+a simulation whose conditions a decision call with budget b chose uses `contraction(b)`. Every
+agent's decision calls get the same budget, so `expected_sims` still knows each agent's count.
+
 Standard library only: the simulation function imports this module in RHAPSODY's workers.
 """
 
@@ -77,9 +83,37 @@ def converged(c: Candidate, s: float, bench: Benchmark) -> bool:
     return s >= (1.0 - bench.converge_tol) * c.best
 
 
-def next_point(c: Candidate, temperature: float, doping: float, bench: Benchmark) -> tuple[float, float]:
-    """Where the analysis points after a simulation at (temperature, doping), rounded as it reports it."""
-    k = bench.contraction
+def cost_scale(index: int, bench: Benchmark) -> float:
+    """Candidate `index`'s simulation-cost scale: lognormal, median 1, shape `sim_cost_sigma` (1 with 0)."""
+    if bench.sim_cost_sigma <= 0:
+        return 1.0
+    return random.Random(f"rascal-cost/{bench.seed}/{index}").lognormvariate(0.0, bench.sim_cost_sigma)
+
+
+def think_budget(index: int, bench: Benchmark) -> int:
+    """The thinking budget (tokens) of candidate `index`'s agent's decision calls, by `think_policy`."""
+    b = bench.think_budget
+    if b <= 0:
+        return 0
+    if bench.think_policy == "proportional":
+        return min(round(b * cost_scale(index, bench)), bench.think_budget_max)
+    return b
+
+
+def contraction(budget: int, bench: Benchmark) -> float:
+    """The analyses' contraction after a decision call with this budget: `contraction` with no budget
+    or no gain, smaller with more budget, with diminishing returns."""
+    if budget <= 0 or bench.think_gain <= 0:
+        return bench.contraction
+    return bench.contraction / (1.0 + bench.think_gain * math.log2(1.0 + budget / 256.0))
+
+
+def next_point(
+    c: Candidate, temperature: float, doping: float, bench: Benchmark, budget: int = 0
+) -> tuple[float, float]:
+    """Where the analysis points after a simulation at (temperature, doping), rounded as it reports it.
+    `budget` is the thinking budget of the decision call that chose (temperature, doping)."""
+    k = contraction(budget, bench)
     t = _clip(c.t_opt + k * (temperature - c.t_opt), T_RANGE)
     d = _clip(c.d_opt + k * (doping - c.d_opt), D_RANGE)
     return round(t, 1), round(d, 4)
@@ -90,23 +124,24 @@ def optimum(c: Candidate) -> tuple[float, float]:
 
 
 def analysis(
-    c: Candidate, temperature: float, doping: float, n: int, bench: Benchmark
+    c: Candidate, temperature: float, doping: float, n: int, bench: Benchmark, budget: int = 0
 ) -> tuple[float, bool, tuple | None]:
     """The analysis of the agent's `n`-th simulation (from 1): `(score, converged, next point or None)`.
 
     With `bench.sims_per_agent` 0, an agent has converged once its score is within `converge_tol` of
-    the best, and the next point is `contraction` times as far from the optimum. With
-    `sims_per_agent` k, it has converged at its k-th simulation, and the (k-1)-th analysis points at
-    the optimum.
+    the best, and the next point is `contraction(budget)` times as far from the optimum, where
+    `budget` is the thinking budget of the decision call that chose the simulation's conditions.
+    With `sims_per_agent` k, it has converged at its k-th simulation, and the (k-1)-th analysis
+    points at the optimum.
     """
     s = score(c, temperature, doping)
     k = bench.sims_per_agent
     if k:
         done = n >= k
-        nxt = None if done else (optimum(c) if n == k - 1 else next_point(c, temperature, doping, bench))
+        nxt = None if done else (optimum(c) if n == k - 1 else next_point(c, temperature, doping, bench, budget))
     else:
         done = converged(c, s, bench)
-        nxt = None if done else next_point(c, temperature, doping, bench)
+        nxt = None if done else next_point(c, temperature, doping, bench, budget)
     return s, done, nxt
 
 
@@ -118,10 +153,12 @@ def reference(c: Candidate, bench: Benchmark) -> tuple[float, float]:
 
 
 def expected_sims(c: Candidate, bench: Benchmark) -> int:
-    """Simulations an agent that follows every analysis runs: from the reference until it converges."""
+    """Simulations an agent that follows every analysis runs: from the reference until it converges.
+    Its decision calls all have its budget, so every analysis uses `contraction(think_budget)`."""
     t, d = reference(c, bench)
+    b = think_budget(c.index, bench)
     for n in range(1, bench.max_sims + 1):
-        _, done, nxt = analysis(c, t, d, n, bench)
+        _, done, nxt = analysis(c, t, d, n, bench, b)
         if done:
             return n
         t, d = nxt
@@ -143,13 +180,21 @@ def verifies(c: Candidate, temperature: float, doping: float, bench: Benchmark) 
 
 
 def sim_seconds(c: Candidate, temperature: float, doping: float, bench: Benchmark) -> float:
-    """The simulation's duration, drawn from a seed of the candidate and the parameters."""
+    """The simulation's duration, drawn from a seed of the candidate and the parameters, times the
+    candidate's cost scale."""
     if bench.sim_distribution == "fixed":
-        return bench.sim_median_s
-    r = random.Random(f"rascal-sim/{bench.seed}/{c.cid}/{temperature:.3f}/{doping:.5f}")
-    if bench.sim_distribution == "uniform":
-        return r.uniform(*bench.sim_range_s)
-    return r.lognormvariate(math.log(bench.sim_median_s), bench.sim_sigma) if bench.sim_median_s > 0 else 0.0
+        seconds = bench.sim_median_s
+    else:
+        r = random.Random(f"rascal-sim/{bench.seed}/{c.cid}/{temperature:.3f}/{doping:.5f}")
+        if bench.sim_distribution == "uniform":
+            seconds = r.uniform(*bench.sim_range_s)
+        elif bench.sim_median_s > 0:
+            seconds = r.lognormvariate(math.log(bench.sim_median_s), bench.sim_sigma)
+        else:
+            seconds = 0.0
+    if bench.sim_cost_sigma > 0:
+        seconds *= cost_scale(c.index, bench)
+    return seconds
 
 
 def spectrum(c: Candidate, temperature: float, doping: float, n: int) -> list[float]:

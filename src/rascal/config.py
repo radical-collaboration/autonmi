@@ -38,6 +38,19 @@ class Benchmark:
     Suspension. Before each simulation an agent suspends (checkpoint to the store, state dropped,
     resumed from the store when the simulation ends) with probability `suspend_fraction`, drawn per
     simulation from a seed; otherwise it waits for the simulation in memory.
+
+    Simulation cost per candidate. Each candidate gets a seeded cost scale s (lognormal, median 1,
+    shape `sim_cost_sigma`) that multiplies its simulations' durations. With 0, s is 1 for all.
+
+    The reasoning knob. A decision call is a model call that follows a reference lookup or an
+    analysis (or, without lookups, the first call): it chooses the next simulation or stops. Each
+    agent's decision calls get a thinking budget in tokens: `think_budget` B for every agent
+    (`think_policy` "fixed"), or B times its candidate's cost scale s, clipped to
+    `think_budget_max` ("proportional"). The other calls keep thinking off. Reasoning costs the
+    thinking tokens, and buys a modeled gain: the analysis of a simulation whose conditions a call
+    with budget b chose points at next conditions `contraction / (1 + think_gain * log2(1 + b /
+    256))` times as far from the optimum. With `think_budget` 0 the workflow is the one without the
+    knob; with `think_gain` 0, reasoning costs tokens and changes nothing else.
     """
 
     agents: int = 100
@@ -64,6 +77,13 @@ class Benchmark:
     verify_tol: float = 0.05
     # agents per process (the cap decided after MTU-87)
     agents_per_process: int = 5000
+    # simulation cost per candidate: the shape of its lognormal cost scale (median 1)
+    sim_cost_sigma: float = 0.0
+    # the reasoning knob: thinking budget per decision call (tokens), how it is set per agent, its gain
+    think_budget: int = 0
+    think_policy: str = "fixed"  # fixed: B for every agent; proportional: B times the cost scale
+    think_budget_max: int = 8192  # the clip of a proportional budget
+    think_gain: float = 0.0
 
     def __post_init__(self) -> None:
         if self.max_sims < 1:
@@ -80,14 +100,23 @@ class Benchmark:
             raise ValueError("suspend_fraction must be in [0, 1]")
         if not 0 < self.contraction < 1:
             raise ValueError("contraction must be in (0, 1)")
+        if self.sim_cost_sigma < 0:
+            raise ValueError("sim_cost_sigma must be 0 or more")
+        if self.think_budget < 0 or self.think_budget_max < 0:
+            raise ValueError("think_budget and think_budget_max must be 0 or more")
+        if self.think_policy not in ("fixed", "proportional"):
+            raise ValueError(f"unknown think_policy {self.think_policy!r}")
+        if self.think_gain < 0:
+            raise ValueError("think_gain must be 0 or more")
 
     @property
     def sim_mean_s(self) -> float:
+        cost = math.exp(self.sim_cost_sigma**2 / 2)  # the mean of the candidates' cost scales
         if self.sim_distribution == "fixed":
-            return self.sim_median_s
+            return self.sim_median_s * cost
         if self.sim_distribution == "uniform":
-            return sum(self.sim_range_s) / 2
-        return self.sim_median_s * math.exp(self.sim_sigma**2 / 2)
+            return sum(self.sim_range_s) / 2 * cost
+        return self.sim_median_s * math.exp(self.sim_sigma**2 / 2) * cost
 
     def model_calls_per_agent(self, sims: int) -> int:
         """Model calls of an agent that follows the workflow and runs `sims` simulations."""
@@ -126,6 +155,11 @@ class ModelConfig:
     stub_latency_s: float = 0.0
     stub_kv_tokens: int = 0  # the stub's prefix cache per replica, in tokens (0: it reports none)
     stub_tool_retries: int = 3  # times the stub asks again for a lookup that failed, as a model would
+    stub_decode_tps: float = 30.0  # the stub's thinking, in tokens/s per call: its latency grows with the budget
+    # Thinking tokens per call: vLLM 0.19's chat API does not split them out of its usage, so they are
+    # counted from the reasoning text, with this tokenizer (a model directory or its tokenizer.json)
+    # when given, otherwise as the reasoning's share of the reply's characters.
+    tokenizer: str | None = None
 
     def asdict(self) -> dict:
         d = dataclasses.asdict(self)

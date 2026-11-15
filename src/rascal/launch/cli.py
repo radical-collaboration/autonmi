@@ -51,6 +51,23 @@ def parse(argv: list[str] | None = None) -> LaunchConfig:
         "--no-suspend", dest="suspend_fraction", action="store_const", const=0.0, help="--suspend-fraction 0"
     )
     p.add_argument("--agents-per-process", type=int, default=d.agents_per_process)
+    p.add_argument(
+        "--sim-cost-sigma", type=float, default=d.sim_cost_sigma,
+        help="spread of each candidate's simulation-cost scale (lognormal, median 1; 0: the same for all)",
+    )  # fmt: skip
+    p.add_argument(
+        "--think-budget", type=int, default=d.think_budget,
+        help="thinking budget (tokens) of each decision call; 0: thinking off, as without the knob",
+    )  # fmt: skip
+    p.add_argument(
+        "--think-policy", choices=["fixed", "proportional"], default=d.think_policy,
+        help="fixed: every agent gets the budget; proportional: the budget times its candidate's cost scale",
+    )  # fmt: skip
+    p.add_argument("--think-budget-max", type=int, default=d.think_budget_max, help="the clip of a proportional budget")
+    p.add_argument(
+        "--think-gain", type=float, default=d.think_gain,
+        help="the modeled gain of reasoning: contraction / (1 + gain * log2(1 + budget / 256)); 0: cost only",
+    )  # fmt: skip
     p.add_argument("--model", choices=["stub", "openai"], default="stub")
     p.add_argument("--endpoints", default="", help="comma-separated vLLM base URLs")
     p.add_argument("--endpoints-file", default=None)
@@ -80,6 +97,14 @@ def parse(argv: list[str] | None = None) -> LaunchConfig:
         "--stub-tool-retries", type=int, default=m.stub_tool_retries,
         help="times the stub asks again for a lookup that failed, as a model reading the error would",
     )  # fmt: skip
+    p.add_argument(
+        "--stub-decode-rate", type=float, default=m.stub_decode_tps,
+        help="the stub's thinking tokens per second of a call: its latency grows with the budget",
+    )  # fmt: skip
+    p.add_argument(
+        "--tokenizer", default=None,
+        help="the model's tokenizer (its directory or tokenizer.json), to count thinking tokens exactly",
+    )  # fmt: skip
     p.add_argument("--vllm-interval", type=float, default=2.0, help="seconds between reads of the servers' counters")
     p.add_argument("--step", type=float, default=5.0, help="seconds per bin of the summary's time series")
     p.add_argument("--managers", type=int, default=4, help="RaDEX dictionary managers")
@@ -108,12 +133,15 @@ def parse(argv: list[str] | None = None) -> LaunchConfig:
         sim_distribution=a.sim_distribution, sim_median_s=a.sim_median, sim_sigma=a.sim_sigma, sim_range_s=tuple(a.sim_range),
         sim_out_elems=a.sim_out_elems, sim_burn=a.burn, mcp_latency_ms=tuple(a.mcp_latency_ms),
         suspend_fraction=a.suspend_fraction, agents_per_process=a.agents_per_process,
+        sim_cost_sigma=a.sim_cost_sigma, think_budget=a.think_budget, think_policy=a.think_policy,
+        think_budget_max=a.think_budget_max, think_gain=a.think_gain,
     )  # fmt: skip
     model = ModelConfig(
         kind=a.model, endpoints=[u for u in a.endpoints.split(",") if u], name=a.model_name,
         cap_tokens_per_replica=a.cap_tokens, cap_per_replica=a.cap, reply_reserve_tokens=a.reply_reserve,
         max_tokens=a.max_tokens, stub_replicas=a.stub_replicas, stub_latency_s=a.stub_latency,
-        stub_kv_tokens=a.stub_kv_tokens, stub_tool_retries=a.stub_tool_retries,
+        stub_kv_tokens=a.stub_kv_tokens, stub_tool_retries=a.stub_tool_retries, stub_decode_tps=a.stub_decode_rate,
+        tokenizer=a.tokenizer,
     )  # fmt: skip
     run_id = a.run_id or f"{a.runtime}-{a.model}-{a.agents}-{time.strftime('%Y%m%dT%H%M%S')}"
     runs = Path(a.runs_dir or os.environ.get("RASCAL_RUNS", "runs"))

@@ -60,6 +60,7 @@ class AgentRecord:
     store_misses: int = 0  # analyses of a key a simulation wrote that the store did not have
     wrong_keys: list = field(default_factory=list)  # keys the model passed to analyze that no simulation returned
     sims: list = field(default_factory=list)  # (temperature, doping, result key)
+    sim_budgets: dict = field(default_factory=dict)  # result key -> thinking budget of the call that chose it
     report: dict | None = None
     tool_s: dict = field(default_factory=lambda: defaultdict(float))
 
@@ -281,8 +282,15 @@ class AgentHost:
         for r in self.records.values():
             d = asdict(r)
             d["tool_s"] = dict(r.tool_s)
-            calls, wait, service = per_agent.get(r.cid, (0, 0.0, 0.0))
+            calls, wait, service, thinking = per_agent.get(r.cid, (0, 0.0, 0.0, 0))
             d.update(model_calls=calls, model_wait_s=wait, model_service_s=service)
+            if self.bench.think_budget or self.bench.sim_cost_sigma:
+                i = physics.index_of(r.cid)
+                d.update(
+                    think_budget=physics.think_budget(i, self.bench),
+                    thinking_tokens=thinking,
+                    cost_scale=round(physics.cost_scale(i, self.bench), 4),
+                )
             d["sim_drawn_s"] = round(self.compute.thread_seconds.get(r.cid, 0.0), 3)
             rows.append(d)
         return rows
