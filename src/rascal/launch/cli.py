@@ -76,11 +76,22 @@ def parse(argv: list[str] | None = None) -> LaunchConfig:
     p.add_argument("--stub-replicas", type=int, default=1)
     p.add_argument("--stub-latency", type=float, default=0.0, help="seconds per stub model call")
     p.add_argument("--stub-kv-tokens", type=int, default=0, help="the stub's prefix cache per replica, in tokens")
+    p.add_argument(
+        "--stub-tool-retries", type=int, default=m.stub_tool_retries,
+        help="times the stub asks again for a lookup that failed, as a model reading the error would",
+    )  # fmt: skip
     p.add_argument("--vllm-interval", type=float, default=2.0, help="seconds between reads of the servers' counters")
     p.add_argument("--step", type=float, default=5.0, help="seconds per bin of the summary's time series")
     p.add_argument("--managers", type=int, default=4, help="RaDEX dictionary managers")
     p.add_argument("--manager-gib", type=float, default=2.0)
-    p.add_argument("--mcp-clients", type=int, default=8)
+    p.add_argument(
+        "--mcp-servers", type=int, default=4, help="MCP server processes (one serves about 3,000 lookups/s on a core)"
+    )
+    p.add_argument(
+        "--toolservices", type=int, default=8,
+        help="tool-service processes, each for a share of the agent processes (one gets through about 1,300 lookups/s)",
+    )  # fmt: skip
+    p.add_argument("--mcp-clients", type=int, default=8, help="MCP clients per tool service, at least one per server")
     p.add_argument("--mcp-per-client", type=int, default=16)
     p.add_argument("--start-batch", type=int, default=100)
     p.add_argument("--start-interval", type=float, default=0.5)
@@ -102,14 +113,15 @@ def parse(argv: list[str] | None = None) -> LaunchConfig:
         kind=a.model, endpoints=[u for u in a.endpoints.split(",") if u], name=a.model_name,
         cap_tokens_per_replica=a.cap_tokens, cap_per_replica=a.cap, reply_reserve_tokens=a.reply_reserve,
         max_tokens=a.max_tokens, stub_replicas=a.stub_replicas, stub_latency_s=a.stub_latency,
-        stub_kv_tokens=a.stub_kv_tokens,
+        stub_kv_tokens=a.stub_kv_tokens, stub_tool_retries=a.stub_tool_retries,
     )  # fmt: skip
     run_id = a.run_id or f"{a.runtime}-{a.model}-{a.agents}-{time.strftime('%Y%m%dT%H%M%S')}"
     runs = Path(a.runs_dir or os.environ.get("RASCAL_RUNS", "runs"))
     return LaunchConfig(
         run_id=run_id, run_dir=str(runs / run_id), runtime=a.runtime, bench=bench, model=model,
         processes=a.processes, workers=a.workers, managers=a.managers, manager_gib=a.manager_gib,
-        mcp_clients=a.mcp_clients, mcp_per_client=a.mcp_per_client, start_batch=a.start_batch,
+        mcp_servers=a.mcp_servers, toolservices=a.toolservices, mcp_clients=a.mcp_clients,
+        mcp_per_client=a.mcp_per_client, start_batch=a.start_batch,
         start_interval_s=a.start_interval, endpoints_file=a.endpoints_file, api_key_file=a.api_key_file,
         stop_file=a.stop_file, gpu_log=a.gpu_log, model_wait_s=a.model_wait, timeout_s=a.timeout, label=a.label,
         replica_rate=a.replica_rate, vllm_interval_s=a.vllm_interval, step_s=a.step,

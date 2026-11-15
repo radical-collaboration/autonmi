@@ -1,6 +1,6 @@
 """The campaign: start the components in order, run the agents, verify, rank, report, tear down.
 
-Order: the store (RaDEX on a Dragon dictionary), the MCP reference-data server, the tool service,
+Order: the store (RaDEX on a Dragon dictionary), the MCP reference-data servers, the tool services,
 the model fleet (checked, not started: vLLM runs as a separate GPU job reached over HTTP), then the
 agent processes. Each component reports ready before the next starts. The agents start together on
 one signal; the campaign's wall time runs from that signal to the last agent process's report.
@@ -13,8 +13,6 @@ import json
 import os
 import platform
 import socket
-import subprocess
-import sys
 import time
 import urllib.request
 from dataclasses import dataclass, field
@@ -28,6 +26,7 @@ from rascal.launch.verify import rank, read_reports, verify
 from rascal.store import open_store
 from rascal.telemetry import CATEGORY, STATE_NAMES, percentiles
 from rascal.telemetry.vllm import VllmSampler, kv_capacity
+from rascal.toolservice.mcp_server import cpu_s, start_servers, stop_servers
 from rascal.toolservice.service import pack, service_main
 
 
@@ -42,7 +41,12 @@ class LaunchConfig:
     workers: int | None = None  # per agent process
     managers: int = 4
     manager_gib: float = 2.0
-    mcp_clients: int = 8
+    # The 100K start (MTU-120): on a node with 80 busy workers, a service got through about 650 lookups/s
+    # and a server about 1,350/s; 4 servers and 8 services answered 100,000 lookups in 21 s, and one
+    # service alone timed out.
+    mcp_servers: int = 4  # MCP server processes; each service's clients take them in turn
+    toolservices: int = 8  # tool-service processes, at most one per agent process; process i uses service i mod S
+    mcp_clients: int = 8  # per service, at least one per server
     mcp_per_client: int = 16
     start_batch: int = 100
     start_interval_s: float = 0.5
@@ -94,23 +98,6 @@ class Control:
             else:
                 print(f"control: unexpected {msg[0]} while waiting for {kind}", flush=True)
         return got
-
-
-def free_port() -> int:
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
-
-
-def wait_port(port: int, timeout: float) -> None:
-    end = time.monotonic() + timeout
-    while time.monotonic() < end:
-        try:
-            with socket.create_connection(("127.0.0.1", port), timeout=1):
-                return
-        except OSError:
-            time.sleep(0.2)
-    raise TimeoutError(f"nothing listens on 127.0.0.1:{port} after {timeout} s")
 
 
 def http_get(url: str, timeout: float = 10.0, key: str | None = None) -> str:
@@ -274,7 +261,7 @@ async def run(cfg: LaunchConfig) -> dict:
     raw_dir.mkdir(parents=True, exist_ok=True)
     runtime = DragonRuntime(cfg.managers, cfg.manager_gib) if cfg.runtime == "dragon" else LocalRuntime()
     timeline: dict[str, float] = {"launch": time.time()}
-    mcp_proc = None
+    mcp_procs: list = []
     sampler = None
     summary: dict = {}
     t_go = t_done = None
@@ -285,41 +272,31 @@ async def run(cfg: LaunchConfig) -> dict:
         timeline["store_ready"] = time.time()
         print(f"[launch] store ready: {runtime.describe()}", flush=True)
 
-        # 2. the MCP server
-        port = free_port()
-        mcp_log = open(raw_dir / "mcp-server.log", "w")  # noqa: SIM115 - open for the run
-        mcp_proc = subprocess.Popen(
-            [
-                sys.executable,
-                "-m",
-                "rascal.toolservice.mcp_server",
-                "--port",
-                str(port),
-                "--bench",
-                json.dumps(bench.asdict()),
-            ],
-            stdout=mcp_log,
-            stderr=subprocess.STDOUT,
-        )
-        await asyncio.to_thread(wait_port, port, 60.0)
+        # 2. the MCP servers
+        mcp_procs, mcp_urls = await asyncio.to_thread(start_servers, cfg.mcp_servers, bench, raw_dir)
         timeline["mcp_ready"] = time.time()
-        print(f"[launch] MCP server ready on port {port}", flush=True)
+        print(f"[launch] {len(mcp_urls)} MCP server(s) ready: {', '.join(mcp_urls)}", flush=True)
 
-        # 3. the tool service
-        req_q = runtime.queue(8192)
+        # 3. the tool services, each for a share of the agent processes, each with clients on every server
+        services = max(1, min(cfg.toolservices, p))
+        req_qs = [runtime.queue(8192) for _ in range(services)]
         reply_qs = [runtime.queue(4096) for _ in range(p)]
         ctrl_q = runtime.queue(256)
         go_q = runtime.queue(p + 1)
         control = Control(ctrl_q)
-        svc_cfg = {
-            "mcp_url": f"http://127.0.0.1:{port}/mcp",
-            "clients": cfg.mcp_clients,
-            "per_client": cfg.mcp_per_client,
-        }
-        runtime.start(service_main, (svc_cfg, req_q, reply_qs, ctrl_q), "toolservice")
-        await control.expect("service-ready", 1, 120.0)
+        for k in range(services):
+            turn = k % len(mcp_urls)
+            svc_cfg = {
+                "index": k,
+                "mcp_urls": mcp_urls[turn:] + mcp_urls[:turn],  # so that the services' first clients differ
+                "clients": max(cfg.mcp_clients, len(mcp_urls)),
+                "per_client": cfg.mcp_per_client,
+                "times_path": str(raw_dir / f"toolservice-{k}-times.npy"),
+            }
+            runtime.start(service_main, (svc_cfg, req_qs[k], reply_qs, ctrl_q), f"toolservice-{k}")
+        await control.expect("service-ready", services, 120.0)
         timeline["service_ready"] = time.time()
-        print("[launch] tool service ready", flush=True)
+        print(f"[launch] {services} tool service(s) ready", flush=True)
 
         # 4. the model fleet
         fleet_info = await wait_models(cfg)
@@ -342,6 +319,7 @@ async def run(cfg: LaunchConfig) -> dict:
             )  # fmt: skip
             first += count
         for h in hosts:
+            req_q = req_qs[h.index % services]
             runtime.start(host_main, (h, req_q, reply_qs[h.index], ctrl_q, go_q), f"agent-host-{h.index}")
         ready = await control.expect("host-ready", p, 900.0)
         timeline["hosts_ready"] = time.time()
@@ -366,8 +344,13 @@ async def run(cfg: LaunchConfig) -> dict:
             await asyncio.to_thread(sampler.stop)
             vllm_raw = sampler.raw()
             (raw_dir / "vllm.json").write_text(json.dumps(vllm_raw))
-        req_q.put(pack(None))
-        service_metrics = (await control.expect("service-done", 1, 120.0))[0][1]
+        mcp_cpu = [cpu_s(proc.pid) for proc in mcp_procs]
+        for q in req_qs:
+            q.put(pack(None))
+        done_msgs = await control.expect("service-done", services, 120.0)
+        service_metrics = merge_services([m[1] for m in done_msgs])
+        service_metrics["mcp_servers_cpu_s"] = [None if c is None else round(c, 1) for c in mcp_cpu]
+        service_metrics["lookups"] = lookup_record(raw_dir, services, t_go, cfg.step_s)
         vllm_after = {u: vllm_counters(u, model.api_key) for u in model.endpoints} if model.kind == "openai" else {}
         reports = await asyncio.to_thread(read_reports, store, n)
         rows = []
@@ -390,16 +373,69 @@ async def run(cfg: LaunchConfig) -> dict:
             sampler.stop()
         if cfg.stop_file:
             Path(cfg.stop_file).touch()
-        if mcp_proc is not None:
-            mcp_proc.terminate()
-            try:
-                mcp_proc.wait(10)
-            except subprocess.TimeoutExpired:
-                mcp_proc.kill()
+        stop_servers(mcp_procs)
         try:
             await asyncio.wait_for(runtime.stop(), 180)
         except Exception as exc:  # noqa: BLE001 - the summary is already written
             print(f"[launch] teardown: {type(exc).__name__}: {exc}", flush=True)
+
+
+def merge_services(ms: list[dict]) -> dict:
+    """The tool services' metrics: counts summed, and each service's own under `per_service`."""
+    ms = sorted(ms, key=lambda m: m.get("index", 0))
+    out: dict = {"services": len(ms)}
+    for k in ("received", "unique", "repeats_running", "repeats_done", "reply_messages", "reader_passes"):
+        out[k] = sum(m.get(k) or 0 for m in ms)
+    for k in ("ok", "failed"):
+        total: dict[str, int] = {}
+        for m in ms:
+            for tool, n in m[k].items():
+                total[tool] = total.get(tool, 0) + n
+        out[k] = total
+    out["failures"] = [f for m in ms for f in m["failures"]][:10]
+    served: dict[str, int] = {}
+    for m in ms:
+        for url, n in (m.get("pool") or {}).get("served_per_server", {}).items():
+            served[url] = served.get(url, 0) + n
+    out["served_per_server"] = served
+    keep = ("index", "received", "queue_s", "call_s", "cpu_s", "up_s", "pool")
+    out["per_service"] = [{k: m[k] for k in keep if k in m} for m in ms]
+    return out
+
+
+def lookup_record(raw_dir: Path, services: int, t_go: float, step: float) -> dict:
+    """The MCP calls through the tool services, from each call's times (`toolservice-<k>-times.npy`):
+    when the first was asked and the last answered, from the go signal; each call's time at the
+    service and its wait there for a free client; the peak rate; and per bin of `step` seconds, the
+    calls asked and answered per second and the calls at the services at the bin's end."""
+    import numpy as np
+
+    parts = [raw_dir / f"toolservice-{k}-times.npy" for k in range(services)]
+    parts = [np.load(f) for f in parts if f.exists()]
+    t = np.concatenate(parts) if parts else np.zeros((0, 4))
+    if not len(t):
+        return {"calls": 0}
+    recv, call, done, ok = (t[:, i] - (t_go if i < 3 else 0.0) for i in range(4))
+    end = float(done.max())
+    edges = np.arange(0.0, end + step, step)
+    asked = np.histogram(recv, edges)[0]
+    answered = np.histogram(done, edges)[0]
+    per_s = np.histogram(done, np.arange(0.0, end + 1.0, 1.0))[0]
+    return {
+        "calls": len(t),
+        "failed": int((ok == 0).sum()),
+        "first_asked_s": round(float(recv.min()), 2),
+        "last_answered_s": round(end, 2),
+        "at_service_s": percentiles((done - recv).tolist()),
+        "waiting_for_a_client_s": percentiles((call - recv).tolist()),
+        "peak_answered_per_s": int(per_s.max()) if len(per_s) else 0,
+        "over_time": {
+            "t_s": [round(float(x), 1) for x in edges[:-1]],
+            "asked_per_s": [round(float(x) / step, 1) for x in asked],
+            "answered_per_s": [round(float(x) / step, 1) for x in answered],
+            "at_service": (np.cumsum(asked) - np.cumsum(answered)).tolist(),
+        },
+    }
 
 
 def load_calls(raw_dir: Path, processes: int) -> dict:
@@ -509,6 +545,9 @@ def summarize(cfg, runtime, timeline, t_go, t_done, hosts, service, verification
     wrong_keys = int(_sum(hosts, "analyze_wrong_keys"))
     if wrong_keys:
         deviations["analyze_wrong_key"] = wrong_keys
+    lookups_again = sum(max(0, r["lookups"] - bench.lookup_calls) for r in rows)
+    if lookups_again:
+        deviations["lookup_asked_again"] = lookups_again  # after a failed lookup, or by the model's choice
     calls = load_calls(Path(cfg.run_dir) / "raw", cfg.processes)
     waits, services = calls["wait"], calls["service"]
     suspensions, resumes, from_store = (int(_sum(hosts, k)) for k in ("suspensions", "resumes", "resumes_from_store"))
@@ -551,6 +590,8 @@ def summarize(cfg, runtime, timeline, t_go, t_done, hosts, service, verification
             "runtime": runtime.describe(),
             "processes": cfg.processes,
             "workers_per_process": cfg.workers,
+            "mcp_servers": cfg.mcp_servers,
+            "toolservices": cfg.toolservices,
             "mcp_clients": cfg.mcp_clients,
             "mcp_per_client": cfg.mcp_per_client,
             "start_batch": cfg.start_batch,

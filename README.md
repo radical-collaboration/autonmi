@@ -43,9 +43,9 @@ records the parameters it used:
 | `rascal.fleet` | the model fleet's client: a `ChatOpenAI` per vLLM replica, stable routing by thread id, admission per replica in tokens of live context and in requests, shared by the agent processes |
 | `rascal.host` | an agent process: its share of agents in batches, the collector defaults, its own RHAPSODY session for simulations, suspend and resume |
 | `rascal.store` | RaDEX (or an in-process dictionary), and a LangGraph checkpointer on it |
-| `rascal.toolservice` | the tool service (MCP calls through a supervised client pool, fed over queues) and the reference-data MCP server |
+| `rascal.toolservice` | the tool services (MCP calls through a supervised client pool, fed over queues), the reference-data MCP servers, and a benchmark of the two |
 | `rascal.telemetry` | agents in each state over time (working, waiting, making a model request), loop lag, collector pauses, CPU and memory; the model servers' own counters |
-| `rascal.launch` | `rascal-launch`: starts the store, the MCP server and the tool service, checks the model fleet, starts the agent processes, runs the campaign, verifies, ranks, writes `summary.json`, tears down |
+| `rascal.launch` | `rascal-launch`: starts the store, the MCP servers and the tool services, checks the model fleet, starts the agent processes, runs the campaign, verifies, ranks, writes `summary.json`, tears down |
 
 Everything but the model servers runs under one Dragon runtime. The model servers are vLLM's
 OpenAI-compatible HTTP servers in a separate GPU job.
@@ -103,6 +103,53 @@ Every `summary.json` has a `characterization` section:
 - the prefix cache per call: how often an agent's context was still cached after a simulation and
   after a quick tool, what an evicted context cost, and how many agents' contexts a replica holds;
 - what ran out first.
+
+## Reference lookups at scale
+
+Every agent's first tool call is a reference lookup, so a campaign's start sends one per agent
+within a minute or two: 100,000 for 100K agents. They go from the agent processes to tool-service
+processes, and from those, over MCP, to the reference-data server processes:
+
+- `--toolservices S`: agent process `i` sends its lookups to service `i mod S`;
+- `--mcp-servers N`: each service's supervised pool has `--mcp-clients` clients (at least one per
+  server), which take the servers in turn, `--mcp-per-client` calls in flight on each;
+- the summary's `toolservice.lookups` records when the first lookup was asked and the last answered,
+  each lookup's time at its service, the peak rate, and lookups asked and answered over time.
+
+What they get through, from `python -m rascal.toolservice.bench` (`jobs/submit bench`), which hands
+a burst of lookups to the services at once, on AMD EPYC 9745 (Zen 5c) cores: 20,000 in a 48-CPU job
+on an otherwise idle node, and 100,000 in a 104-CPU job beside 80 processes that spin a CPU each, as
+a 100K run's simulation workers do:
+
+| MCP servers | Tool services | Idle node: lookups/s | 80 busy processes: lookups/s | 100,000 at once, 80 busy: last answered (s) | Timed out (120 s) |
+|---|---|---|---|---|---|
+| 1 | 1 | 1,233 | 792 | 123 | 2,821 |
+| 1 | 2 | 2,313 | 1,514 | 66 | 0 |
+| 1 | 4 | 2,997 | 1,907 | 52 | 0 |
+| 1 | 8 | 3,113 | 2,024 | 49 | 0 |
+| 2 | 1 | 1,319 | 856 | 117 | 0 |
+| 2 | 2 | 2,443 | 1,574 | 64 | 0 |
+| 2 | 4 | 4,638 | 2,680 | 37 | 0 |
+| 2 | 8 | 4,928 | 2,755 | 36 | 0 |
+| 4 | 1 | 1,319 | 863 | 116 | 0 |
+| 4 | 2 | 2,546 | 1,657 | 60 | 0 |
+| 4 | 4 | 4,434 | 2,592 | 39 | 0 |
+| 4 | 8 | 8,092 | 4,790 | 21 | 0 |
+
+- **A tool service is the first limit.** Its MCP clients spend about three times the server's CPU per
+  lookup (0.8 ms against 0.25 ms on an idle core), so one service gets through about 1,300 lookups/s
+  on an idle node and 600 to 850/s on a busy one, whatever the number of servers. With one service,
+  100,000 lookups at once take 116 s or more, at or past the tool service's 120 s timeout.
+- **A server saturates at about 3,000 lookups/s idle, and at 1,200 to 2,000/s on a busy node**, so
+  more services need more servers: 8 services got 2,000/s from one server, 2,750/s from two and
+  4,800/s from four.
+- **The defaults are 4 servers and 8 services** (at most one service per agent process): on the busy
+  node they answered 100,000 lookups at once in 21 s. The
+  extra processes are idle once the start is over: the lookups cost about 1 ms of CPU each in all.
+- **A 100K-agent campaign with the defaults** (stub model, 20 agent processes, 80 workers in 104 CPUs)
+  verified 100,000 of 100,000 agents: the lookups arrived at up to 1,200/s over the first two
+  minutes, and each took at most 1.2 s at its service (0.12 s at the median); all were answered
+  149 s after the start. With one server and one service, 12,457 had timed out.
 
 ## Tests
 
