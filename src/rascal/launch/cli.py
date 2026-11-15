@@ -97,8 +97,15 @@ def parse(argv: list[str] | None = None) -> LaunchConfig:
     p.add_argument("--start-interval", type=float, default=0.5)
     p.add_argument("--stop-file", default=None)
     p.add_argument("--gpu-log", default=None)
-    p.add_argument("--model-wait", type=float, default=1800.0)
-    p.add_argument("--timeout", type=float, default=7200.0)
+    p.add_argument("--model-wait", type=float, default=1800.0, help="seconds to wait for the model servers at first")
+    p.add_argument(
+        "--model-outage", type=float, default=m.outage_s,
+        help="seconds a call waits for its model server to come back (restarted, or its job requeued); 0: fail at once",
+    )  # fmt: skip
+    p.add_argument(
+        "--timeout", type=float, default=7200.0,
+        help="seconds from the start of the campaign until every agent must be done; past it the run fails without a summary",
+    )  # fmt: skip
     p.add_argument("--runs-dir", default=None)
     p.add_argument("--run-id", default=None)
     p.add_argument("--label", default="")
@@ -113,7 +120,8 @@ def parse(argv: list[str] | None = None) -> LaunchConfig:
         kind=a.model, endpoints=[u for u in a.endpoints.split(",") if u], name=a.model_name,
         cap_tokens_per_replica=a.cap_tokens, cap_per_replica=a.cap, reply_reserve_tokens=a.reply_reserve,
         max_tokens=a.max_tokens, stub_replicas=a.stub_replicas, stub_latency_s=a.stub_latency,
-        stub_kv_tokens=a.stub_kv_tokens, stub_tool_retries=a.stub_tool_retries,
+        stub_kv_tokens=a.stub_kv_tokens, stub_tool_retries=a.stub_tool_retries, outage_s=a.model_outage,
+        endpoints_file=a.endpoints_file, api_key_file=a.api_key_file,
     )  # fmt: skip
     run_id = a.run_id or f"{a.runtime}-{a.model}-{a.agents}-{time.strftime('%Y%m%dT%H%M%S')}"
     runs = Path(a.runs_dir or os.environ.get("RASCAL_RUNS", "runs"))
