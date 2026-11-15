@@ -75,6 +75,14 @@ A campaign waits for the model job's endpoint. With `--stop-file FLEET/stop` it 
 when it is done; without, the model job serves the next campaign until its time limit. Results go
 to `RUN/summary.json`; per-agent records, state counts and logs to `RUN/raw/`.
 
+A model server that goes away during a campaign is waited for, up to `--model-outage` seconds
+(default 1,800), and the calls go again once it is back. The model job restarts a server that
+dies, on its own port; a model job that is preempted and requeued comes back on new ports, which
+the campaign rereads from `FLEET/endpoints`. The summary counts the calls sent again
+(`results.model_retried_calls`) and the time replicas were down (`results.model_down_s_max`). Give
+long campaigns a `--timeout` (default 7,200 s) beyond their expected time: past it the run fails
+without a summary.
+
 Cluster names, paths and logs stay out of this repository: they belong in `jobs/local.env` and in
 the run directories.
 
