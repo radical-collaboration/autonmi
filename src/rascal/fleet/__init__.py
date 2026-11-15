@@ -13,8 +13,9 @@ hold per replica across all agent processes: each process gets an equal share (`
 every process routes its agents over the replicas by the same hash.
 
 A request's live context is estimated before it is sent: the agent's last known size (the server's
-prompt and completion tokens for its previous call) plus the characters added since, at the
-tokens-per-character the server's counts give; plus a reserve for the reply.
+prompt and completion tokens for its previous call, without its thinking, which the conversation
+does not keep) plus the characters added since, at the tokens-per-character the server's counts
+give; plus a reserve for the reply, and the call's thinking budget.
 
 Per call it records the wait for admission, the time at the server, the tokens, how many prompt
 tokens the server found in its prefix cache (vLLM with `--enable-prompt-tokens-details`), the gap
@@ -281,7 +282,7 @@ class Fleet:
         kwargs = self.think_kwargs(think_budget) if think_budget else {}
         gate = self.gates[i]
         chars = message_chars(messages)
-        estimate = self.tokens.estimate(thread_id, chars) + self.reply_reserve
+        estimate = self.tokens.estimate(thread_id, chars) + self.reply_reserve + (think_budget or 0)
         weight = estimate if self.cap_tokens else 0
         after_sim = bool(messages) and isinstance(messages[-1], ToolMessage) and messages[-1].name == "simulate"
         states = self.states
@@ -327,10 +328,11 @@ class Fleet:
         if cached is not None:
             self.cache_reported += 1
         cached = int(cached or 0)
+        thought = int((usage.get("output_token_details") or {}).get("reasoning") or 0)
         self.prompt_tokens += prompt
         self.completion_tokens += completion
         self.cached_tokens += cached
-        self.tokens.update(thread_id, chars, message_chars([reply]), prompt, completion)
+        self.tokens.update(thread_id, chars, message_chars([reply]), prompt, completion - thought)
         last = self.last_end.get(thread_id)
         r = self.rec
         r["t_end"].append(t_end)
@@ -347,11 +349,11 @@ class Fleet:
         self.prev_prompt[thread_id] = prompt
         self.last_end[thread_id] = t_end
         if think_budget is not None or self.think_on:
-            rec[3] += self._think(think_budget or 0, reply, usage)
+            rec[3] += self._think(think_budget or 0, reply, thought)
         self._check(reply)
         return reply
 
-    def _think(self, budget: int, reply: AIMessage, usage: dict) -> int:
+    def _think(self, budget: int, reply: AIMessage, thinking: int) -> int:
         """Record a knob call's budget and thinking tokens; returns the thinking tokens."""
         r = self.rec
         if not self.think_on:
@@ -359,7 +361,6 @@ class Fleet:
             n = len(r["t_end"]) - 1  # calls before the knob's first: none had a budget
             for f in THINK_FIELDS:
                 r[f] = array(_TYPES[f], bytes(array(_TYPES[f]).itemsize * n))
-        thinking = int((usage.get("output_token_details") or {}).get("reasoning") or 0)
         r["budget"].append(budget)
         r["thinking"].append(thinking)
         if budget > 0:

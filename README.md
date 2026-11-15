@@ -47,11 +47,38 @@ every run records the parameters it used:
 | MCP latency | `--mcp-latency-ms` | 5 to 50 ms |
 | How often agents suspend | `--suspend-fraction` | 1: before every simulation; a seeded draw per simulation otherwise |
 | Agents per process | `--agents-per-process`, `--processes` | at most 5,000 |
+| Simulation cost per candidate | `--sim-cost-sigma` | 0: the same for all; σ gives each candidate a seeded lognormal cost scale (median 1) that multiplies its simulations |
+| The reasoning knob | `--think-budget`, `--think-policy`, `--think-budget-max`, `--think-gain` | budget 0: thinking off. See below |
 
 The candidates' domain is only vocabulary. The code still uses a materials one: candidates are
 named `mat-000123`, the two parameters are a synthesis temperature and a dopant fraction, and the
 reference data is a related compound's. Those words appear in the prompt, the tools' arguments and
 the scoring function (`rascal.workflow.physics`); the knobs, not the domain, set the workload.
+
+### The reasoning knob
+
+The knob tunes each agent's reasoning to the simulation it uses. Reasoning has a real cost and a
+modeled gain:
+
+- **The cost:** thinking tokens on the GPUs. An agent's *decision calls* (the model calls after a
+  reference lookup or an analysis, which choose the next simulation or stop) get a thinking budget;
+  its other calls keep thinking off. The fleet sends vLLM `thinking_token_budget` with
+  `enable_thinking`, and raises `max_tokens` by the budget.
+- **The gain:** better proposals, so fewer simulations to converge. The analysis of a simulation
+  whose conditions a call with budget b chose points at next conditions
+  `contraction / (1 + gain × log2(1 + b / 256))` times as far from the optimum. With `--think-gain 0`
+  the knob shows cost only.
+- **Per agent:** `--think-policy fixed` gives every agent the budget B; `proportional` gives agent i
+  B × s_i, its candidate's cost scale (`--sim-cost-sigma`), clipped to `--think-budget-max`.
+
+Every agent's decision calls have the same budget, so the scoring function still knows each agent's
+simulations in advance, and the run still verifies itself. The model servers need Qwen3's reasoning
+parser: set `RASCAL_REASONING=qwen3` when submitting the model job. vLLM 0.19's chat API does not
+split thinking tokens out of its usage, so the fleet counts them from the reasoning text, exactly with
+`--tokenizer <model directory>` and otherwise by the reasoning's share of the reply's characters.
+The text itself is dropped, as `ChatOpenAI` drops it, so it stays out of the conversation. The stub
+thinks for its whole budget, at `--stub-decode-rate` tokens per second. The summary's
+`results.thinking` has the decision calls, the thinking tokens and whether the budget held.
 
 ## The system
 
