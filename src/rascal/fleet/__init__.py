@@ -497,7 +497,7 @@ def reasoning_chat_openai():
             texts = [_reasoning_of(c) for c in choices or ()]
             result = super()._create_chat_result(response, generation_info)
             if self.tokenizer_path and self._tokenizer is None:
-                self._tokenizer = load_tokenizer(self.tokenizer_path)
+                self._tokenizer = load_tokenizer(self.tokenizer_path)  # `openai_models` loads it first
             for gen, text in zip(result.generations, texts):
                 usage = getattr(gen.message, "usage_metadata", None)
                 if not text or not usage:
@@ -513,7 +513,7 @@ def openai_models(cfg: ModelConfig) -> list:
     """A `ChatOpenAI` per vLLM server, with G0's settings: temperature 0, thinking off (the model's
     `thinking_off` switch). The calls with a thinking budget turn thinking on (`openai_think_kwargs`)."""
     cls = reasoning_chat_openai()
-    return [
+    models = [
         cls(
             model=cfg.name,
             base_url=url.rstrip("/") + "/v1",
@@ -527,6 +527,11 @@ def openai_models(cfg: ModelConfig) -> list:
         )
         for url in cfg.endpoints
     ]
+    if cfg.tokenizer:  # once, at start-up: loading it in a reply held an agent process's loop for 6.7 s
+        tokenizer = load_tokenizer(cfg.tokenizer)
+        for m in models:
+            m._tokenizer = tokenizer
+    return models
 
 
 def openai_think_kwargs(cfg: ModelConfig):

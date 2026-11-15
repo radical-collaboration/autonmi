@@ -321,3 +321,15 @@ def test_the_thinking_switch_is_the_models_configuration():
         {"enable_thinking": False},
         {"enable_thinking": True},
     )
+
+
+def test_the_tokenizer_is_loaded_at_start_up(tmp_path, monkeypatch):
+    import rascal.fleet as fleet_mod
+
+    loaded = []
+    monkeypatch.setattr(fleet_mod, "load_tokenizer", lambda path: loaded.append(path) or object())
+    models = openai_models(
+        ModelConfig(kind="openai", endpoints=["http://127.0.0.1:1", "http://127.0.0.1:2"], tokenizer="/models/x")
+    )
+    assert loaded == ["/models/x"]  # once, shared by the replicas
+    assert models[0]._tokenizer is models[1]._tokenizer is not None
