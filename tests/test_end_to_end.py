@@ -23,12 +23,12 @@ def bench_for(agents: int, **bench) -> Benchmark:
     )
 
 
-def campaign(tmp_path, runtime: str, agents: int, **bench) -> dict:
+def campaign(tmp_path, runtime: str, agents: int, launch: dict | None = None, **bench) -> dict:
     b = bench_for(agents, **bench)
     cfg = LaunchConfig(
         run_id="test", run_dir=str(tmp_path / "run"), runtime=runtime, bench=b, model=ModelConfig(kind="stub", stub_replicas=2),
         processes=2, workers=8 if runtime == "local" else 4, managers=2, manager_gib=1.0, start_batch=25, start_interval_s=0.05,
-        timeout_s=600,
+        timeout_s=600, **(launch or {}),
     )  # fmt: skip
     return asyncio.run(run(cfg))
 
@@ -62,6 +62,13 @@ def check(summary: dict, agents: int, bench: Benchmark) -> None:
     assert summary["toolservice"]["ok"] == (
         {"lookup_reference": agents * bench.lookup_calls} if bench.lookup_calls else {}
     )
+    lookups = summary["toolservice"]["lookups"]
+    assert lookups["calls"] == agents * bench.lookup_calls
+    if bench.lookup_calls:
+        assert lookups["failed"] == 0 and 0 <= lookups["first_asked_s"] <= lookups["last_answered_s"]
+        assert sum(lookups["over_time"]["asked_per_s"]) * summary["params"].get("step_s", 5.0) == pytest.approx(
+            lookups["calls"]
+        )
     assert len(summary["ranking_top10"]) == min(10, agents)
     states = summary["agent_states_over_time"]
     assert set(states) >= {"t_s", "working", "waiting", "model_request"}
@@ -93,6 +100,24 @@ def test_local_campaign_shapes(tmp_path, shape):
     agents = 40
     summary = campaign(tmp_path, "local", agents, **dict(shape))
     check(summary, agents, bench_for(agents, **dict(shape)))
+
+
+def test_local_campaign_with_several_mcp_servers_and_tool_services(tmp_path):
+    agents = 60
+    # one call per client at a time, so that the calls spread over the servers even at this light load
+    launch = {"mcp_servers": 3, "toolservices": 2, "mcp_clients": 2, "mcp_per_client": 1}
+    summary = campaign(tmp_path, "local", agents, launch=launch)
+    check(summary, agents, bench_for(agents))
+    ts = summary["toolservice"]
+    assert ts["services"] == 2 and [s["received"] for s in ts["per_service"]] == [30, 30]
+    pools = [s["pool"] for s in ts["per_service"]]
+    assert all(pool["servers"] == 3 and pool["clients"] == 3 for pool in pools)  # at least one client per server
+    served: dict[str, int] = {}
+    for pool in pools:
+        for url, n in pool["served_per_server"].items():
+            served[url] = served.get(url, 0) + n
+    assert len(served) == 3 and sum(served.values()) == agents and all(served.values())
+    assert len(ts["mcp_servers_cpu_s"]) == 3
 
 
 @pytest.mark.dragon

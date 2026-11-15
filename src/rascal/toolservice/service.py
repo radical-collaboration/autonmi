@@ -13,6 +13,11 @@ lists of requests, pickled; `None` stops the service. A completion is `(uid, ok,
 
 A repeated uid is answered without calling again: while the first call runs, the new asker joins
 its waiters; once it has finished, the asker gets the kept completion at once.
+
+A campaign can run several services, each on its own request queue, for a share of the agent
+processes (MTU-120): one service's MCP clients get through about 1,300 lookups per second, a whole
+core of an AMD EPYC 9745 (0.8 ms of CPU per lookup). Each service writes every call's times to
+`times_path`, and the campaign merges them.
 """
 
 from __future__ import annotations
@@ -21,6 +26,7 @@ import asyncio
 import json
 import pickle
 import queue
+import resource
 import threading
 import time
 import traceback
@@ -89,6 +95,7 @@ class ToolService:
         self.failures: list[str] = []
         self.queue_s = array("d")  # received to call started
         self.call_s = array("d")  # the call, through the pool
+        self.times = array("d")  # per call: received, called, answered, ok (1 or 0)
         self._tasks: set[asyncio.Task] = set()
 
     def on_requests(self, msgs: list, t_recv: float) -> None:
@@ -123,6 +130,7 @@ class ToolService:
             self.failures.append(f"{uid}: {payload}"[:300])
         self.queue_s.append(t_call - rec.t_recv)
         self.call_s.append(t_done - t_call)
+        self.times.extend((rec.t_recv, t_call, t_done, 1.0 if ok else 0.0))
         rec.completion = (uid, ok, payload, (rec.t_recv, t_call, t_done))
         for src in rec.waiters:
             self._queue(src, rec.completion)
@@ -145,6 +153,12 @@ class ToolService:
         while self.inflight and time.monotonic() < end:
             await asyncio.sleep(0.05)
         self._flush()
+
+    def save_times(self, path: str) -> None:
+        """Every call's (received, called, answered, ok) as an (n, 4) NumPy array."""
+        import numpy as np
+
+        np.save(path, np.frombuffer(self.times, dtype=np.float64).reshape(-1, 4))
 
     def metrics(self) -> dict:
         return {
@@ -235,17 +249,26 @@ async def _serve(cfg: dict, req_q, reply_qs: list, ctrl_q) -> None:
             reply_qs[src].put(pack(items[i : i + CHUNK]))
             messages[0] += 1
 
-    pool = SupervisedMcpPool(cfg["mcp_url"], clients=cfg.get("clients", 8), per_client=cfg.get("per_client", 16))
-    await pool.start(wait=1, timeout=cfg.get("connect_timeout", 60.0))
+    def cpu() -> float:
+        r = resource.getrusage(resource.RUSAGE_SELF)  # the service's process (all of it, in a local run)
+        return r.ru_utime + r.ru_stime
+
+    urls = cfg.get("mcp_urls") or [cfg["mcp_url"]]
+    pool = SupervisedMcpPool(urls, clients=cfg.get("clients", 8), per_client=cfg.get("per_client", 16))
+    await pool.start(wait=len(urls), timeout=cfg.get("connect_timeout", 60.0))  # a client up on every server
     svc = ToolService(pool, out, call_timeout=cfg.get("call_timeout", 120.0))
     stopped = asyncio.Event()
     reader = QueueReader(req_q, loop, svc.on_requests, on_stop=stopped.set, name="toolservice-requests")
     reader.start()
-    t_ready = time.time()
-    ctrl_q.put(("service-ready", {"pool": pool.stats()}))
+    t_ready, cpu_ready = time.time(), cpu()
+    ctrl_q.put(("service-ready", {"index": cfg.get("index", 0), "pool": pool.stats()}))
     await stopped.wait()
     await svc.drain()
+    if cfg.get("times_path"):
+        svc.save_times(cfg["times_path"])
     m = svc.metrics()
+    m["index"] = cfg.get("index", 0)
+    m["cpu_s"] = round(cpu() - cpu_ready, 1)
     m["reply_messages"] = messages[0]
     m["reader_passes"] = reader.passes
     m["pool"] = pool.stats()

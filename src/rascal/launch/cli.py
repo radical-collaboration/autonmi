@@ -84,7 +84,14 @@ def parse(argv: list[str] | None = None) -> LaunchConfig:
     p.add_argument("--step", type=float, default=5.0, help="seconds per bin of the summary's time series")
     p.add_argument("--managers", type=int, default=4, help="RaDEX dictionary managers")
     p.add_argument("--manager-gib", type=float, default=2.0)
-    p.add_argument("--mcp-clients", type=int, default=8)
+    p.add_argument(
+        "--mcp-servers", type=int, default=1, help="MCP server processes (one serves about 3,000 lookups/s on a core)"
+    )
+    p.add_argument(
+        "--toolservices", type=int, default=1,
+        help="tool-service processes, each for a share of the agent processes (one gets through about 1,300 lookups/s)",
+    )  # fmt: skip
+    p.add_argument("--mcp-clients", type=int, default=8, help="MCP clients per tool service, at least one per server")
     p.add_argument("--mcp-per-client", type=int, default=16)
     p.add_argument("--start-batch", type=int, default=100)
     p.add_argument("--start-interval", type=float, default=0.5)
@@ -113,7 +120,8 @@ def parse(argv: list[str] | None = None) -> LaunchConfig:
     return LaunchConfig(
         run_id=run_id, run_dir=str(runs / run_id), runtime=a.runtime, bench=bench, model=model,
         processes=a.processes, workers=a.workers, managers=a.managers, manager_gib=a.manager_gib,
-        mcp_clients=a.mcp_clients, mcp_per_client=a.mcp_per_client, start_batch=a.start_batch,
+        mcp_servers=a.mcp_servers, toolservices=a.toolservices, mcp_clients=a.mcp_clients,
+        mcp_per_client=a.mcp_per_client, start_batch=a.start_batch,
         start_interval_s=a.start_interval, endpoints_file=a.endpoints_file, api_key_file=a.api_key_file,
         stop_file=a.stop_file, gpu_log=a.gpu_log, model_wait_s=a.model_wait, timeout_s=a.timeout, label=a.label,
         replica_rate=a.replica_rate, vllm_interval_s=a.vllm_interval, step_s=a.step,
