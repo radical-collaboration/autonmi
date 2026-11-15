@@ -111,12 +111,14 @@ class ModelConfig:
     endpoints: list[str] = field(default_factory=list)
     name: str = "Qwen3-8B"
     api_key: str = "EMPTY"
-    # Admission per replica, across all agent processes (each process gets an equal share): tokens
-    # of live context in flight (G2: a 96 GB GPU's throughput with Qwen3-8B peaks near 235K, and its
-    # prefix cache keeps a 90 % hit rate to about 350K; 0 turns the token cap off), and requests in
-    # flight (vLLM's own limit on such a GPU is 1,024 sequences).
+    # Admission per replica, across all agent processes (each process gets an equal share), by
+    # whichever binds first (G2, Qwen3-8B on a 96 GB GPU):
+    # - tokens of live context in flight: throughput peaks near 235K with long contexts (7.4K tokens
+    #   per call), and the prefix cache keeps a 90 % hit rate to about 350K; 0 turns this cap off;
+    # - requests in flight: with short contexts (1.5K tokens per call) throughput peaks at about 96,
+    #   since decoding slows with the number of sequences (35 ms per token at 64, 191 ms at 250).
     cap_tokens_per_replica: int = 235_000
-    cap_per_replica: int = 1024
+    cap_per_replica: int = 96
     reply_reserve_tokens: int = 64  # counted with each request's context, for its reply
     max_tokens: int = 512
     timeout_s: float = 600.0
