@@ -1,0 +1,10 @@
+# The versions the demo runs with on the cluster (spike part 2's G0 environment), for CI.
+langgraph==1.2.16
+langgraph-checkpoint==4.3.0
+langgraph-prebuilt==1.1.1
+langchain-core==1.7.0
+langchain-openai==1.7.3
+mcp==2.3.0
+mcp-types==2.3.0
+# RHAPSODY at rhapsody#121's head: the native Dragon backend, with its shutdown and watcher fixes
+rhapsody-py @ git+https://github.com/radical-cybertools/rhapsody@2523ead4a182987b7094b4c6584b57f80d7de6fc

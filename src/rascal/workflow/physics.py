@@ -1,0 +1,183 @@
+"""The candidate set and its seeded synthetic physics.
+
+Each candidate material has a hidden optimum: synthesis temperature `t_opt` (K) and dopant
+fraction `d_opt`, where its figure of merit reaches `best`. The score falls off as a Gaussian in
+both parameters:
+
+    score(T, d) = best * exp(-((T - t_opt) / T_WIDTH)**2 - ((d - d_opt) / D_WIDTH)**2)
+
+so the best reachable score of every candidate is known in advance, and a run can be verified.
+
+The reference-data server tells an agent its candidate's reference conditions: the optimum moved by
+a seeded offset of `start_offset` widths in each parameter. Each analysis of a simulation points at
+the next conditions, `contraction` times as far from the optimum as the ones simulated, and says
+whether the score has converged. Everything is a function of the run's seed and the candidate, so
+every process computes the same values.
+
+Standard library only: the simulation function imports this module in RHAPSODY's workers.
+"""
+
+from __future__ import annotations
+
+import math
+import random
+from dataclasses import dataclass
+
+from rascal.config import Benchmark
+
+T_RANGE = (300.0, 1500.0)  # K
+D_RANGE = (0.0, 0.25)  # dopant fraction
+T_WIDTH = 250.0
+D_WIDTH = 0.05
+TARGETS = ("thermoelectric figure of merit", "ionic conductivity", "photocatalytic yield", "band-gap match")
+SPECTRUM_POINTS = 64
+
+
+@dataclass(frozen=True)
+class Candidate:
+    index: int
+    cid: str
+    target: str
+    t_opt: float
+    d_opt: float
+    best: float
+    t_ref: float
+    d_ref: float
+
+
+def cid_of(index: int) -> str:
+    return f"mat-{index:06d}"
+
+
+def index_of(cid: str) -> int:
+    return int(cid.split("-", 1)[1])
+
+
+def _clip(x: float, lo_hi: tuple[float, float]) -> float:
+    return min(max(x, lo_hi[0]), lo_hi[1])
+
+
+def candidate(index: int, bench: Benchmark) -> Candidate:
+    """Candidate `index` of the run with `bench`'s seed. `random.Random(str)` is stable across processes."""
+    r = random.Random(f"rascal/{bench.seed}/{index}")
+    t_opt = r.uniform(600.0, 1200.0)
+    d_opt = r.uniform(0.05, 0.20)
+    best = r.uniform(0.60, 0.98)
+    lo, hi = bench.start_offset
+    t_ref = _clip(t_opt + r.choice((-1, 1)) * r.uniform(lo, hi) * T_WIDTH, T_RANGE)
+    d_ref = _clip(d_opt + r.choice((-1, 1)) * r.uniform(lo, hi) * D_WIDTH, D_RANGE)
+    return Candidate(index, cid_of(index), r.choice(TARGETS), t_opt, d_opt, best, t_ref, d_ref)
+
+
+def score(c: Candidate, temperature: float, doping: float) -> float:
+    return c.best * math.exp(-(((temperature - c.t_opt) / T_WIDTH) ** 2) - ((doping - c.d_opt) / D_WIDTH) ** 2)
+
+
+def converged(c: Candidate, s: float, bench: Benchmark) -> bool:
+    return s >= (1.0 - bench.converge_tol) * c.best
+
+
+def next_point(c: Candidate, temperature: float, doping: float, bench: Benchmark) -> tuple[float, float]:
+    """Where the analysis points after a simulation at (temperature, doping), rounded as it reports it."""
+    k = bench.contraction
+    t = _clip(c.t_opt + k * (temperature - c.t_opt), T_RANGE)
+    d = _clip(c.d_opt + k * (doping - c.d_opt), D_RANGE)
+    return round(t, 1), round(d, 4)
+
+
+def optimum(c: Candidate) -> tuple[float, float]:
+    return round(c.t_opt, 1), round(c.d_opt, 4)
+
+
+def analysis(
+    c: Candidate, temperature: float, doping: float, n: int, bench: Benchmark
+) -> tuple[float, bool, tuple | None]:
+    """The analysis of the agent's `n`-th simulation (from 1): `(score, converged, next point or None)`.
+
+    With `bench.sims_per_agent` 0, an agent has converged once its score is within `converge_tol` of
+    the best, and the next point is `contraction` times as far from the optimum. With
+    `sims_per_agent` k, it has converged at its k-th simulation, and the (k-1)-th analysis points at
+    the optimum.
+    """
+    s = score(c, temperature, doping)
+    k = bench.sims_per_agent
+    if k:
+        done = n >= k
+        nxt = None if done else (optimum(c) if n == k - 1 else next_point(c, temperature, doping, bench))
+    else:
+        done = converged(c, s, bench)
+        nxt = None if done else next_point(c, temperature, doping, bench)
+    return s, done, nxt
+
+
+def reference(c: Candidate, bench: Benchmark) -> tuple[float, float]:
+    """The reference conditions an agent starts from: the optimum when one simulation must do."""
+    if bench.sims_per_agent == 1:
+        return optimum(c)
+    return round(c.t_ref, 1), round(c.d_ref, 4)
+
+
+def expected_sims(c: Candidate, bench: Benchmark) -> int:
+    """Simulations an agent that follows every analysis runs: from the reference until it converges."""
+    t, d = reference(c, bench)
+    for n in range(1, bench.max_sims + 1):
+        _, done, nxt = analysis(c, t, d, n, bench)
+        if done:
+            return n
+        t, d = nxt
+    return bench.max_sims
+
+
+def suspends(cid: str, n: int, bench: Benchmark) -> bool:
+    """Whether the agent suspends before its `n`-th simulation: a seeded draw of `suspend_fraction`."""
+    f = bench.suspend_fraction
+    if f >= 1.0:
+        return True
+    if f <= 0.0:
+        return False
+    return random.Random(f"rascal-suspend/{bench.seed}/{cid}/{n}").random() < f
+
+
+def verifies(c: Candidate, temperature: float, doping: float, bench: Benchmark) -> bool:
+    return score(c, temperature, doping) >= (1.0 - bench.verify_tol) * c.best
+
+
+def sim_seconds(c: Candidate, temperature: float, doping: float, bench: Benchmark) -> float:
+    """The simulation's duration, drawn from a seed of the candidate and the parameters."""
+    if bench.sim_distribution == "fixed":
+        return bench.sim_median_s
+    r = random.Random(f"rascal-sim/{bench.seed}/{c.cid}/{temperature:.3f}/{doping:.5f}")
+    if bench.sim_distribution == "uniform":
+        return r.uniform(*bench.sim_range_s)
+    return r.lognormvariate(math.log(bench.sim_median_s), bench.sim_sigma) if bench.sim_median_s > 0 else 0.0
+
+
+def spectrum(c: Candidate, temperature: float, doping: float, n: int) -> list[float]:
+    """The simulated property curve: `n` values whose peak is the score.
+
+    Layout of the result tensor: `[temperature, doping, y_0, ..., y_{n-1}]`.
+    """
+    s = score(c, temperature, doping)
+    centre = (n - 1) * (temperature - T_RANGE[0]) / (T_RANGE[1] - T_RANGE[0])
+    width = max(n / 16, 1.0)
+    ys = [s * math.exp(-(((i - centre) / width) ** 2)) for i in range(n)]
+    ys[min(max(round(centre), 0), n - 1)] = s  # the peak is exactly the score
+    return [temperature, doping, *ys]
+
+
+def lookup(c: Candidate, bench: Benchmark) -> dict:
+    """What the reference-data server knows about a candidate: a related compound's conditions."""
+    t, d = reference(c, bench)
+    return {
+        "material": c.cid,
+        "reference_compound": f"{c.cid}-ref",
+        "target_property": c.target,
+        "synthesis_temperature_k": t,
+        "dopant_fraction": d,
+        "figure_of_merit": round(score(c, t, d), 4),
+    }
+
+
+def mcp_latency_ms(cid: str, call: int, bench: Benchmark) -> float:
+    lo, hi = bench.mcp_latency_ms
+    return random.Random(f"rascal-mcp/{bench.seed}/{cid}/{call}").uniform(lo, hi)

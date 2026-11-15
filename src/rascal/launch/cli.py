@@ -1,0 +1,118 @@
+"""`rascal-launch`: run a materials-screening campaign.
+
+Local, without Dragon or a GPU (the stub model, a thread pool for simulations):
+
+    rascal-launch --runtime local --agents 100 --processes 2 --sim-median 0.05 --no-burn
+
+Under one Dragon runtime, with vLLM servers from a separate GPU job:
+
+    dragon -s <path to this file> --runtime dragon --agents 1000 --processes 2 \\
+        --model openai --endpoints-file RUN/endpoints --api-key-file RUN/api-key --stop-file RUN/stop
+
+Writes `<runs>/<run id>/summary.json` and raw data under `<runs>/<run id>/raw/`. `<runs>` is
+`--runs-dir`, or `$RASCAL_RUNS`, or `./runs`. Exit status 0 when every check passes.
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import os
+import sys
+import time
+from pathlib import Path
+
+from rascal.config import Benchmark, ModelConfig
+from rascal.launch.campaign import LaunchConfig, run
+
+
+def parse(argv: list[str] | None = None) -> LaunchConfig:
+    d = Benchmark()
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--runtime", choices=["local", "dragon"], default="local")
+    p.add_argument("--agents", type=int, default=d.agents)
+    p.add_argument("--processes", type=int, default=2)
+    p.add_argument("--workers", type=int, default=None, help="RHAPSODY pool workers per agent process")
+    p.add_argument("--seed", type=int, default=d.seed)
+    p.add_argument("--max-sims", type=int, default=d.max_sims)
+    p.add_argument("--sims-per-agent", type=int, default=d.sims_per_agent, help="0: the physics decides (2-3)")
+    p.add_argument("--lookup-calls", type=int, default=d.lookup_calls)
+    p.add_argument("--sim-distribution", choices=["lognormal", "fixed", "uniform"], default=d.sim_distribution)
+    p.add_argument("--sim-median", type=float, default=d.sim_median_s, help="seconds")
+    p.add_argument("--sim-sigma", type=float, default=d.sim_sigma)
+    p.add_argument("--sim-range", type=float, nargs=2, default=d.sim_range_s, help="seconds, for uniform")
+    p.add_argument("--sim-out-elems", type=int, default=d.sim_out_elems)
+    p.add_argument("--no-burn", dest="burn", action="store_false", help="simulations sleep instead of spinning a CPU")
+    p.add_argument("--mcp-latency-ms", type=float, nargs=2, default=d.mcp_latency_ms)
+    p.add_argument(
+        "--suspend-fraction", type=float, default=d.suspend_fraction, help="share of simulations agents suspend before"
+    )
+    p.add_argument(
+        "--no-suspend", dest="suspend_fraction", action="store_const", const=0.0, help="--suspend-fraction 0"
+    )
+    p.add_argument("--agents-per-process", type=int, default=d.agents_per_process)
+    p.add_argument("--model", choices=["stub", "openai"], default="stub")
+    p.add_argument("--endpoints", default="", help="comma-separated vLLM base URLs")
+    p.add_argument("--endpoints-file", default=None)
+    p.add_argument("--api-key-file", default=None)
+    p.add_argument("--model-name", default="Qwen3-8B")
+    p.add_argument("--cap", type=int, default=256, help="admission cap per model replica")
+    p.add_argument("--max-tokens", type=int, default=512)
+    p.add_argument("--stub-replicas", type=int, default=1)
+    p.add_argument("--stub-latency", type=float, default=0.0, help="seconds per stub model call")
+    p.add_argument("--managers", type=int, default=4, help="RaDEX dictionary managers")
+    p.add_argument("--manager-gib", type=float, default=2.0)
+    p.add_argument("--mcp-clients", type=int, default=8)
+    p.add_argument("--mcp-per-client", type=int, default=16)
+    p.add_argument("--start-batch", type=int, default=100)
+    p.add_argument("--start-interval", type=float, default=0.5)
+    p.add_argument("--stop-file", default=None)
+    p.add_argument("--gpu-log", default=None)
+    p.add_argument("--model-wait", type=float, default=1800.0)
+    p.add_argument("--timeout", type=float, default=7200.0)
+    p.add_argument("--runs-dir", default=None)
+    p.add_argument("--run-id", default=None)
+    p.add_argument("--label", default="")
+    a = p.parse_args(argv)
+    bench = Benchmark(
+        agents=a.agents, seed=a.seed, max_sims=a.max_sims, sims_per_agent=a.sims_per_agent, lookup_calls=a.lookup_calls,
+        sim_distribution=a.sim_distribution, sim_median_s=a.sim_median, sim_sigma=a.sim_sigma, sim_range_s=tuple(a.sim_range),
+        sim_out_elems=a.sim_out_elems, sim_burn=a.burn, mcp_latency_ms=tuple(a.mcp_latency_ms),
+        suspend_fraction=a.suspend_fraction, agents_per_process=a.agents_per_process,
+    )  # fmt: skip
+    model = ModelConfig(
+        kind=a.model, endpoints=[u for u in a.endpoints.split(",") if u], name=a.model_name,
+        cap_per_replica=a.cap, max_tokens=a.max_tokens, stub_replicas=a.stub_replicas, stub_latency_s=a.stub_latency,
+    )  # fmt: skip
+    run_id = a.run_id or f"m1-{a.runtime}-{a.model}-{a.agents}-{time.strftime('%Y%m%dT%H%M%S')}"
+    runs = Path(a.runs_dir or os.environ.get("RASCAL_RUNS", "runs"))
+    return LaunchConfig(
+        run_id=run_id, run_dir=str(runs / run_id), runtime=a.runtime, bench=bench, model=model,
+        processes=a.processes, workers=a.workers, managers=a.managers, manager_gib=a.manager_gib,
+        mcp_clients=a.mcp_clients, mcp_per_client=a.mcp_per_client, start_batch=a.start_batch,
+        start_interval_s=a.start_interval, endpoints_file=a.endpoints_file, api_key_file=a.api_key_file,
+        stop_file=a.stop_file, gpu_log=a.gpu_log, model_wait_s=a.model_wait, timeout_s=a.timeout, label=a.label,
+    )  # fmt: skip
+
+
+def main(argv: list[str] | None = None) -> int:
+    cfg = parse(argv)
+    if cfg.runtime == "dragon":
+        import multiprocessing
+
+        import dragon  # noqa: F401 - registers Dragon's multiprocessing start method
+
+        multiprocessing.set_start_method("dragon", force=True)
+    print(f"[launch] run {cfg.run_id}: {cfg.bench.agents} agents, {cfg.processes} processes, {cfg.runtime}", flush=True)
+    summary = asyncio.run(run(cfg))
+    r = summary["results"]
+    print(
+        f"[launch] ok={summary['ok']} checks={summary['checks']} verified={summary['verification']['verified']}"
+        f"/{cfg.bench.agents} wall={r['wall_s']} s model_calls/s={r['model_calls_per_s']} sims/s={r['simulations_per_s']}",
+        flush=True,
+    )
+    return 0 if summary["ok"] else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

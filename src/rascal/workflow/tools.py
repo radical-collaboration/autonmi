@@ -1,0 +1,138 @@
+"""The four tools, as LangChain tools.
+
+- `simulate(temperature, doping)`: a RHAPSODY function task in the agent process's backend (see
+  `rascal.host.compute`). Returns the RaDEX key of its result tensor. Keyed by thread and tool-call
+  id, so a repeat (LangGraph re-runs the tool step when a suspended agent resumes) returns the
+  first call's result without running again. At most `bench.max_sims` per agent.
+- `lookup_reference(material)`: an MCP tool on the reference-data server, called through the tool
+  service.
+- `analyze(result_key)`: reads the tensor from RaDEX, scores it, and points at the next conditions.
+- `report(temperature, doping, score)`: writes the agent's answer to RaDEX under `report/{cid}`.
+
+Each returns a JSON object as text; errors are JSON too (`{"error": ...}`), so the model reads them.
+`ctx` is the agent host (`rascal.host.agent_host.AgentHost`): its `bench`, `compute`, `toolservice`,
+`store`, `records` and `states`.
+"""
+
+from __future__ import annotations
+
+import json
+import time
+from typing import Annotated
+
+from langchain_core.runnables import RunnableConfig
+from langchain_core.tools import InjectedToolCallId, tool
+
+from rascal.telemetry import HOST, SIM_WAIT, TOOL
+from rascal.workflow import physics
+
+TOOL_NAMES = ("simulate", "lookup_reference", "analyze", "report")
+
+
+def _thread(config: RunnableConfig) -> str:
+    return (config.get("configurable") or {}).get("thread_id", "none")
+
+
+def make_tools(ctx) -> list:
+    bench = ctx.bench
+
+    @tool
+    async def simulate(
+        temperature: float, doping: float, config: RunnableConfig, tool_call_id: Annotated[str, InjectedToolCallId]
+    ) -> str:
+        """Run a simulation of the material at this synthesis temperature (K) and dopant fraction. Returns a result_key."""
+        cid = _thread(config)
+        rec = ctx.records[cid]
+        t = time.perf_counter()
+        job = ctx.compute.simulate(cid, tool_call_id, temperature, doping)
+        if not job.done():
+            ctx.states.enter(cid, SIM_WAIT)
+            try:
+                result = await job
+            finally:
+                ctx.states.enter(cid, HOST)
+            rec.sim_wait_s += time.perf_counter() - t
+        else:
+            result = job.result()
+        rec.tool_s["simulate"] += time.perf_counter() - t
+        if "result_key" in result and not any(s[2] == result["result_key"] for s in rec.sims):
+            rec.sims.append((float(temperature), float(doping), result["result_key"]))
+        return json.dumps(result)
+
+    @tool
+    async def lookup_reference(
+        material: str, config: RunnableConfig, tool_call_id: Annotated[str, InjectedToolCallId]
+    ) -> str:
+        """Look up reference data for a material: a related compound's synthesis conditions and figure of merit."""
+        cid = _thread(config)
+        rec = ctx.records[cid]
+        t = time.perf_counter()
+        ctx.states.enter(cid, TOOL)
+        try:
+            data = await ctx.toolservice.call(f"{cid}.{tool_call_id}", "lookup_reference", {"material": material})
+        except Exception as exc:  # noqa: BLE001 - the model reads the failure
+            data = {"error": f"lookup_reference failed: {type(exc).__name__}: {exc}"}
+        finally:
+            ctx.states.enter(cid, HOST)
+        rec.tool_s["lookup_reference"] += time.perf_counter() - t
+        rec.lookups += 1
+        return json.dumps(data)
+
+    @tool
+    async def analyze(result_key: str, config: RunnableConfig) -> str:
+        """Analyze a simulation's result: its score, whether it has converged, and the next conditions to try."""
+        cid = _thread(config)
+        rec = ctx.records[cid]
+        t = time.perf_counter()
+        written = {s[2] for s in rec.sims}  # the keys this agent's simulations returned
+        try:
+            if result_key not in written:
+                raise KeyError(f"{result_key} is not a result_key that simulate returned for {cid}")
+            tensor = ctx.store.get_tensor(result_key)
+        except KeyError as exc:
+            if result_key in written:
+                rec.store_misses += 1  # written by a simulation, gone from the store: a system failure
+            else:
+                rec.wrong_keys.append(str(result_key)[:160])  # the model asked for a key it was never given
+            rec.tool_s["analyze"] += time.perf_counter() - t
+            return json.dumps({"error": f"no result under {result_key!r}: {exc}"})
+        c = ctx.candidates[cid]
+        temperature, doping = round(float(tensor[0]), 3), round(float(tensor[1]), 5)
+        s = float(tensor[2:].max())  # the score, read from the simulation's result
+        n = 1 + [k for _, _, k in rec.sims].index(result_key)  # which of the agent's simulations
+        _, done, nxt = physics.analysis(c, temperature, doping, n, bench)
+        out = {
+            "result_key": result_key,
+            "temperature": temperature,
+            "doping": doping,
+            "score": round(s, 4),
+            "converged": done,
+        }
+        if nxt is not None:
+            out["next"] = {"temperature": nxt[0], "doping": nxt[1]}
+        rec.analyses += 1
+        rec.tool_s["analyze"] += time.perf_counter() - t
+        return json.dumps(out)
+
+    @tool
+    async def report(temperature: float, doping: float, score: float, config: RunnableConfig) -> str:
+        """Report the final answer: the best synthesis temperature, dopant fraction and score found."""
+        cid = _thread(config)
+        rec = ctx.records[cid]
+        t = time.perf_counter()
+        c = ctx.candidates[cid]
+        value = {
+            "material": cid,
+            "temperature": float(temperature),
+            "doping": float(doping),
+            "score_reported": float(score),
+            "score": physics.score(c, float(temperature), float(doping)),
+            "simulations": len(rec.sims),
+            "t": time.time(),
+        }
+        ctx.store.put(f"report/{cid}", value)
+        rec.report = value
+        rec.tool_s["report"] += time.perf_counter() - t
+        return json.dumps({"saved": f"report/{cid}"})
+
+    return [simulate, lookup_reference, analyze, report]
