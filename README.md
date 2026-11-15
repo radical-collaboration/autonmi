@@ -79,7 +79,18 @@ Qwen3: the model's settings are configuration, Qwen3-8B's by default. The model 
 thinking (`RASCAL_REASONING_START`, `RASCAL_REASONING_END`; see `jobs/local.env.example`), and
 `rascal-launch` takes the thinking switch (`--thinking-off`, `--thinking-on`, as chat-template
 arguments in JSON) and `--model-name`. A budget of 0 with thinking on does not stop the thinking in
-vLLM 0.19.1, so calls without a budget keep thinking off. vLLM 0.19's chat API does not
+vLLM 0.19.1, so calls without a budget keep thinking off.
+
+NVIDIA Nemotron 3 Nano 30B-A3B (FP8) runs with `RASCAL_MODEL_NAME=Nemotron-3-Nano
+RASCAL_TOOL_PARSER=qwen3_coder RASCAL_REASONING=nemotron_v3` and the same thinking switch, with
+vLLM's built-in parsers. Where FlashInfer cannot build its attention kernels for the FP8 KV cache,
+add `RASCAL_VLLM_ARGS="--attention-backend TRITON_ATTN"`. With thinking off it runs the workflow
+and verifies, but vLLM caches a Mamba hybrid's prefixes only in whole blocks of several thousand
+tokens, so the workflow's contexts get no prefix-cache hits. With a budget it does not take vLLM's
+forced end of thinking: it keeps reasoning in its answer, and some decision calls lose their tool
+call. The knob needs Qwen3 for now.
+
+vLLM 0.19's chat API does not
 split thinking tokens out of its usage, so the fleet counts them from the reasoning text, exactly with
 `--tokenizer <model directory>` and otherwise by the reasoning's share of the reply's characters.
 The text itself is dropped, as `ChatOpenAI` drops it, so it stays out of the conversation. The stub
