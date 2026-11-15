@@ -41,8 +41,11 @@ class LaunchConfig:
     workers: int | None = None  # per agent process
     managers: int = 4
     manager_gib: float = 2.0
-    mcp_servers: int = 1  # MCP server processes; each service's clients take them in turn
-    toolservices: int = 1  # tool-service processes; agent process i uses service i mod toolservices
+    # The 100K start (MTU-120): on a node with 80 busy workers, a service got through about 650 lookups/s
+    # and a server about 1,350/s; 4 servers and 8 services answered 100,000 lookups in 21 s, and one
+    # service alone timed out.
+    mcp_servers: int = 4  # MCP server processes; each service's clients take them in turn
+    toolservices: int = 8  # tool-service processes, at most one per agent process; process i uses service i mod S
     mcp_clients: int = 8  # per service, at least one per server
     mcp_per_client: int = 16
     start_batch: int = 100
