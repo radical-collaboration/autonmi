@@ -85,10 +85,10 @@ def parse(argv: list[str] | None = None) -> LaunchConfig:
     p.add_argument("--managers", type=int, default=4, help="RaDEX dictionary managers")
     p.add_argument("--manager-gib", type=float, default=2.0)
     p.add_argument(
-        "--mcp-servers", type=int, default=1, help="MCP server processes (one serves about 3,000 lookups/s on a core)"
+        "--mcp-servers", type=int, default=4, help="MCP server processes (one serves about 3,000 lookups/s on a core)"
     )
     p.add_argument(
-        "--toolservices", type=int, default=1,
+        "--toolservices", type=int, default=8,
         help="tool-service processes, each for a share of the agent processes (one gets through about 1,300 lookups/s)",
     )  # fmt: skip
     p.add_argument("--mcp-clients", type=int, default=8, help="MCP clients per tool service, at least one per server")
