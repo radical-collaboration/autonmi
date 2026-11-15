@@ -70,6 +70,8 @@ class Compute:
         self.put_s = array("d")  # the tensor's put to the store
         self.back_s = array("d")  # result written to the host having it
         self.sim_seconds = 0.0
+        self.thread_seconds: dict[str, float] = {}  # drawn durations per agent
+        self.t_done = array("d")  # when each simulation's result reached this process
         self.t_first: float | None = None
         self.t_last: float | None = None
 
@@ -135,7 +137,12 @@ class Compute:
         self.put_s.append(result["put_s"])
         self.back_s.append(now - result["t_end"])
         self.sim_seconds += result["seconds"]
+        self.thread_seconds[thread_id] = self.thread_seconds.get(thread_id, 0.0) + result["seconds"]
+        self.t_done.append(now)
         return {"result_key": key, "seconds": round(result["seconds"], 3)}
+
+    def raw(self) -> dict:
+        return {"t_done": list(self.t_done), "queue_s": list(self.queue_s), "run_s": list(self.run_s)}
 
     def metrics(self, wall_s: float) -> dict:
         busy = sum(self.run_s)

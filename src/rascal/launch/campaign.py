@@ -22,10 +22,12 @@ from pathlib import Path
 
 from rascal.config import Benchmark, HostConfig, ModelConfig
 from rascal.host.agent_host import host_main
+from rascal.launch import characterize as ch
 from rascal.launch.runtime import DragonRuntime, LocalRuntime
 from rascal.launch.verify import rank, read_reports, verify
 from rascal.store import open_store
 from rascal.telemetry import CATEGORY, STATE_NAMES, percentiles
+from rascal.telemetry.vllm import VllmSampler, kv_capacity
 from rascal.toolservice.service import pack, service_main
 
 
@@ -51,6 +53,9 @@ class LaunchConfig:
     model_wait_s: float = 1800.0
     timeout_s: float = 7200.0
     label: str = ""
+    replica_rate: float | None = None  # model calls/s one replica serves (G2), for the model's lower bound
+    vllm_interval_s: float = 2.0  # how often the model servers' counters are read
+    step_s: float = 5.0  # bins of the time series in the summary
 
 
 class ComponentFailed(RuntimeError):
@@ -270,6 +275,7 @@ async def run(cfg: LaunchConfig) -> dict:
     runtime = DragonRuntime(cfg.managers, cfg.manager_gib) if cfg.runtime == "dragon" else LocalRuntime()
     timeline: dict[str, float] = {"launch": time.time()}
     mcp_proc = None
+    sampler = None
     summary: dict = {}
     t_go = t_done = None
     try:
@@ -331,7 +337,7 @@ async def run(cfg: LaunchConfig) -> dict:
                 HostConfig(
                     index=i, first=first, count=count, bench=bench, model=model, store_spec=store_spec,
                     compute=runtime.compute, workers=cfg.workers, start_batch=cfg.start_batch,
-                    start_interval_s=cfg.start_interval_s, raw_dir=str(raw_dir),
+                    start_interval_s=cfg.start_interval_s, raw_dir=str(raw_dir), cap_share=1.0 / p,
                 )
             )  # fmt: skip
             first += count
@@ -341,7 +347,10 @@ async def run(cfg: LaunchConfig) -> dict:
         timeline["hosts_ready"] = time.time()
         print(f"[launch] {p} agent processes ready: {[m[2] for m in ready]}", flush=True)
 
-        # 6. the campaign
+        # 6. the campaign, with the model servers' counters sampled throughout
+        if model.kind == "openai":
+            sampler = VllmSampler(model.endpoints, model.api_key, cfg.vllm_interval_s)
+            sampler.start()
         t_go = time.time()
         for _ in range(p):
             go_q.put("go")
@@ -352,6 +361,11 @@ async def run(cfg: LaunchConfig) -> dict:
         print(f"[launch] all agents done in {t_done - t_go:.1f} s", flush=True)
 
         # 7. stop the tool service, read the counters, verify and rank
+        vllm_raw = None
+        if sampler is not None:
+            await asyncio.to_thread(sampler.stop)
+            vllm_raw = sampler.raw()
+            (raw_dir / "vllm.json").write_text(json.dumps(vllm_raw))
         req_q.put(pack(None))
         service_metrics = (await control.expect("service-done", 1, 120.0))[0][1]
         vllm_after = {u: vllm_counters(u, model.api_key) for u in model.endpoints} if model.kind == "openai" else {}
@@ -366,12 +380,14 @@ async def run(cfg: LaunchConfig) -> dict:
         dict_stats = runtime.dictionary_stats() if isinstance(runtime, DragonRuntime) else None
         summary = summarize(
             cfg, runtime, timeline, t_go, t_done, host_metrics, service_metrics, verification, ranking, rows,
-            fleet_info, vllm_before, vllm_after, dict_stats, merged_states(raw_dir, p, t_go),
+            fleet_info, vllm_before, vllm_after, dict_stats, merged_states(raw_dir, p, t_go, cfg.step_s), vllm_raw,
         )  # fmt: skip
         (run_dir / "summary.json").write_text(json.dumps(summary, indent=1) + "\n")
         print(f"[launch] summary: {run_dir / 'summary.json'}; ok={summary['ok']}", flush=True)
         return summary
     finally:
+        if sampler is not None and sampler.is_alive():
+            sampler.stop()
         if cfg.stop_file:
             Path(cfg.stop_file).touch()
         if mcp_proc is not None:
@@ -386,8 +402,88 @@ async def run(cfg: LaunchConfig) -> dict:
             print(f"[launch] teardown: {type(exc).__name__}: {exc}", flush=True)
 
 
+def load_calls(raw_dir: Path, processes: int) -> dict:
+    """Every model call's record (`rascal.fleet.CALL_FIELDS`), over the agent processes."""
+    from rascal.fleet import CALL_FIELDS
+
+    calls: dict[str, list] = {f: [] for f in CALL_FIELDS}
+    for i in range(processes):
+        f = raw_dir / f"fleet-{i}.json"
+        if f.exists():
+            d = json.loads(f.read_text())
+            for k in CALL_FIELDS:
+                calls[k] += d.get(k, [])
+    return calls
+
+
+def characterization(
+    cfg, t_go, t_done, hosts, rows, calls, vllm_raw, states, sims, model_calls, sim_core_s, workers
+) -> dict:
+    """M2's harness: bounds, throughput and the model servers over time, the prefix cache, what ran out first."""
+    bench, model = cfg.bench, cfg.model
+    raw_dir = Path(cfg.run_dir) / "raw"
+    wall = t_done - t_go
+    replicas = hosts[0]["fleet"]["replicas"]
+    sims_end: list[float] = []
+    for i in range(cfg.processes):
+        f = raw_dir / f"compute-{i}.json"
+        if f.exists():
+            sims_end += json.loads(f.read_text())["t_done"]
+    bounds = ch.lower_bounds(
+        wall, sim_core_s, workers, model_calls, replicas, cfg.replica_rate, [r.get("sim_drawn_s", 0.0) for r in rows]
+    )
+    split = {k: round(sum(h["time_split"][k] for h in hosts), 1) for k in hosts[0]["time_split"]}
+    total = split.pop("total") or 1.0
+    detail = {k: round(sum(h["time_split_detail"][k] for h in hosts), 1) for k in hosts[0]["time_split_detail"]}
+    vsum = ch.vllm_summary(vllm_raw, t_go, t_done)
+    kv = None
+    if vllm_raw:
+        caps = [kv_capacity(i) for i in vllm_raw.get("cache_info", {}).values()]
+        kv = min((c for c in caps if c), default=None)
+    gates = [g for h in hosts for g in h["fleet"]["gates"]]
+    return {
+        "time_to_solution_s": round(wall, 1),
+        "lower_bounds": bounds,
+        "agent_time_split": split,
+        "agent_time_shares": {k: round(v / total, 4) for k, v in split.items()},
+        "agent_time_detail": detail,
+        "collector_pause_s": round(sum(h["gc"]["total_s"] for h in hosts), 2),
+        "throughput_over_time": ch.throughput_over_time(
+            t_go, t_done, cfg.step_s, [r["t_end"] for r in rows if r.get("t_end")], calls["t_end"], sims_end
+        ),
+        "admission": {
+            "cap_tokens_per_replica": model.cap_tokens_per_replica or None,
+            "cap_requests_per_replica": model.cap_per_replica,
+            "per_process_share": round(1.0 / cfg.processes, 4),
+            "queued_share": round(sum(g["queued"] for g in gates) / max(sum(g["admitted"] for g in gates), 1), 4),
+            "blocked_share_max": max((g["blocked_share"] or 0 for g in gates), default=None),
+            "gates_over_time": ch.gates_over_time(
+                ch.merged_probe(raw_dir, cfg.processes, t_go, cfg.step_s, "gates"), replicas
+            ),
+        },
+        "vllm": vsum,
+        "vllm_over_time": ch.vllm_over_time(vllm_raw, t_go, t_done, cfg.step_s),
+        "prefix_cache": ch.prefix_cache(calls, int(_sum([h["fleet"] for h in hosts], "calls_with_cache_count"))),
+        "working_set": ch.working_set(bench.agents, replicas, calls, kv, vsum, wall) if calls["prompt"] else None,
+        "bottleneck": ch.bottleneck(wall, [h["compute"] for h in hosts], hosts, vsum, bounds),
+        "agent_processes": [
+            {
+                "index": h["index"],
+                "agents": h["agents"],
+                "cpu_cores": h["process"]["cpu_share_of_wall"],
+                "rss_peak_bytes": h["process"]["rss_peak_bytes"],
+                "loop_lag_p99_ms": (h.get("loop_lag") or {}).get("time_weighted_p99_ms"),
+                "collector_pause_s": h["gc"]["total_s"],
+                "store_calls": h["store"].get("count"),
+                "store_s": h["store"].get("total_s"),
+            }
+            for h in hosts
+        ],
+    }
+
+
 def summarize(cfg, runtime, timeline, t_go, t_done, hosts, service, verification, ranking, rows, fleet_info,
-              vllm_before, vllm_after, dict_stats, states) -> dict:  # fmt: skip
+              vllm_before, vllm_after, dict_stats, states, vllm_raw=None) -> dict:  # fmt: skip
     bench = cfg.bench
     wall = t_done - t_go
     fleets = [h["fleet"] for h in hosts]
@@ -413,13 +509,8 @@ def summarize(cfg, runtime, timeline, t_go, t_done, hosts, service, verification
     wrong_keys = int(_sum(hosts, "analyze_wrong_keys"))
     if wrong_keys:
         deviations["analyze_wrong_key"] = wrong_keys
-    waits, services = [], []
-    for i in range(cfg.processes):
-        f = Path(cfg.run_dir) / "raw" / f"fleet-{i}.json"
-        if f.exists():
-            d = json.loads(f.read_text())
-            waits += d["waits"]
-            services += d["services"]
+    calls = load_calls(Path(cfg.run_dir) / "raw", cfg.processes)
+    waits, services = calls["wait"], calls["service"]
     suspensions, resumes, from_store = (int(_sum(hosts, k)) for k in ("suspensions", "resumes", "resumes_from_store"))
     agents_with_sims = sum(1 for r in rows if r["sims"])
     checks = {
@@ -464,6 +555,7 @@ def summarize(cfg, runtime, timeline, t_go, t_done, hosts, service, verification
             "mcp_per_client": cfg.mcp_per_client,
             "start_batch": cfg.start_batch,
             "start_interval_s": cfg.start_interval_s,
+            "replica_rate": cfg.replica_rate,
         },
         "results": {
             "wall_s": round(wall, 1),
@@ -496,6 +588,9 @@ def summarize(cfg, runtime, timeline, t_go, t_done, hosts, service, verification
             "go": round(t_go - timeline["launch"], 2),
             "done": round(t_done - timeline["launch"], 2),
         },
+        "characterization": characterization(
+            cfg, t_go, t_done, hosts, rows, calls, vllm_raw, states, sims, model_calls, sim_core_s, workers
+        ),
         "agent_states_over_time": states,
         "gpu": gpu,
         "vllm_counters_delta": vllm,
