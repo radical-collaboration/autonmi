@@ -12,9 +12,10 @@ the agent waits for its simulation in memory.
 The reasoning knob. A decision call (`decision_call`) follows a reference lookup or an analysis, or
 is the first call of an agent with no lookups: it chooses the next simulation or stops. With
 `bench.think_budget` set, the model node gives a decision call the agent's thinking budget
-(`physics.think_budget`) and every other call none, and records the budget of the call it made in
-the agent's state (`think_budget`), where the `simulate` tool reads it: so it survives a
-suspension, in the checkpoint. Without the knob the state is the one before it.
+(`physics.think_budget`) and every other call none, and records the budget of the call it made and
+the thinking tokens it used in the agent's state (`think_budget`, `think_used`), where the
+`simulate` tool reads them: so they survive a suspension, in the checkpoint. Without the knob the
+state is the one before it.
 """
 
 from __future__ import annotations
@@ -32,6 +33,7 @@ DECIDES_AFTER = ("lookup_reference", "analyze")
 
 class AgentState(MessagesState, total=False):
     think_budget: int  # the thinking budget of the agent's last model call (set only with the knob)
+    think_used: int  # the thinking tokens that call used
 
 
 def simulations_done(messages: list) -> int:
@@ -59,7 +61,9 @@ def build_graph(fleet, tools: list, checkpointer, bench: Benchmark):
         if not bench.think_budget:
             return {"messages": [await fleet.ainvoke(thread_id, messages)]}
         b = physics.think_budget(physics.index_of(thread_id), bench) if decision_call(messages, bench) else 0
-        return {"messages": [await fleet.ainvoke(thread_id, messages, think_budget=b)], "think_budget": b}
+        reply = await fleet.ainvoke(thread_id, messages, think_budget=b)
+        used = ((getattr(reply, "usage_metadata", None) or {}).get("output_token_details") or {}).get("reasoning")
+        return {"messages": [reply], "think_budget": b, "think_used": int(used or 0)}
 
     async def call_tools(state: AgentState, config: RunnableConfig) -> dict:
         return await tool_node.ainvoke(state, config)

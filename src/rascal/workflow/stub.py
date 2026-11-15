@@ -14,8 +14,10 @@ With `kv_tokens` it keeps a prefix cache of that many tokens, least recently use
 entry per conversation, and reports the prompt tokens it found there (`cache_read`), as vLLM does
 with `--enable-prompt-tokens-details`.
 
-A call with a thinking budget (`think_budget`, the reasoning knob) thinks for the whole budget: it
-takes `think_budget / decode_tps` seconds longer, and reports the budget as its thinking tokens
+A call with a thinking budget (`think_budget`, the reasoning knob) thinks for min(budget, a natural
+length), as Qwen3-8B does: the natural length is a seeded lognormal per agent and call (median
+`think_median`, shape `think_sigma`; with a median of 0 it thinks for the whole budget). It takes
+`thinking / decode_tps` seconds longer, and reports the thinking tokens
 (`output_token_details.reasoning`), within its output tokens.
 """
 
@@ -23,6 +25,8 @@ from __future__ import annotations
 
 import asyncio
 import json
+import math
+import random
 import re
 from collections import OrderedDict
 from typing import Any
@@ -59,6 +63,8 @@ class WorkflowStub(BaseChatModel):
     kv: Any = None  # conversation -> tokens cached, oldest first
     tool_retries: int = 3
     decode_tps: float = 30.0  # thinking tokens per second of a call
+    think_median: float = 320.0  # the natural length of a decision call's thinking (0: the whole budget)
+    think_sigma: float = 0.25
 
     @property
     def _llm_type(self) -> str:
@@ -107,8 +113,19 @@ class WorkflowStub(BaseChatModel):
         best = max(good, key=lambda a: a["score"])
         return "report", {"temperature": best["temperature"], "doping": best["doping"], "score": best["score"]}
 
+    def thinking(self, messages: list[BaseMessage], budget: int) -> int:
+        """Thinking tokens of a call with this budget: min(budget, the call's natural length)."""
+        if budget <= 0 or self.think_median <= 0:
+            return max(budget, 0)
+        human = next((m for m in messages if isinstance(m, HumanMessage)), None)
+        found = CID.search(str(human.content)) if human is not None else None
+        n = sum(1 for m in messages if isinstance(m, AIMessage))
+        seed = (self.bench or Benchmark()).seed
+        r = random.Random(f"rascal-think/{seed}/{found.group(0) if found else ''}/{n}")
+        return min(budget, max(1, round(r.lognormvariate(math.log(self.think_median), self.think_sigma))))
+
     async def _agenerate(self, messages: list[BaseMessage], stop=None, run_manager=None, **kwargs: Any) -> ChatResult:
-        think = int(kwargs.get("think_budget") or 0)
+        think = self.thinking(messages, int(kwargs.get("think_budget") or 0))
         latency = self.latency_s + (think / self.decode_tps if think and self.decode_tps > 0 else 0.0)
         if latency > 0:
             await asyncio.sleep(latency)

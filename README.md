@@ -65,14 +65,20 @@ modeled gain:
   its other calls keep thinking off. The fleet sends vLLM `thinking_token_budget` with
   `enable_thinking`, and raises `max_tokens` by the budget.
 - **The gain:** better proposals, so fewer simulations to converge. The analysis of a simulation
-  whose conditions a call with budget b chose points at next conditions
-  `contraction / (1 + gain × log2(1 + b / 256))` times as far from the optimum. With `--think-gain 0`
-  the knob shows cost only.
+  whose conditions a decision call chose points at next conditions
+  `contraction / (1 + gain × log2(1 + b / 256))` times as far from the optimum, where b is
+  min(budget, thinking tokens the call used) (`--think-gain-on used`, the default), or the budget
+  asked for (`asked`). A model may think less than its budget; then it gains less. With
+  `--think-gain 0` the knob shows cost only.
 - **Per agent:** `--think-policy fixed` gives every agent the budget B; `proportional` gives agent i
   B × s_i, its candidate's cost scale (`--sim-cost-sigma`), clipped to `--think-budget-max`.
 
-Every agent's decision calls have the same budget, so the scoring function still knows each agent's
-simulations in advance, and the run still verifies itself. The model servers need a reasoning
+With the gain on the tokens used, each agent's simulations depend on how much the model thought, so
+they are not known in advance: the run verifies each agent's report (within tolerance of its
+candidate's best, after 1 to `--max-sims` simulations), and the summary says so
+(`verification.simulations_known_in_advance`). With the gain on the budget asked for, every agent's
+decision calls have the same budget, so the scoring function knows each agent's simulations in
+advance. The model servers need a reasoning
 parser: set `RASCAL_REASONING=qwen3` when submitting the model job. The knob does not depend on
 Qwen3: the model's settings are configuration, Qwen3-8B's by default. The model job takes
 `RASCAL_MODEL_NAME`, `RASCAL_TOOL_PARSER`, `RASCAL_REASONING` and the strings that start and end the
@@ -94,7 +100,9 @@ vLLM 0.19's chat API does not
 split thinking tokens out of its usage, so the fleet counts them from the reasoning text, exactly with
 `--tokenizer <model directory>` and otherwise by the reasoning's share of the reply's characters.
 The text itself is dropped, as `ChatOpenAI` drops it, so it stays out of the conversation. The stub
-thinks for its whole budget, at `--stub-decode-rate` tokens per second. The summary's
+thinks min(budget, a natural length), a seeded lognormal like Qwen3-8B's on this workflow (median
+`--stub-think-median` 320 tokens, `--stub-think-sigma` 0.25; a median of 0 thinks the whole budget),
+at `--stub-decode-rate` tokens per second. The summary's
 `results.thinking` has the decision calls, the thinking tokens and whether the budget held.
 
 ## The system

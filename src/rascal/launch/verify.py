@@ -50,6 +50,9 @@ def verify(bench: Benchmark, reports: dict[str, dict | None], rows: list[dict]) 
     gap.sort()
     return {
         "agents": len(reports),
+        # With the gain on the thinking tokens used, each agent's simulations depend on the model and
+        # are not known in advance: the run verifies the reports (within tolerance, 1 to max_sims).
+        "simulations_known_in_advance": physics.counts_known(bench),
         "verified": ok,
         "failed": len(reports) - ok,
         "reasons": reasons,

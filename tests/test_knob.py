@@ -218,7 +218,7 @@ def test_thinking_is_counted_and_kept_out_of_the_conversation():
 
 def test_the_stub_thinks_for_its_budget_at_its_decode_rate():
     bench = Benchmark(agents=10)
-    stub = WorkflowStub(bench=bench, decode_tps=2000.0)
+    stub = WorkflowStub(bench=bench, decode_tps=2000.0, think_median=0)  # the whole budget
     msgs = [
         SystemMessage(prompts.system_prompt(bench)),
         HumanMessage(prompts.task_message(physics.candidate(1, bench), bench)),
@@ -239,7 +239,7 @@ def test_the_stub_thinks_for_its_budget_at_its_decode_rate():
 
 
 def test_the_fleet_records_budgets_and_thinking_per_call():
-    fleet = make_fleet(ModelConfig(kind="stub", stub_decode_tps=1e6), None, Benchmark(agents=10))
+    fleet = make_fleet(ModelConfig(kind="stub", stub_decode_tps=1e6, stub_think_median=0), None, Benchmark(agents=10))
     bench = Benchmark(agents=10)
     msgs = [
         SystemMessage(prompts.system_prompt(bench)),
@@ -288,7 +288,9 @@ def test_the_tools_schemas_do_not_change():
 
 def test_admission_counts_the_thinking_budget_and_the_estimate_leaves_the_thinking_out():
     bench = Benchmark(agents=10)
-    fleet = make_fleet(ModelConfig(kind="stub", stub_decode_tps=1e6, cap_tokens_per_replica=100_000), None, bench)
+    fleet = make_fleet(
+        ModelConfig(kind="stub", stub_decode_tps=1e6, stub_think_median=0, cap_tokens_per_replica=100_000), None, bench
+    )
     msgs = [
         SystemMessage(prompts.system_prompt(bench)),
         HumanMessage(prompts.task_message(physics.candidate(1, bench), bench)),
@@ -333,3 +335,35 @@ def test_the_tokenizer_is_loaded_at_start_up(tmp_path, monkeypatch):
     )
     assert loaded == ["/models/x"]  # once, shared by the replicas
     assert models[0]._tokenizer is models[1]._tokenizer is not None
+
+
+def test_the_stub_thinks_min_budget_and_a_natural_length():
+    bench = Benchmark(agents=500)
+    stub = WorkflowStub(bench=bench, think_median=320.0, think_sigma=0.25)
+    convs = [
+        [SystemMessage("s"), HumanMessage(prompts.task_message(physics.candidate(i, bench), bench))] for i in range(500)
+    ]
+    natural = sorted(stub.thinking(c, 100_000) for c in convs)
+    assert 300 < natural[250] < 340  # the median
+    assert 1.25 < natural[450] / natural[250] < 1.5  # p90 over p50, about Qwen3-8B's 1.37
+    assert stub.thinking(convs[0], 100_000) == stub.thinking(convs[0], 100_000)  # seeded
+    assert all(stub.thinking(c, 128) == min(128, stub.thinking(c, 100_000)) for c in convs)
+    assert stub.thinking(convs[0], 0) == 0
+    assert WorkflowStub(bench=bench, think_median=0).thinking(convs[0], 700) == 700
+
+
+def test_the_gain_counts_the_tokens_used_or_the_budget_asked():
+    used = Benchmark(think_budget=512, think_gain=1.0)
+    asked = Benchmark(think_budget=512, think_gain=1.0, think_gain_on="asked")
+    assert physics.gain_budget(512, 300, used) == 300 and physics.gain_budget(512, 900, used) == 512
+    assert physics.gain_budget(512, 300, asked) == 512
+    assert physics.gain_budget(512, None, used) == 512  # no count: the budget
+    assert not physics.counts_known(used) and physics.counts_known(asked)
+    assert physics.counts_known(Benchmark()) and physics.counts_known(Benchmark(think_budget=512, think_gain=0.0))
+    # fewer tokens used, less gain: between the counts with the whole budget and with none
+    plain = Benchmark()
+    for i in range(300):
+        c = physics.candidate(i, used)
+        assert physics.expected_sims(c, used) <= physics.expected_sims(c, used, 100) <= physics.expected_sims(c, plain)
+    assert parse(["--think-gain-on", "asked"]).bench.think_gain_on == "asked"
+    assert parse([]).bench.think_gain_on == "used"

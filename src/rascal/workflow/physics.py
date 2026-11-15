@@ -17,8 +17,10 @@ every process computes the same values.
 The reasoning knob. Each candidate has a seeded simulation-cost scale (`cost_scale`), which
 multiplies its simulations' durations and sets its agent's thinking budget under the proportional
 policy (`think_budget`). Reasoning makes the analyses point closer to the optimum: the analysis of
-a simulation whose conditions a decision call with budget b chose uses `contraction(b)`. Every
-agent's decision calls get the same budget, so `expected_sims` still knows each agent's count.
+a simulation whose conditions a decision call with budget b chose uses `contraction(b)`, where b
+is min(budget, thinking tokens used) by default (`gain_budget`). Every agent's decision calls get
+the same budget, so with the gain on the budget asked for `expected_sims` knows each agent's count;
+on the tokens used it gives a lower bound, and the run verifies the reports.
 
 Standard library only: the simulation function imports this module in RHAPSODY's workers.
 """
@@ -100,6 +102,20 @@ def think_budget(index: int, bench: Benchmark) -> int:
     return b
 
 
+def gain_budget(asked: int, used: int | None, bench: Benchmark) -> int:
+    """The budget the gain counts for a decision call: min(asked, thinking tokens used) with
+    `think_gain_on` "used" (when the count is known), the budget asked for with "asked"."""
+    if bench.think_gain_on == "used" and used is not None:
+        return min(asked, used)
+    return asked
+
+
+def counts_known(bench: Benchmark) -> bool:
+    """Whether `expected_sims` knows each agent's simulations in advance: not when the gain depends
+    on the thinking tokens the model used."""
+    return not (bench.think_budget > 0 and bench.think_gain > 0 and bench.think_gain_on == "used")
+
+
 def contraction(budget: int, bench: Benchmark) -> float:
     """The analyses' contraction after a decision call with this budget: `contraction` with no budget
     or no gain, smaller with more budget, with diminishing returns."""
@@ -152,11 +168,13 @@ def reference(c: Candidate, bench: Benchmark) -> tuple[float, float]:
     return round(c.t_ref, 1), round(c.d_ref, 4)
 
 
-def expected_sims(c: Candidate, bench: Benchmark) -> int:
+def expected_sims(c: Candidate, bench: Benchmark, budget: int | None = None) -> int:
     """Simulations an agent that follows every analysis runs: from the reference until it converges.
-    Its decision calls all have its budget, so every analysis uses `contraction(think_budget)`."""
+    Its decision calls all have its budget, so every analysis uses `contraction(think_budget)`, or
+    `contraction(budget)` when given. With the gain on the tokens used (`counts_known` false), this
+    is the count if every call used its whole budget: a lower bound."""
     t, d = reference(c, bench)
-    b = think_budget(c.index, bench)
+    b = think_budget(c.index, bench) if budget is None else budget
     for n in range(1, bench.max_sims + 1):
         _, done, nxt = analysis(c, t, d, n, bench, b)
         if done:

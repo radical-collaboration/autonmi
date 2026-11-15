@@ -90,7 +90,9 @@ def test_local_campaign(tmp_path):
 def test_local_campaign_with_the_reasoning_knob(tmp_path, lookups):
     agents = 60
     knob = {"think_budget": 512, "think_policy": "proportional", "sim_cost_sigma": 0.5, "think_gain": 2.0}
-    summary = campaign(tmp_path, "local", agents, model={"stub_decode_tps": 1e5}, lookup_calls=lookups, **knob)
+    # the stub thinks for the whole budget, so the tokens used are the budget, and the counts are known
+    model = {"stub_decode_tps": 1e5, "stub_think_median": 0}
+    summary = campaign(tmp_path, "local", agents, model=model, lookup_calls=lookups, **knob)
     bench = bench_for(agents, lookup_calls=lookups, **knob)
     check(summary, agents, bench)  # the gain changes how many simulations each agent runs, and all verify
     plain = bench_for(agents, lookup_calls=lookups)
@@ -160,3 +162,27 @@ def test_dragon_campaign(tmp_path):
     agents = int(os.environ.get("RASCAL_DRAGON_AGENTS", "100"))
     summary = campaign(tmp_path, "dragon", agents, sim_median_s=0.5, sim_burn=True)
     check(summary, agents, bench_for(agents, sim_median_s=0.5, sim_burn=True))
+
+
+def test_local_campaign_with_the_gain_on_the_tokens_used(tmp_path):
+    agents = 60
+    knob = {"think_budget": 512, "think_policy": "proportional", "sim_cost_sigma": 0.5, "think_gain": 2.0}
+    model = {"stub_decode_tps": 1e5, "stub_think_median": 150.0, "stub_think_sigma": 0.5}
+    summary = campaign(tmp_path, "local", agents, model=model, **knob)
+    bench = bench_for(agents, **knob)
+    assert summary["ok"] and summary["verification"]["verified"] == agents
+    assert summary["verification"]["simulations_known_in_advance"] is False
+    plain = bench_for(agents)
+    rows = [
+        json.loads(line)
+        for f in ("agents-0.jsonl", "agents-1.jsonl")
+        for line in (tmp_path / "run" / "raw" / f).read_text().splitlines()
+    ]
+    for r in rows:
+        c = physics.candidate(physics.index_of(r["cid"]), bench)
+        # less gain than with the whole budget, no less than without the knob
+        assert physics.expected_sims(c, bench) <= len(r["sims"]) <= physics.expected_sims(c, plain)
+        assert all(b <= r["think_budget"] for b in r["sim_budgets"].values())
+    t = summary["results"]["thinking"]
+    assert t["over_budget_calls"] == 0 and t["decisions_without_tool_call"] == 0
+    assert t["thinking_per_decision_call"]["p50"] < 300  # the stub's natural length, not the budgets

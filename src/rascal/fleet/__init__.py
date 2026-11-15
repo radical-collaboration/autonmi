@@ -558,7 +558,7 @@ def make_fleet(cfg: ModelConfig, states: AgentStates | None, bench: Any = None, 
 
         stub = {
             "latency_s": cfg.stub_latency_s, "kv_tokens": cfg.stub_kv_tokens, "tool_retries": cfg.stub_tool_retries,
-            "decode_tps": cfg.stub_decode_tps,
+            "decode_tps": cfg.stub_decode_tps, "think_median": cfg.stub_think_median, "think_sigma": cfg.stub_think_sigma,
         }  # fmt: skip
         models = [WorkflowStub(bench=bench, **stub) for _ in range(cfg.stub_replicas)]
         think, counted = None, "stub"

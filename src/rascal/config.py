@@ -49,8 +49,12 @@ class Benchmark:
     `think_budget_max` ("proportional"). The other calls keep thinking off. Reasoning costs the
     thinking tokens, and buys a modeled gain: the analysis of a simulation whose conditions a call
     with budget b chose points at next conditions `contraction / (1 + think_gain * log2(1 + b /
-    256))` times as far from the optimum. With `think_budget` 0 the workflow is the one without the
-    knob; with `think_gain` 0, reasoning costs tokens and changes nothing else.
+    256))` times as far from the optimum. b is min(budget, thinking tokens the call used) with
+    `think_gain_on` "used" (the default), or the budget asked for with "asked". With "used" the
+    simulations an agent needs depend on the model's thinking, so they are not known in advance:
+    the run verifies each agent's report, not its count of simulations. With `think_budget` 0 the
+    workflow is the one without the knob; with `think_gain` 0, reasoning costs tokens and changes
+    nothing else.
     """
 
     agents: int = 100
@@ -84,6 +88,7 @@ class Benchmark:
     think_policy: str = "fixed"  # fixed: B for every agent; proportional: B times the cost scale
     think_budget_max: int = 8192  # the clip of a proportional budget
     think_gain: float = 0.0
+    think_gain_on: str = "used"  # used: min(budget, thinking tokens used); asked: the budget
 
     def __post_init__(self) -> None:
         if self.max_sims < 1:
@@ -108,6 +113,8 @@ class Benchmark:
             raise ValueError(f"unknown think_policy {self.think_policy!r}")
         if self.think_gain < 0:
             raise ValueError("think_gain must be 0 or more")
+        if self.think_gain_on not in ("used", "asked"):
+            raise ValueError(f"unknown think_gain_on {self.think_gain_on!r}")
 
     @property
     def sim_mean_s(self) -> float:
@@ -156,6 +163,11 @@ class ModelConfig:
     stub_kv_tokens: int = 0  # the stub's prefix cache per replica, in tokens (0: it reports none)
     stub_tool_retries: int = 3  # times the stub asks again for a lookup that failed, as a model would
     stub_decode_tps: float = 30.0  # the stub's thinking, in tokens/s per call: its latency grows with the budget
+    # The stub's natural length of thinking per decision call, a seeded lognormal: it thinks
+    # min(budget, this). Qwen3-8B's on the workflow: about 320 tokens at the median, p90/p50 about
+    # 1.37 (sigma 0.25). 0: it thinks for the whole budget.
+    stub_think_median: float = 320.0
+    stub_think_sigma: float = 0.25
     # Thinking tokens per call: vLLM 0.19's chat API does not split them out of its usage, so they are
     # counted from the reasoning text, with this tokenizer (a model directory or its tokenizer.json)
     # when given, otherwise as the reasoning's share of the reply's characters.
