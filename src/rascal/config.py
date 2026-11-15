@@ -125,6 +125,7 @@ class ModelConfig:
     stub_replicas: int = 1
     stub_latency_s: float = 0.0
     stub_kv_tokens: int = 0  # the stub's prefix cache per replica, in tokens (0: it reports none)
+    stub_tool_retries: int = 3  # times the stub asks again for a lookup that failed, as a model would
 
     def asdict(self) -> dict:
         d = dataclasses.asdict(self)
