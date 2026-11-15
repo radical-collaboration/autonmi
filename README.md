@@ -1,33 +1,46 @@
 # rascal
 
 RASCAL runs LangGraph agents at HPC scale on RHAPSODY (task execution), RaDEX (in-memory data on
-Dragon's distributed dictionary) and Dragon. This repository holds the demo system: a synthetic,
-verifiable materials-screening campaign with one agent per candidate material.
+Dragon's distributed dictionary) and Dragon. This repository holds its benchmark: an
+application-independent, parameterized workload of agent workflows, not a mini-app. Each agent has
+a local model, tools (simulations and MCP) and memory, and a run reports how many agents are
+working, waiting and making model requests over time, with time to solution, throughput and
+resource use.
+
+It covers the first step of a progression: independent agent workflows at one site. Agents
+communicating within a site, and agents at several sites cooperating toward a shared objective,
+come next.
 
 ## The workflow
 
-Each agent optimizes one candidate's synthesis conditions (temperature and dopant fraction):
+The default setting is a screening campaign: one agent per candidate, where a candidate is
+whatever the campaign searches over (a material, a protein, a drug). Each agent tunes two
+parameters of its candidate for the highest score:
 
-1. it looks the material up on a reference-data server, an MCP tool reached through the tool service;
-2. it runs a simulation at the reference's conditions: a RHAPSODY function task that burns a CPU
-   for a lognormal duration (median 10 s, σ 0.5) and writes its result tensor to RaDEX. The agent
-   suspends before the call (a LangGraph interrupt, its checkpoint in RaDEX) and resumes from
-   RaDEX when the task ends;
-3. it analyzes the result (reads the tensor from RaDEX, scores it, and gets the next conditions);
+1. it looks the candidate up on a reference-data server, an MCP tool reached through the tool
+   service, and gets starting parameters;
+2. it runs a simulation with them: a RHAPSODY function task that burns a CPU for a drawn duration
+   and writes its result tensor to RaDEX. The agent suspends before the call (a LangGraph
+   interrupt, its checkpoint in RaDEX) and resumes from RaDEX when the task ends;
+3. it analyzes the result: reads the tensor from RaDEX, scores it, and gets the next parameters;
 4. it simulates again until the analysis says the score has converged, at most 4 times;
-5. it reports the best conditions and score to RaDEX.
+5. it reports its best parameters and score to RaDEX.
 
-The physics is a seeded function of the candidate and the parameters, so every candidate's best
-score is known in advance and the run verifies itself: every agent finishes, its report lies within
-5 % of its candidate's best, and it ran 1 to 4 simulations. A final step ranks the candidates.
+The model drives every step through tool calls. A final step ranks the candidates.
 
-The workflow is one setting of a parameterized benchmark (`rascal.config.Benchmark`), and every run
-records the parameters it used:
+Results are synthetic but seeded: the score is a seeded function of the candidate and the
+parameters, so every candidate's best score is known in advance and the run verifies itself. Every
+agent finishes, its report lies within 5 % of its candidate's best, and it ran 1 to 4 simulations.
 
-| Parameter | Flag | Default (materials screening) |
+## The knobs
+
+The workflow above is one setting of the benchmark's parameters (`rascal.config.Benchmark`), and
+every run records the parameters it used:
+
+| Parameter | Flag | Default |
 |---|---|---|
-| Simulations per agent | `--sims-per-agent` | 0: the physics decides, 2 or 3; k gives every agent exactly k (at most `--max-sims`, 4) |
-| MCP calls per agent | `--lookup-calls` | 1; 0 puts the starting conditions in the task |
+| Simulations per agent | `--sims-per-agent` | 0: the scoring function decides, 2 or 3; k gives every agent exactly k (at most `--max-sims`, 4) |
+| MCP calls per agent | `--lookup-calls` | 1; 0 puts the starting parameters in the task |
 | Model calls per agent | follows from the tool calls | `lookup_calls + 2 × simulations + 2` |
 | Simulation durations | `--sim-distribution`, `--sim-median`, `--sim-sigma`, `--sim-range` | lognormal, median 10 s, σ 0.5; or `fixed`, or `uniform` over a range such as `--sim-range 30 300` |
 | Simulation output | `--sim-out-elems` | 1,024 float64 values to RaDEX |
@@ -35,11 +48,16 @@ records the parameters it used:
 | How often agents suspend | `--suspend-fraction` | 1: before every simulation; a seeded draw per simulation otherwise |
 | Agents per process | `--agents-per-process`, `--processes` | at most 5,000 |
 
+The candidates' domain is only vocabulary. The code still uses a materials one: candidates are
+named `mat-000123`, the two parameters are a synthesis temperature and a dopant fraction, and the
+reference data is a related compound's. Those words appear in the prompt, the tools' arguments and
+the scoring function (`rascal.workflow.physics`); the knobs, not the domain, set the workload.
+
 ## The system
 
 | Package | What |
 |---|---|
-| `rascal.workflow` | the candidates and their physics, the four tools, the agent graph, the prompt, the stub model |
+| `rascal.workflow` | the candidates and their seeded scoring function, the four tools, the agent graph, the prompt, the stub model |
 | `rascal.fleet` | the model fleet's client: a `ChatOpenAI` per vLLM replica, stable routing by thread id, admission per replica in tokens of live context and in requests, shared by the agent processes |
 | `rascal.host` | an agent process: its share of agents in batches, the collector defaults, its own RHAPSODY session for simulations, suspend and resume |
 | `rascal.store` | RaDEX (or an in-process dictionary), and a LangGraph checkpointer on it |
