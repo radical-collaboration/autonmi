@@ -226,3 +226,35 @@ async def test_tool_and_server_errors_belong_to_their_call():
         assert (await pool.call("echo", {"ok": 1})).content == {"ok": 1}
         assert pool.counts["restarts"] == 0 and len(srv.conns) == 1
         assert pool.counts["tool_error"] == 1 and pool.counts["error"] == 1 and pool.counts["ok"] == 1
+
+
+async def test_clients_take_the_servers_in_turn_and_share_one_queue():
+    a, b = FakeServer(), FakeServer()
+    async with SupervisedMcpPool([a.connect, b.connect], clients=4, per_client=2, backoff=FAST) as pool:
+        await until(lambda: len(a.live()) == 2 and len(b.live()) == 2)
+        out = await asyncio.gather(*(pool.call("slow", {"s": 0.01, "i": i}) for i in range(40)))
+        assert [r.content["i"] for r in out] == list(range(40))
+        stats = pool.stats()
+        assert stats["servers"] == 2 and sum(stats["served_per_server"].values()) == 40
+        assert all(n > 0 for n in stats["served_per_server"].values())
+        assert a.max_active <= 4 and b.max_active <= 4  # two clients of two slots each
+
+
+async def test_a_server_that_is_down_holds_no_calls():
+    up, down = FakeServer(), FakeServer(down=True)
+    async with SupervisedMcpPool([up.connect, down.connect], clients=2, per_client=2, backoff=FAST) as pool:
+        out = await asyncio.gather(*(pool.call("echo", {"i": i}) for i in range(10)))
+        assert [r.content for r in out] == [{"i": i} for i in range(10)]
+        assert list(pool.stats()["served_per_server"].values()) == [10, 0]
+        assert pool.counts["connect_failures"] >= 1
+        down.down = False  # it comes back, and takes calls again
+        await until(lambda: pool.stats()["connected"] == 2)
+        await asyncio.gather(*(pool.call("slow", {"s": 0.01}) for _ in range(20)))
+        assert list(pool.stats()["served_per_server"].values())[1] > 0
+
+
+def test_needs_a_client_per_server():
+    with pytest.raises(ValueError, match="at least one per server"):
+        SupervisedMcpPool(["http://127.0.0.1:1/mcp", "http://127.0.0.1:2/mcp"], clients=1)
+    pool = SupervisedMcpPool(["http://127.0.0.1:1/mcp", "http://127.0.0.1:2/mcp"], clients=2)
+    assert pool.servers == ["http://127.0.0.1:1/mcp", "http://127.0.0.1:2/mcp"]
