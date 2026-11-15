@@ -18,6 +18,8 @@ What the pool guarantees:
   connection has served a call, or stayed up for `Backoff.reset_after` seconds.
 - Each client carries at most `per_client` calls at once: one worker per slot, all pulling from
   one queue. With stateless servers any client can carry any call.
+- Given several servers, client `i` connects to server `i mod servers`. The clients share the one
+  queue, so a faster server takes more calls, and a server that is down holds none (MTU-120).
 - When no client has been connected for `unavailable_after` seconds, queued and new calls fail at
   once with `McpUnavailable`, until a client reconnects.
 - A call's `timeout` covers its wait in the queue and the call itself. A caller that stops waiting
@@ -41,7 +43,7 @@ import logging
 import random
 import time
 from collections import Counter, deque
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
 from typing import Any
@@ -113,12 +115,23 @@ class _Unhealthy(Exception):
 Connect = Callable[[], AbstractAsyncContextManager[Any]]
 
 
+def _url_connect(url: str) -> Connect:
+    def connect() -> AbstractAsyncContextManager[Any]:
+        from mcp import Client
+
+        return Client(url)
+
+    connect.__name__ = url
+    return connect
+
+
 class SupervisedMcpPool:
-    """A pool of `clients` MCP clients for one server, `per_client` calls in flight on each.
+    """A pool of `clients` MCP clients, `per_client` calls in flight on each.
 
     `server` is a Streamable HTTP URL, or a function that returns a new client to enter (anything
     with `call_tool(name, args, read_timeout_seconds=...)`), e.g. `lambda: Client(transport)` with
-    an `httpx2.AsyncClient` of your own.
+    an `httpx2.AsyncClient` of your own; or a list of either, one per server process, which the
+    clients take in turn (there must be at least as many clients as servers).
 
         async with SupervisedMcpPool("http://127.0.0.1:8000/mcp", clients=8, per_client=8) as pool:
             result = await pool.call("lookup", {"key": "x"}, timeout=30)
@@ -126,7 +139,7 @@ class SupervisedMcpPool:
 
     def __init__(
         self,
-        server: str | Connect,
+        server: str | Connect | Sequence[str | Connect],
         *,
         clients: int = 8,
         per_client: int = 8,
@@ -140,19 +153,17 @@ class SupervisedMcpPool:
     ) -> None:
         if clients < 1 or per_client < 1:
             raise ValueError("clients and per_client must be at least 1")
-        if isinstance(server, str):
-            url = server
-
-            def connect() -> AbstractAsyncContextManager[Any]:
-                from mcp import Client
-
-                return Client(url)
-
-            self._connect: Connect = connect
-            self.server = url
-        else:
-            self._connect = server
-            self.server = getattr(server, "__name__", repr(server))
+        servers = [server] if isinstance(server, str) or callable(server) else list(server)
+        if not servers:
+            raise ValueError("no MCP server given")
+        if clients < len(servers):
+            raise ValueError(f"{clients} clients cannot reach {len(servers)} servers: give at least one per server")
+        self._connects: list[Connect] = [_url_connect(s) if isinstance(s, str) else s for s in servers]
+        names = [getattr(c, "__name__", repr(c)) for c in self._connects]
+        if len(set(names)) < len(names):
+            names = [f"{name}#{k}" for k, name in enumerate(names)]
+        self.servers = names
+        self.server = names[0] if len(names) == 1 else f"{len(names)} servers ({names[0]}, ...)"
         self.clients = clients
         self.per_client = per_client
         self.call_timeout = call_timeout
@@ -174,6 +185,7 @@ class SupervisedMcpPool:
         self._unavailable_timer: asyncio.TimerHandle | None = None
         self._in_flight = 0
         self.counts: Counter[str] = Counter()
+        self.served = [0] * len(self._connects)  # calls answered, per server
         self.errors: deque[str] = deque(maxlen=20)
 
     # --- the caller's side ---------------------------------------------------------------------
@@ -263,6 +275,8 @@ class SupervisedMcpPool:
     def stats(self) -> dict[str, Any]:
         return {
             "server": self.server,
+            "servers": len(self.servers),
+            "served_per_server": dict(zip(self.servers, self.served)),
             "clients": self.clients,
             "per_client": self.per_client,
             "connected": len(self._conns),
@@ -287,7 +301,7 @@ class SupervisedMcpPool:
                     # asyncio's timeout, not anyio's: the client's own cancel scopes stay open after
                     # this block, and anyio scopes must close in the order they were opened.
                     async with asyncio.timeout(self.connect_timeout):
-                        client = await stack.enter_async_context(self._connect())
+                        client = await stack.enter_async_context(self._connects[i % len(self._connects)]())
                     conn = _Conn(i, client, self._loop.time())
                     self._up(conn, attempt)
                     await self._serve(conn)
@@ -349,6 +363,7 @@ class SupervisedMcpPool:
                 if not call.fut.done():
                     conn.losses = 0
                     conn.ok += 1
+                    self.served[conn.index % len(self.served)] += 1
                 self._settle(call, result=result)
             finally:
                 self._in_flight -= 1
@@ -413,7 +428,10 @@ class SupervisedMcpPool:
             self._unavailable_timer.cancel()
             self._unavailable_timer = None
         if attempt:
-            log.info("MCP client %d reconnected to %s after %d attempt(s)", conn.index, self.server, attempt)
+            log.info(
+                "MCP client %d reconnected to %s after %d attempt(s)",
+                conn.index, self.servers[conn.index % len(self.servers)], attempt,
+            )  # fmt: skip
         self._notify()
 
     def _down(self, conn: _Conn) -> None:
@@ -450,10 +468,11 @@ class SupervisedMcpPool:
         what = _describe(exc)
         self.counts["restarts" if conn is not None else "connect_failures"] += 1
         self.errors.append(f"{time.strftime('%H:%M:%S')} client {i}: {what}"[:300])
+        server = self.servers[i % len(self.servers)]
         if conn is not None:
-            log.warning("MCP client %d lost its connection to %s: %s", i, self.server, what)
+            log.warning("MCP client %d lost its connection to %s: %s", i, server, what)
         else:
-            log.info("MCP client %d could not connect to %s: %s", i, self.server, what)
+            log.info("MCP client %d could not connect to %s: %s", i, server, what)
 
     def _notify(self) -> None:
         self._changed.set()
