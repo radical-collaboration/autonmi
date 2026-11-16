@@ -168,9 +168,15 @@ def test_notes_are_counted_per_decision_point_from_the_conversation():
     assert note_runs(full, b) == ([2, 2], 0)
     # the reflection after the last analysis skipped: that decision point has none
     assert note_runs(conv("lookup_reference", "note", "note", "simulate", "analyze", "report"), b) == ([2, 0], 0)
-    # a failed lookup asked again, or a wrong key analyzed again, is the same decision point
-    again = conv("lookup_reference", "lookup_reference", "note", "note", "simulate", "analyze", "analyze", "note")
-    assert note_runs(again, b) == ([2, 1], 0)
+    # a failed lookup asked again, a wrong key, and a second analysis of the same result open no decision point
+    err = ToolMessage('{"error": "no such key"}', name="analyze", tool_call_id="c")
+    ok = ToolMessage('{"result_key": "res/k1", "converged": false}', name="analyze", tool_call_id="c")
+    failed = ToolMessage('{"error": "timeout"}', name="lookup_reference", tool_call_id="c")
+    again = [*start, _ask("lookup_reference"), failed, *conv("lookup_reference", "note", "note")[2:],
+             _ask("analyze"), err, *conv("simulate")[2:], _ask("analyze"), ok,
+             *conv("note", "note")[2:], _ask("analyze"), ok, *conv("simulate")[2:]]  # fmt: skip
+    assert note_runs(again, b) == ([2, 2], 0)
+    assert note_runs(conv("lookup_reference", "lookup_reference", "note", "note"), b) == ([2], 0)
     # a note after a simulation is not at a decision point
     assert note_runs(conv("lookup_reference", "note", "note", "simulate", "note"), b) == ([2], 1)
     # with no lookups, the start is the first decision point

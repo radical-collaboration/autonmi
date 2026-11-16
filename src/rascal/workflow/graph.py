@@ -26,6 +26,8 @@ leads to a decision point. Every decision call that answers without a tool call 
 
 from __future__ import annotations
 
+import json
+
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langchain_core.runnables import RunnableConfig
 from langgraph.graph import END, START, MessagesState, StateGraph
@@ -64,14 +66,15 @@ def trailing_notes(messages: list) -> tuple[int, ToolMessage | None]:
 def note_runs(messages: list, bench: Benchmark) -> tuple[list[int], int]:
     """The notes at each decision point of a conversation, in order, and the notes found elsewhere.
 
-    A decision point follows a reference lookup or an analysis (a repeat of the same tool with no note
-    in between, after a failed lookup or a wrong key, is the same point), or, with no lookups, is the
-    conversation's start. Notes the model asked for in one reply count one by one."""
+    A decision point follows a reference lookup or an analysis that answered, or, with no lookups, is
+    the conversation's start. A tool result that is an error (a failed lookup, a wrong key) opens
+    none, and neither does a lookup right after a lookup with no note between them, or a second
+    analysis of the same result. Notes the model asked for in one reply count one by one."""
     runs: list[int] = []
-    kinds: list[str] = []
+    keys: list[str] = []  # what opened each decision point: the tool, and an analysis's result key
     open_: int | None = None
     if bench.lookup_calls == 0:
-        runs, kinds, open_ = [0], ["start"], 0
+        runs, keys, open_ = [0], ["start"], 0
     misplaced = 0
     for m in messages:
         if not isinstance(m, ToolMessage):
@@ -81,13 +84,24 @@ def note_runs(messages: list, bench: Benchmark) -> tuple[list[int], int]:
                 misplaced += 1
             else:
                 runs[open_] += 1
-        elif m.name in DECIDES_AFTER:
-            if open_ is not None and kinds[open_] == m.name and runs[open_] == 0:
+            continue
+        try:
+            data = json.loads(m.content) if isinstance(m.content, str) else {}
+        except ValueError:
+            data = {}
+        if not isinstance(data, dict):
+            data = {}
+        if m.name in DECIDES_AFTER:
+            if "error" in data:
+                continue
+            key = m.name if m.name != "analyze" else f"analyze/{data.get('result_key')}"
+            if keys and ((key == keys[-1] and m.name == "analyze") or (key == keys[-1] and runs[-1] == 0)):
+                open_ = len(runs) - 1  # the same decision point
                 continue
             runs.append(0)
-            kinds.append(m.name)
+            keys.append(key)
             open_ = len(runs) - 1
-        else:
+        elif "error" not in data:
             open_ = None
     return runs, misplaced
 
