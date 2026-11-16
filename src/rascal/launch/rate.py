@@ -20,7 +20,10 @@ Two ways to walk the conversations:
   head and put the conversation back at its tail, one call further, as a campaign's first-come
   first-served admission does when many agents wait. When the P contexts exceed the KV cache, an
   agent's context is gone by the time it comes back, so every call recomputes it: what a campaign of
-  10K agents or more sees (M2).
+  10K agents or more sees (M2). When the kept conversations' contexts fit in the KV cache, the
+  queue holds copies of each (`pool`): the task message of copy j ends with " Run j.", so the copies
+  share the system prompt, as agents do, and nothing after it. By default the copies' contexts make
+  twice the server's KV cache.
 
 A point's window opens when every worker has made its first call and closes after `min_calls`
 calls, `min_s` seconds and twice the median latency so far, or at `max_s`. Rates count the calls
@@ -86,6 +89,29 @@ def conversations(run_dir: str | Path, limit: int = 0) -> tuple[Benchmark, list[
             break
     tools = [convert_to_openai_tool(t) for t in make_tools(SimpleNamespace(bench=bench))]
     return bench, convs, tools
+
+
+def context_tokens(calls: list[Call]) -> float:
+    """A conversation's mean prompt over its calls, in tokens, at four characters a token."""
+    return sum(len(json.dumps(c.messages)) for c in calls) / len(calls) / 4
+
+
+def pool(convs: list[list[Call]], copies: int) -> list[list[Call]]:
+    """`copies` copies of the conversations: copy j's task message (the first user message) ends with
+    " Run j.", so copies share the system prompt and nothing after it. Copy 0 is the original."""
+    out = list(convs)
+    for j in range(1, copies):
+        for calls in convs:
+            first = calls[-1].messages
+            k = next(i for i, m in enumerate(first) if m.get("role") == "user")
+            salted = {**first[k], "content": f"{first[k]['content']} Run {j}."}
+            out.append(
+                [
+                    Call(len(out), c.depth, c.messages[:k] + [salted] + c.messages[k + 1 :], c.decision, c.expects_tool)
+                    for c in calls
+                ]
+            )
+    return out
 
 
 def openai_sender(
@@ -326,6 +352,16 @@ async def main_async(a: argparse.Namespace) -> dict:
     send = openai_sender(url, key, model, tools, a.max_tokens, tokenizer)
     sampler = VllmSampler([url], key, interval=1.0)
     sampler.start()
+    copies = a.copies
+    kv = None
+    if copies == 0:  # enough copies that the evicted walk's contexts make twice the KV cache
+        from rascal.telemetry.vllm import fetch, kv_capacity, parse
+
+        kv = kv_capacity(parse(fetch(url, key))[1])
+        tokens = sum(context_tokens(c) for c in convs)
+        copies = max(1, -(-2 * (kv or 0) // max(int(tokens), 1)))
+    evicted = pool(convs, copies) if copies > 1 else convs
+    print(f"[rate] evicted walk: {copies} copies, {len(evicted)} conversations (KV cache {kv} tokens)", flush=True)
     points = []
     calls = [len(c) for c in convs]
     print(
@@ -335,7 +371,8 @@ async def main_async(a: argparse.Namespace) -> dict:
         for mode in a.modes:
             for budget in a.think_budgets:
                 for n in a.ns:
-                    records = await run_point(convs, n, mode, budget, send, a.min_calls, a.min_s, a.max_s, a.seed)
+                    walk = evicted if mode == "evicted" else convs
+                    records = await run_point(walk, n, mode, budget, send, a.min_calls, a.min_s, a.max_s, a.seed)
                     p = summarize(records, n, mode, budget, sampler.raw())
                     points.append(p)
                     print(f"[rate] {json.dumps({k: v for k, v in p.items() if k != 'vllm'})}", flush=True)
@@ -355,6 +392,7 @@ async def main_async(a: argparse.Namespace) -> dict:
         "run": str(a.run),
         "benchmark": bench.asdict(),
         "conversations": len(convs),
+        "evicted_copies": copies,
         "calls_per_conversation": round(statistics.fmean(calls), 2),
         "kv_capacity_tokens": capacity,
         "points": points,
@@ -380,6 +418,10 @@ def parse(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--max-s", type=float, default=300.0)
     p.add_argument("--pause-s", type=float, default=5.0, help="seconds between points")
     p.add_argument("--conversations", type=int, default=0, help="use at most this many (0: all kept)")
+    p.add_argument(
+        "--copies", type=int, default=0,
+        help="copies of the conversations in the evicted walk (0: enough for twice the server's KV cache)",
+    )  # fmt: skip
     p.add_argument("--tokenizer", default=None, help="the model's tokenizer, to count thinking tokens exactly")
     p.add_argument("--thinking-off", type=json.loads, default=m.thinking_off)
     p.add_argument("--thinking-on", type=json.loads, default=m.thinking_on)

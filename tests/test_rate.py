@@ -89,3 +89,15 @@ def test_the_table(kept):
     records = asyncio.run(rate.run_point(convs, 2, "cached", 0, send, min_calls=20, min_s=0.1, max_s=5))
     t = rate.table([rate.summarize(records, 2, "cached", 0)])
     assert t.splitlines()[0].startswith("| mode | budget | N | calls/s") and "| cached | 0 | 2 |" in t
+
+
+def test_copies_share_the_system_prompt_and_nothing_after_it(kept):
+    _, convs, _ = rate.conversations(kept)
+    big = rate.pool(convs, 3)
+    assert len(big) == 3 * len(convs) and [c[0].conv for c in big] == list(range(len(big)))
+    a, b = convs[0], big[len(convs)]  # conversation 0 and its first copy
+    assert len(a) == len(b) and b[0].messages[0] == a[0].messages[0]  # the system prompt
+    assert b[0].messages[1]["content"] == a[0].messages[1]["content"] + " Run 1."
+    for x, y in zip(a, b):
+        assert y.messages[2:] == x.messages[2:] and (y.decision, y.expects_tool) == (x.decision, x.expects_tool)
+    assert rate.context_tokens(a) > 0
