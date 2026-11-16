@@ -388,6 +388,10 @@ class Fleet:
         self.over_budget = 0  # calls whose thinking tokens exceeded their budget
         self.over_budget_max = 0  # by how many tokens, at most
         self.thinking_counted = "usage"  # how the replicas count thinking tokens (`make_fleet` says)
+        # decision calls (`rascal.workflow.graph.decision_call`), with or without the knob, and those
+        # whose reply had no tool call: the agent then ends without its next simulation or report
+        self.decisions = 0
+        self.decisions_no_tool_call = 0
 
     @property
     def replicas(self) -> int:
@@ -503,6 +507,12 @@ class Fleet:
         self._check(reply)
         return reply
 
+    def decided(self, reply: AIMessage) -> None:
+        """Count a decision call's reply, and whether it had no tool call."""
+        self.decisions += 1
+        if not reply.tool_calls:
+            self.decisions_no_tool_call += 1
+
     def _think(self, budget: int, reply: AIMessage, thinking: int) -> int:
         """Record a knob call's budget and thinking tokens; returns the thinking tokens."""
         r = self.rec
@@ -570,6 +580,8 @@ class Fleet:
             "deviations": dict(self.deviations),
             "errors": dict(self.errors),
             "retried_calls": self.retried,
+            "decision_calls": self.decisions,
+            "decision_calls_without_tool_call": self.decisions_no_tool_call,
             "recovery": self.recovery.metrics() if self.recovery is not None else None,
             **({"thinking": self.think_metrics()} if self.think_on else {}),
         }

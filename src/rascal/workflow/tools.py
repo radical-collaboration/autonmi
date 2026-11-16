@@ -12,6 +12,12 @@
   (`physics.gain_budget`): `simulate` reads both from the agent's state and keeps the result with
   the simulation's key.
 - `report(temperature, doping, score)`: writes the agent's answer to RaDEX under `report/{cid}`.
+- `note(text)`: with `bench.plan_calls`, records a plan or a reflection: the agent's record counts
+  the notes at each decision point (`note_runs`). Model calls not tied to HPC work.
+
+With `bench.tool_result_tokens` K, `lookup_reference`'s data carries a reference document of about K
+tokens (from the server, `physics.lookup`), and `analyze` adds the simulation's spectrum, sampled to
+about K tokens of numbers (`physics.spectrum_sample`), after its other fields.
 
 Each returns a JSON object as text; errors are JSON too (`{"error": ...}`), so the model reads them.
 `ctx` is the agent host (`rascal.host.agent_host.AgentHost`): its `bench`, `compute`, `toolservice`,
@@ -30,8 +36,9 @@ from langgraph.prebuilt import InjectedState
 
 from rascal.telemetry import HOST, SIM_WAIT, TOOL
 from rascal.workflow import physics
+from rascal.workflow.graph import trailing_notes
 
-TOOL_NAMES = ("simulate", "lookup_reference", "analyze", "report")
+TOOL_NAMES = ("simulate", "lookup_reference", "analyze", "report", "note")
 
 
 def _thread(config: RunnableConfig) -> str:
@@ -135,6 +142,10 @@ def make_tools(ctx) -> list:
         }
         if nxt is not None:
             out["next"] = {"temperature": nxt[0], "doping": nxt[1]}
+        if bench.tool_result_tokens:
+            out["spectrum"] = physics.spectrum_sample(
+                tensor[2:], bench.tool_result_tokens, f"{bench.seed}/{result_key}"
+            )
         rec.analyses += 1
         rec.tool_s["analyze"] += time.perf_counter() - t
         return json.dumps(out)
@@ -160,4 +171,21 @@ def make_tools(ctx) -> list:
         rec.tool_s["report"] += time.perf_counter() - t
         return json.dumps({"saved": f"report/{cid}"})
 
-    return [simulate, lookup_reference, analyze, report]
+    @tool
+    async def note(text: str, config: RunnableConfig, state: Annotated[dict, InjectedState]) -> str:
+        """Record a note in your notebook: your plan, or your reflection on a result."""
+        cid = _thread(config)
+        rec = ctx.records[cid]
+        t = time.perf_counter()
+        k = trailing_notes(state.get("messages") or [])[0] + 1  # this note's place at its decision point
+        if k == 1 or not rec.note_runs:
+            rec.note_runs.append(1)
+        else:
+            rec.note_runs[-1] += 1
+        rec.notes += 1
+        rec.note_chars += len(str(text))
+        rec.tool_s["note"] += time.perf_counter() - t
+        return json.dumps({"saved": f"note {k} of {bench.plan_calls}"})
+
+    tools = [simulate, lookup_reference, analyze, report]
+    return tools + [note] if bench.plan_calls else tools

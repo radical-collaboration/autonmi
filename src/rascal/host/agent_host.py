@@ -61,6 +61,9 @@ class AgentRecord:
     wrong_keys: list = field(default_factory=list)  # keys the model passed to analyze that no simulation returned
     sims: list = field(default_factory=list)  # (temperature, doping, result key)
     sim_budgets: dict = field(default_factory=dict)  # result key -> thinking budget of the call that chose it
+    notes: int = 0  # calls to the note tool
+    note_chars: int = 0
+    note_runs: list = field(default_factory=list)  # notes at each decision point, in order
     report: dict | None = None
     tool_s: dict = field(default_factory=lambda: defaultdict(float))
 
@@ -250,6 +253,8 @@ class AgentHost:
             "nudges": sum(r.nudges for r in recs),
             "lookups": sum(r.lookups for r in recs),
             "analyses": sum(r.analyses for r in recs),
+            "notes": sum(r.notes for r in recs),
+            "note_chars": sum(r.note_chars for r in recs),
             "store_misses": sum(r.store_misses for r in recs),
             "analyze_wrong_keys": sum(len(r.wrong_keys) for r in recs),
             "wrong_key_examples": [(r.cid, k) for r in recs for k in r.wrong_keys][:5],
