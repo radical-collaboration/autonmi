@@ -8,11 +8,12 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import openai
 import pytest
+from flowgentic import _agents
 from langchain_core.messages import AIMessage, HumanMessage
 
 from rascal.config import ModelConfig
 from rascal.fleet import TRANSIENT, Fleet, Recovery, make_fleet
-from rascal.telemetry import AgentStates
+from rascal.telemetry import HOST, AgentStates
 
 
 class APIConnectionError(Exception):
@@ -70,9 +71,14 @@ def test_calls_wait_for_a_server_restarted_in_place():
     states = AgentStates(agents)
     fleet = Fleet([model], cap=4, states=states, recovery=recovery)
 
+    async def one(agent):
+        _agents.set_current_agent(agent, states)  # as Flowgentic's agent host does
+        states.enter(agent, HOST)
+        return await fleet.ainvoke(agent, [HumanMessage("hi")])
+
     async def go():
         server["up"] = False
-        calls = asyncio.gather(*(fleet.ainvoke(a, [HumanMessage("hi")]) for a in agents))
+        calls = asyncio.gather(*(asyncio.create_task(one(a)) for a in agents))
         await asyncio.sleep(0.3)
         server["up"] = True
         return await calls
@@ -85,7 +91,7 @@ def test_calls_wait_for_a_server_restarted_in_place():
     assert rec["outages"][0] >= 1 and rec["down_s"][0] >= 0.2 and rec["gave_up"] == [0]
     assert rec["endpoint_changes"] == [0] and fleet.models[0] is model  # same URL and key: same model
     assert m["admission_wait_s"]["max"] >= 0.2  # the outage counts as waiting for the model
-    assert states.counts[1] == 20  # all back in the host
+    assert states.counts()[HOST] == 20  # all back in the host
 
 
 def test_a_call_fails_once_the_outage_lasts_too_long():
@@ -94,10 +100,18 @@ def test_a_call_fails_once_the_outage_lasts_too_long():
         cfg_for(outage_s=0.2), build=lambda u, k: Down(server, u, k), health=lambda url: False, poll_s=0.02
     )
     fleet = Fleet([Down(server)], cap=2, recovery=recovery)
-    t0 = time.monotonic()
-    with pytest.raises(APIConnectionError):
-        asyncio.run(fleet.ainvoke("mat-000001", [HumanMessage("hi")]))
-    assert 0.2 <= time.monotonic() - t0 < 2
+
+    async def go() -> float:
+        t0 = time.monotonic()
+        with pytest.raises(APIConnectionError):
+            await fleet.ainvoke("mat-000001", [HumanMessage("hi")])
+        failed_after = time.monotonic() - t0
+        # The call stops waiting `outage_s` after its first failure; the replica's watch, which
+        # other calls may share, gives up at its own next poll.
+        await asyncio.sleep(0.1)
+        return failed_after
+
+    assert 0.2 <= asyncio.run(go()) < 2
     assert recovery.gave_up == [1]
 
 

@@ -1,19 +1,22 @@
-"""Simulations through the agent process's RHAPSODY session.
+"""Simulations through the agent process's RHAPSODY session, as a Flowgentic task tool.
 
-`Compute.simulate(thread, call_id, temperature, doping)` returns an asyncio task that submits one
-`ComputeTask` (the function `rascal.workflow.sim.run_simulation`) and resolves to the tool's result:
-`{"result_key", "seconds"}`, or `{"error"}`. It is keyed by thread and tool-call id: a second call
-with the same key returns the first call's task and submits nothing. RHAPSODY's `Session` does not
-guarantee that (rhapsody#151 is in review), so the key-to-task map is kept here. The host calls it
-when an agent suspends, and the `simulate` tool calls it again when the agent resumes.
+`Compute.tool()` is the `simulate` tool: the model sees two arguments, the temperature and the
+dopant fraction, and reads back `{"result_key", "seconds"}`. Flowgentic runs
+`rascal.workflow.sim.run_simulation` as one RHAPSODY function task per call, keyed by the agent and
+the tool-call id, so a call made again (as LangGraph does when a suspended agent resumes) returns
+the first call's task and submits nothing. `prepare` adds what the model never sees: the store, the
+result key, the candidate and the benchmark. The agent suspends before its n-th simulation with the
+seeded draw `physics.suspends`; a budget policy refuses simulations past `bench.max_sims`; a
+listener keeps each simulation's times for the characterization, before its agent is told.
 """
 
 from __future__ import annotations
 
-import asyncio
 import re
-import time
 from array import array
+
+from flowgentic.tools import TaskInfo, TaskRecord, ToolRuntime, task_tool
+from pydantic import BaseModel, Field
 
 from rascal.config import Benchmark
 from rascal.telemetry import percentiles
@@ -21,6 +24,32 @@ from rascal.workflow import physics
 from rascal.workflow.sim import run_simulation
 
 _UNSAFE = re.compile(r"[^A-Za-z0-9_.-]")
+
+
+class SimulateArgs(BaseModel):
+    """Run a simulation of the material at this synthesis temperature (K) and dopant fraction. Returns a result_key."""
+
+    temperature: float = Field(description="synthesis temperature, K")
+    doping: float = Field(description="dopant fraction")
+
+
+class Budget:
+    """Refuses an agent's simulations past `most`: the agent reads the refusal as the tool's error."""
+
+    def __init__(self, most: int) -> None:
+        self.most = most
+        self.used: dict[str, int] = {}
+        self.refused = 0
+
+    async def admit(self, info: TaskInfo) -> None:
+        n = self.used.get(info.agent_id, 0)
+        if n >= self.most:
+            self.refused += 1
+            raise RuntimeError(f"simulation budget spent: at most {self.most} simulations per material")
+        self.used[info.agent_id] = n + 1
+
+    def done(self, info: TaskInfo) -> None:
+        return None
 
 
 async def make_session(kind: str, workers: int | None):
@@ -50,20 +79,20 @@ def backend_workers(backend) -> int | None:
 
 
 class Compute:
-    def __init__(self, session, store_spec: str, bench: Benchmark, workers: int | None = None) -> None:
+    def __init__(self, session, store_spec: str, bench: Benchmark, workers: int | None = None, service=None) -> None:
         self.session = session
         self.store_spec = store_spec
         self.bench = bench
         self.workers = workers
-        self.jobs: dict[str, asyncio.Task] = {}
-        self.per_thread: dict[str, int] = {}
-        self.submitted = 0
-        self.completed = 0
-        self.failed = 0
-        self.repeats = 0
-        self.refused = 0
+        self.budget = Budget(bench.max_sims)
+        self.runtime = ToolRuntime(session, service, order=self.budget)
+        self.runtime.add_listener(self._ended)
+        self.on_sim = None  # (thread id, tool call id, temperature, doping, result key), as a simulation ends
+        self.asked: dict[str, int] = {}  # simulations asked for, per agent
         self.running = 0
         self.running_max = 0
+        self.completed = 0
+        self.failed = 0
         self.failures: list[str] = []
         self.queue_s = array("d")  # submit to start in a worker
         self.run_s = array("d")  # start to result written
@@ -72,89 +101,72 @@ class Compute:
         self.sim_seconds = 0.0
         self.thread_seconds: dict[str, float] = {}  # drawn durations per agent
         self.t_done = array("d")  # when each simulation's result reached this process
-        self.t_first: float | None = None
-        self.t_last: float | None = None
 
-    def simulate(self, thread_id: str, call_id: str, temperature, doping) -> asyncio.Future:
-        key = f"res/{thread_id}/{_UNSAFE.sub('_', call_id)}"
-        job = self.jobs.get(key)
-        if job is not None:
-            self.repeats += 1
-            return job
-        loop = asyncio.get_running_loop()
-        n = self.per_thread.get(thread_id, 0)
-        try:
-            t, d = float(temperature), float(doping)
-        except (TypeError, ValueError):
-            job = loop.create_future()
-            job.set_result({"error": f"temperature and doping must be numbers, got {temperature!r} and {doping!r}"})
-            return job
-        if n >= self.bench.max_sims:
-            self.refused += 1
-            job = loop.create_future()
-            job.set_result(
-                {"error": f"simulation budget spent: at most {self.bench.max_sims} simulations per material"}
-            )
-            self.jobs[key] = job
-            return job
-        self.per_thread[thread_id] = n + 1
-        job = asyncio.ensure_future(self._run(key, f"sim.{_UNSAFE.sub('_', thread_id)}.{n}", thread_id, t, d))
-        self.jobs[key] = job
-        return job
+    def tool(self):
+        bench = self.bench
 
-    async def _run(self, key: str, uid: str, thread_id: str, temperature: float, doping: float) -> dict:
-        from rhapsody import ComputeTask
+        def prepare(thread_id: str, call_id: str, args: dict) -> dict:
+            kwargs = {
+                "store_spec": self.store_spec,
+                "key": f"res/{thread_id}/{_UNSAFE.sub('_', call_id)}",
+                "index": physics.index_of(thread_id),
+                "temperature": float(args["temperature"]),
+                "doping": float(args["doping"]),
+                "bench": bench,
+            }
+            self.asked[thread_id] = self.asked.get(thread_id, 0) + 1
+            self.running += 1
+            self.running_max = max(self.running_max, self.running)
+            return kwargs
 
-        index = physics.index_of(thread_id)
-        task = ComputeTask(
-            function=run_simulation, args=(self.store_spec, key, index, temperature, doping, self.bench), uid=uid
+        def suspend(thread_id: str, args: dict) -> bool:
+            return physics.suspends(thread_id, self.asked.get(thread_id, 1), bench)
+
+        return task_tool(
+            run_simulation,
+            name="simulate",
+            description=SimulateArgs.__doc__,
+            args_schema=SimulateArgs,
+            prepare=prepare,
+            output=lambda v: {"result_key": v["key"], "seconds": round(v["seconds"], 3)},
+            suspend=suspend,
         )
-        self.submitted += 1
-        self.running += 1
-        self.running_max = max(self.running_max, self.running)
-        t_submit = time.time()
-        self.t_first = self.t_first or t_submit
-        try:
-            (future,) = await self.session.submit_tasks([task])
-            await future
-            result = task["return_value"]
-            if not isinstance(result, dict) or "key" not in result:
-                raise RuntimeError(
-                    f"task ended {task.get('state')}: {str(task.get('exception') or task.get('stderr'))[:300]}"
-                )
-        except Exception as exc:  # noqa: BLE001 - the agent reads the failure
-            self.failed += 1
-            if len(self.failures) < 5:
-                self.failures.append(f"{key}: {type(exc).__name__}: {exc}"[:400])
-            return {"error": f"simulation failed: {type(exc).__name__}: {exc}"[:300]}
-        finally:
-            self.running -= 1
-        now = time.time()
-        self.t_last = now
+
+    def _ended(self, r: TaskRecord) -> None:
+        self.running -= 1
+        if not r.ok:
+            if r.t_admit is not None:
+                self.failed += 1
+                if len(self.failures) < 5:
+                    self.failures.append(f"{r.info.key}: {r.error}"[:400])
+            return
+        v, agent = r.value, r.info.agent_id
         self.completed += 1
-        self.queue_s.append(result["t_start"] - t_submit)
-        self.run_s.append(result["t_end"] - result["t_start"])
-        self.put_s.append(result["put_s"])
-        self.back_s.append(now - result["t_end"])
-        self.sim_seconds += result["seconds"]
-        self.thread_seconds[thread_id] = self.thread_seconds.get(thread_id, 0.0) + result["seconds"]
-        self.t_done.append(now)
-        return {"result_key": key, "seconds": round(result["seconds"], 3)}
+        self.queue_s.append(v["t_start"] - r.t_submit)
+        self.run_s.append(v["t_end"] - v["t_start"])
+        self.put_s.append(v["put_s"])
+        self.back_s.append(r.t_end - v["t_end"])
+        self.sim_seconds += v["seconds"]
+        self.thread_seconds[agent] = self.thread_seconds.get(agent, 0.0) + v["seconds"]
+        self.t_done.append(r.t_end)
+        if self.on_sim is not None:
+            self.on_sim(agent, r.info.call_id, r.info.kwargs["temperature"], r.info.kwargs["doping"], v["key"])
 
     def raw(self) -> dict:
         return {"t_done": list(self.t_done), "queue_s": list(self.queue_s), "run_s": list(self.run_s)}
 
     def metrics(self, wall_s: float) -> dict:
         busy = sum(self.run_s)
+        stats = self.runtime.stats()
         return {
             "workers": self.workers,
-            "submitted": self.submitted,
+            "submitted": stats["submitted"] - self.budget.refused,
             "completed": self.completed,
             "failed": self.failed,
-            # A suspended agent's simulation is asked for twice by design: by the host as the agent
-            # suspends, and by the tool as it resumes. The second call submits nothing.
-            "repeat_calls": self.repeats,
-            "refused_over_budget": self.refused,
+            # A suspended agent's simulation is asked for twice by design: once as it suspends,
+            # once as it resumes. The second call submits nothing.
+            "repeat_calls": stats["repeats"],
+            "refused_over_budget": self.budget.refused,
             "running_max": self.running_max,
             "failures": self.failures,
             "drawn_seconds": round(self.sim_seconds, 1),
