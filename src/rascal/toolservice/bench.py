@@ -27,11 +27,12 @@ import tempfile
 import time
 from array import array
 
+from flowgentic.tools.mcp import SupervisedMcpPool
+from flowgentic.tools.service import ToolService
+
 from rascal.config import Benchmark
 from rascal.telemetry import percentiles
-from rascal.toolservice.mcp_pool import SupervisedMcpPool
 from rascal.toolservice.mcp_server import cpu_s, start_servers, stop_servers
-from rascal.toolservice.service import ToolService
 from rascal.workflow import physics
 
 
@@ -91,7 +92,7 @@ async def burst(
     cpu = own_cpu_s() - cpu0
     stats = pool.stats()
     await pool.close(timeout=5.0)
-    m = svc.metrics()
+    m = svc.stats()
     return {
         "ok": got[0],
         "failed": got[1],

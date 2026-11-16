@@ -2,11 +2,12 @@
 
 `open_store(spec)` returns this process's store for a spec, made once and reused:
 
-- `radex:<descriptor>`: RaDEX's client on a Dragon distributed dictionary, from the descriptor that
-  RHAPSODY's `DragonDataBackend` hands back;
+- `radex:<descriptor>`: Flowgentic's `RadexStore`, RaDEX's client on a Dragon distributed
+  dictionary, from the descriptor that RHAPSODY's `DragonDataBackend` hands back;
 - `memory:<name>`: a dictionary in this process, for tests and local runs, shared by its threads.
 
-Every call is timed by operation, for the run's RaDEX metrics.
+Every call is timed by operation, for the run's RaDEX metrics. A store is also a Flowgentic
+`KeyValueStore`, so Flowgentic's checkpointer keeps the agents' state in it.
 """
 
 from __future__ import annotations
@@ -119,12 +120,12 @@ class Store:
         return self._timed("contains", self._contains, key)
 
     def delete(self, key: str) -> None:
-        self._timed("delete", self._delete, key)
-
-    def delete_if_present(self, key: str) -> None:
-        """Delete `key` if it exists. A RaDEX delete of a missing key blocks for the attach timeout (S2)."""
+        """Delete `key`; a missing key is not an error. A RaDEX delete of a missing key blocks for
+        the attach timeout (S2), so the store checks first."""
         if self.contains(key):
-            self.delete(key)
+            self._timed("delete", self._delete, key)
+
+    delete_if_present = delete
 
     def put_tensor(self, key: str, array) -> None:
         self._timed("put_tensor", self._put_tensor, key, array)
@@ -192,44 +193,31 @@ class MemoryStore(Store):
 
 
 class RadexStore(Store):
-    """RaDEX's Dragon client. Imported only where RaDEX is built."""
+    """Flowgentic's RaDEX store, timed. Imported only where RaDEX is built."""
 
     def __init__(self, descriptor: str, timeout: int = 30) -> None:
         super().__init__()
-        from radex.clients.core import DragonClient
-        from radex.exceptions import KeyNotFoundError
-        from radex.handles.handles import IncomingHandle, OutgoingHandle
+        from flowgentic.store import RadexStore as FlowgenticRadexStore
 
-        self._client = DragonClient(descriptor, timeout)
-        self._missing = KeyNotFoundError
-        self._in = IncomingHandle
-        self._out = OutgoingHandle
+        self._fg = FlowgenticRadexStore.attach(descriptor, timeout)
 
     def _put(self, key, value):
-        self._client.put_picklable(key, value)
+        self._fg.put(key, value)
 
     def _get(self, key):
-        try:
-            return self._client.get_picklable(key)
-        except self._missing as exc:
-            raise KeyError(key) from exc
+        return self._fg.get(key)
 
     def _contains(self, key):
-        return self._client.contains(key)
+        return self._fg.contains(key)
 
     def _delete(self, key):
-        self._client.delete_item(self._out(key))
+        self._fg.delete(key)
 
     def _put_tensor(self, key, array):
-        import numpy as np
-
-        self._client.put_tensor(self._out(key), np.ascontiguousarray(array, dtype=np.float64))
+        self._fg.put_tensor(key, array)
 
     def _get_tensor(self, key):
-        try:
-            return self._client.get_tensor(self._in(key))
-        except self._missing as exc:
-            raise KeyError(key) from exc
+        return self._fg.get_tensor(key)
 
 
 _stores: dict[str, Store] = {}

@@ -1,44 +1,62 @@
-"""The four tools, as LangChain tools.
+"""The tools: four, and `note` with notes on.
 
-- `simulate(temperature, doping)`: a RHAPSODY function task in the agent process's backend (see
-  `rascal.host.compute`). Returns the RaDEX key of its result tensor. Keyed by thread and tool-call
-  id, so a repeat (LangGraph re-runs the tool step when a suspended agent resumes) returns the
-  first call's result without running again. At most `bench.max_sims` per agent.
-- `lookup_reference(material)`: an MCP tool on the reference-data server, called through the tool
-  service.
+- `simulate(temperature, doping)`: a Flowgentic task tool, a RHAPSODY function task in the agent
+  process's session (see `rascal.host.compute`). Returns the RaDEX key of its result tensor. The
+  agent suspends before it with a seeded draw, and a repeat (LangGraph runs the call again when a
+  suspended agent resumes) returns the first call's result without running again.
+- `lookup_reference(material)`: a Flowgentic MCP tool on the reference-data server, called through
+  the tool service.
 - `analyze(result_key)`: reads the tensor from RaDEX, scores it, and points at the next conditions.
   With the reasoning knob, how close it points depends on the thinking budget of the decision call
   that chose the simulation's conditions, or the thinking tokens it used if fewer
-  (`physics.gain_budget`): `simulate` reads both from the agent's state and keeps the result with
-  the simulation's key.
+  (`physics.gain_budget`): the model node hands it to the agent host, which keeps it with the
+  simulation's result key (`AgentRecord.sim_budgets`).
 - `report(temperature, doping, score)`: writes the agent's answer to RaDEX under `report/{cid}`.
-- `note(text)`: with `bench.plan_calls`, records a plan or a reflection: the agent's record counts
-  the notes at each decision point (`note_runs`). Model calls not tied to HPC work.
+- `note(text)`: with `bench.plan_calls`, records a plan or a reflection; the agent's record counts
+  the notes, and the host counts them per decision point when the agent ends (`graph.note_runs`).
+  Model calls not tied to HPC work. Past the N-th note at a decision point, or after the report,
+  its answer says what to do next, as `analyze` does for a wrong key.
 
 With `bench.tool_result_tokens` K, `lookup_reference`'s data carries a reference document of about K
 tokens (from the server, `physics.lookup`), and `analyze` adds the simulation's spectrum, sampled to
 about K tokens of numbers (`physics.spectrum_sample`), after its other fields.
 
-Each returns a JSON object as text; errors are JSON too (`{"error": ...}`), so the model reads them.
-`ctx` is the agent host (`rascal.host.agent_host.AgentHost`): its `bench`, `compute`, `toolservice`,
-`store`, `records` and `states`.
+`analyze`, `report` and `note` run inline and return a JSON object as text; their errors are JSON too
+(`{"error": ...}`), so the model reads them. `ctx` is the agent host
+(`rascal.host.agent_host.AgentHost`): its `bench`, `compute`, `store`, `records` and `candidates`.
 """
 
 from __future__ import annotations
 
 import json
 import time
+
+from flowgentic.langgraph import bind_tools
+from flowgentic.tools import mcp_tool
 from typing import Annotated
 
 from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import InjectedToolCallId, tool
 from langgraph.prebuilt import InjectedState
+from pydantic import BaseModel, Field
 
-from rascal.telemetry import HOST, SIM_WAIT, TOOL
 from rascal.workflow import physics
 from rascal.workflow.graph import trailing_notes
 
 TOOL_NAMES = ("simulate", "lookup_reference", "analyze", "report", "note")
+
+
+class LookupArgs(BaseModel):
+    material: str = Field(description="the material's name, such as mat-000123")
+
+
+# A lookup can safely run twice: the tool service sends it again after a lost connection.
+LOOKUP = mcp_tool(
+    "lookup_reference",
+    description="Look up reference data for a material: a related compound's synthesis conditions and figure of merit.",
+    args_schema=LookupArgs,
+    idempotent=True,
+)
 
 
 def _thread(config: RunnableConfig) -> str:
@@ -46,57 +64,14 @@ def _thread(config: RunnableConfig) -> str:
 
 
 def make_tools(ctx) -> list:
+    """The tools, for the agent graph: `simulate` and `lookup_reference` run through the agent
+    process's Flowgentic tool runtime."""
+    return bind_tools(ctx.compute.runtime, [ctx.compute.tool(), LOOKUP, *inline_tools(ctx)])
+
+
+def inline_tools(ctx) -> list:
+    """`analyze` and `report`, and `note` with `bench.plan_calls`, which run in the agent process."""
     bench = ctx.bench
-
-    @tool
-    async def simulate(
-        temperature: float,
-        doping: float,
-        config: RunnableConfig,
-        tool_call_id: Annotated[str, InjectedToolCallId],
-        state: Annotated[dict, InjectedState],
-    ) -> str:
-        """Run a simulation of the material at this synthesis temperature (K) and dopant fraction. Returns a result_key."""
-        cid = _thread(config)
-        rec = ctx.records[cid]
-        # what the gain counts for the model call that asked for this simulation: min(budget, used) or the budget
-        budget = physics.gain_budget(state.get("think_budget") or 0, state.get("think_used"), bench)
-        t = time.perf_counter()
-        job = ctx.compute.simulate(cid, tool_call_id, temperature, doping)
-        if not job.done():
-            ctx.states.enter(cid, SIM_WAIT)
-            try:
-                result = await job
-            finally:
-                ctx.states.enter(cid, HOST)
-            rec.sim_wait_s += time.perf_counter() - t
-        else:
-            result = job.result()
-        rec.tool_s["simulate"] += time.perf_counter() - t
-        if "result_key" in result and not any(s[2] == result["result_key"] for s in rec.sims):
-            rec.sims.append((float(temperature), float(doping), result["result_key"]))
-            if budget:
-                rec.sim_budgets[result["result_key"]] = budget
-        return json.dumps(result)
-
-    @tool
-    async def lookup_reference(
-        material: str, config: RunnableConfig, tool_call_id: Annotated[str, InjectedToolCallId]
-    ) -> str:
-        """Look up reference data for a material: a related compound's synthesis conditions and figure of merit."""
-        cid = _thread(config)
-        rec = ctx.records[cid]
-        t = time.perf_counter()
-        ctx.states.enter(cid, TOOL)
-        try:
-            data = await ctx.toolservice.call(f"{cid}.{tool_call_id}", "lookup_reference", {"material": material})
-        except Exception as exc:  # noqa: BLE001 - the model reads the failure
-            data = {"error": f"lookup_reference failed: {type(exc).__name__}: {exc}"}
-        finally:
-            ctx.states.enter(cid, HOST)
-        rec.tool_s["lookup_reference"] += time.perf_counter() - t
-        rec.lookups += 1
-        return json.dumps(data)
 
     @tool
     async def analyze(result_key: str, config: RunnableConfig) -> str:
@@ -196,5 +171,4 @@ def make_tools(ctx) -> list:
             out["hint"] = "The notes for this step are written. Go on with the next step: call simulate or report."
         return json.dumps(out)
 
-    tools = [simulate, lookup_reference, analyze, report]
-    return tools + [note] if bench.plan_calls else tools
+    return [analyze, report, note] if bench.plan_calls else [analyze, report]

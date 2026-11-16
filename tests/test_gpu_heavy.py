@@ -20,7 +20,7 @@ from rascal.telemetry import AgentStates
 from rascal.workflow import physics, prompts
 from rascal.workflow.graph import decision_call, note_runs, trailing_notes
 from rascal.workflow.stub import WorkflowStub
-from rascal.workflow.tools import make_tools
+from rascal.workflow.tools import inline_tools
 
 
 # --- the defaults ------------------------------------------------------------------------------
@@ -30,11 +30,11 @@ def test_the_defaults_leave_the_workflow_as_it_was():
     b = Benchmark()
     assert (b.plan_calls, b.tool_result_tokens) == (0, 0)
     assert "note" not in prompts.system_prompt(b)
-    assert [t.name for t in make_tools(SimpleNamespace(bench=b))] == [
-        "simulate",
-        "lookup_reference",
+    assert [t.name for t in inline_tools(SimpleNamespace(bench=b))] == ["analyze", "report"]
+    assert [t.name for t in inline_tools(SimpleNamespace(bench=Benchmark(plan_calls=1)))] == [
         "analyze",
         "report",
+        "note",
     ]
     c = physics.candidate(3, b)
     assert set(physics.lookup(c, b)) == {
@@ -118,7 +118,7 @@ def _ctx(bench: Benchmark, cid: str = "mat-000003"):
         candidates={cid: physics.candidate(physics.index_of(cid), bench)},
         states=AgentStates([cid]),
     )
-    return ctx, rec, {t.name: t for t in make_tools(ctx)}
+    return ctx, rec, {t.name: t for t in inline_tools(ctx)}
 
 
 def _call(tool, args: dict, cid: str = "mat-000003") -> dict:

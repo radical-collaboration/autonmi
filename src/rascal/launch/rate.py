@@ -60,10 +60,8 @@ class Call:
 def conversations(run_dir: str | Path, limit: int = 0) -> tuple[Benchmark, list[list[Call]], list[dict]]:
     """The run's benchmark, its kept conversations as calls, and its tools in OpenAI's format."""
     from langchain_core.messages import AIMessage, convert_to_openai_messages, messages_from_dict
-    from langchain_core.utils.function_calling import convert_to_openai_tool
 
     from rascal.workflow.graph import decision_call
-    from rascal.workflow.tools import make_tools
 
     run_dir = Path(run_dir)
     bench = Benchmark.from_dict(json.loads((run_dir / "summary.json").read_text())["params"]["benchmark"])
@@ -87,8 +85,30 @@ def conversations(run_dir: str | Path, limit: int = 0) -> tuple[Benchmark, list[
                 break
         if limit and len(convs) >= limit:
             break
-    tools = [convert_to_openai_tool(t) for t in make_tools(SimpleNamespace(bench=bench))]
+    saved = run_dir / "raw" / "tools.json"  # the tools as the model servers saw them
+    tools = json.loads(saved.read_text()) if saved.exists() else tool_schemas(bench)
     return bench, convs, tools
+
+
+def tool_schemas(bench: Benchmark) -> list[dict]:
+    """The workflow's tools in OpenAI's format, from their argument models, for runs that did not save
+    `raw/tools.json`."""
+    from langchain_core.utils.function_calling import convert_to_openai_tool
+
+    from rascal.host.compute import SimulateArgs
+    from rascal.workflow.tools import LOOKUP, LookupArgs, inline_tools
+
+    def schema(name: str, description: str, args) -> dict:
+        params = args.model_json_schema()
+        params.pop("title", None)
+        params.pop("description", None)
+        return {"type": "function", "function": {"name": name, "description": description, "parameters": params}}
+
+    return [
+        schema("simulate", SimulateArgs.__doc__ or "", SimulateArgs),
+        schema("lookup_reference", LOOKUP.description, LookupArgs),
+        *(convert_to_openai_tool(t) for t in inline_tools(SimpleNamespace(bench=bench))),
+    ]
 
 
 def context_tokens(calls: list[Call]) -> float:

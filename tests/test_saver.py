@@ -1,11 +1,12 @@
-"""The store checkpointer: an interrupted graph resumes from the store, and old checkpoints are dropped."""
+"""Flowgentic's checkpointer on rascal's store: an interrupted graph resumes from the store, and old
+checkpoints are dropped."""
 
 import asyncio
 
+from flowgentic.langgraph import KeyValueSaver as StoreSaver
 from langgraph.graph import END, START, MessagesState, StateGraph
 
 from rascal.store import MemoryStore
-from rascal.store.saver import StoreSaver
 
 
 def graph(saver):
@@ -42,8 +43,9 @@ def test_interrupt_checkpoint_and_resume_from_store():
     out = asyncio.run(go())
     assert [m.content for m in out["messages"]] == ["hi", "a", "b"]
     assert saver.checkpoints_put == 1
-    # keep_last=1: one checkpoint per thread is left
-    assert sum(1 for k in store.keys() if "/c/" in k) == 1
+    # keep_last=1: one checkpoint per thread is left, under its head key, and no older one
+    assert sum(1 for k in store.keys() if k.endswith("/head")) == 1
+    assert not any("/c/" in k for k in store.keys())
 
 
 def test_store_times_calls_and_misses():

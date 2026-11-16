@@ -15,11 +15,14 @@ from array import array
 from collections.abc import Iterable
 
 import psutil
+from flowgentic.host import AgentState
+from flowgentic.host import AgentStates as FlowgenticAgentStates
 
 # --- agent states ---------------------------------------------------------------------------------
 
-# Fine states, and the three the wider effort reports: working, waiting, making a model request.
-NOT_STARTED, HOST, TOOL, MODEL_QUEUE, MODEL, SIM_WAIT, DONE = range(7)
+# Flowgentic's agent states, in the same order, and the three the wider effort reports: working,
+# waiting, making a model request. Flowgentic's host, fleet and tools move agents between them.
+NOT_STARTED, HOST, TOOL, MODEL_QUEUE, MODEL, SIM_WAIT, DONE = (int(s) for s in AgentState)
 STATE_NAMES = ("not_started", "host", "tool", "model_queue", "model_request", "sim_wait", "done")
 CATEGORY = {
     "host": "working",  # in the agent process: LangGraph, cheap tools, the host
@@ -30,20 +33,15 @@ CATEGORY = {
 }
 
 
-class AgentStates:
-    """How many agents are in each state, and the agent-seconds spent in each.
+class AgentStates(FlowgenticAgentStates):
+    """Flowgentic's agent-state accounting, sampled into a time series.
 
-    `enter(agent, state)` moves an agent; it is called on the event loop. A sampler thread reads
-    the counts every `interval` seconds into a time series, and with them any probes added with
-    `add_probe(name, fn)`: `fn()` returns a list of numbers, read the same way.
+    A sampler thread reads the counts every `interval` seconds, and with them any probes added
+    with `add_probe(name, fn)`: `fn()` returns a list of numbers, read the same way.
     """
 
-    def __init__(self, agents: Iterable[str], interval: float = 1.0) -> None:
-        self.state: dict[str, int] = {a: NOT_STARTED for a in agents}
-        self.counts = [0] * len(STATE_NAMES)
-        self.counts[NOT_STARTED] = len(self.state)
-        self.agent_seconds = [0.0] * len(STATE_NAMES)
-        self._t = time.time()
+    def __init__(self, agents: Iterable[str] = (), interval: float = 1.0) -> None:
+        super().__init__(agents)
         self.interval = interval
         self.series_t = array("d")
         self.series = [array("l") for _ in STATE_NAMES]
@@ -52,37 +50,20 @@ class AgentStates:
         self.probes: dict = {}
         self.probe_series: dict[str, list] = {}
 
+    def enter(self, agent: str, state: int) -> int:
+        return int(super().enter(agent, AgentState(state)))
+
     def add_probe(self, name: str, fn) -> None:
         self.probes[name] = fn
         self.probe_series[name] = []
 
-    def _advance(self, now: float) -> None:
-        dt = now - self._t
-        if dt > 0:
-            for s, c in enumerate(self.counts):
-                if c:
-                    self.agent_seconds[s] += c * dt
-            self._t = now
-
-    def enter(self, agent: str, state: int) -> int:
-        """Move `agent` to `state`; returns the state it was in."""
-        old = self.state[agent]
-        if old != state:
-            self._advance(time.time())
-            self.counts[old] -= 1
-            self.counts[state] += 1
-            self.state[agent] = state
-        return old
-
     def start(self) -> None:
-        self._t = time.time()
-
         def run() -> None:
             while not self._halt.wait(self.interval):
-                counts = list(self.counts)
+                counts = self.counts()
                 self.series_t.append(time.time())
-                for s, c in enumerate(counts):
-                    self.series[s].append(c)
+                for s in AgentState:
+                    self.series[int(s)].append(counts[s])
                 for name, fn in self.probes.items():
                     try:
                         self.probe_series[name].append(list(fn()))
@@ -93,19 +74,18 @@ class AgentStates:
         self._thread.start()
 
     def stop(self) -> None:
-        self._advance(time.time())
         self._halt.set()
         if self._thread is not None:
             self._thread.join()
 
     def summary(self) -> dict:
-        names = STATE_NAMES
-        secs = {n: round(self.agent_seconds[i], 1) for i, n in enumerate(names)}
+        seconds = self.agent_seconds()
+        secs = {STATE_NAMES[int(s)]: round(v, 1) for s, v in seconds.items()}
         cats: dict[str, float] = {"working": 0.0, "waiting": 0.0, "model_request": 0.0}
         for n, c in CATEGORY.items():
             cats[c] += secs[n]
         active = sum(cats.values())
-        peak = {n: max(self.series[i], default=0) for i, n in enumerate(names)}
+        peak = {n: max(self.series[i], default=0) for i, n in enumerate(STATE_NAMES)}
         return {
             "agent_seconds": secs,
             "agent_seconds_by_category": {k: round(v, 1) for k, v in cats.items()},

@@ -9,7 +9,7 @@ from rascal.host.agent_host import AgentRecord
 from rascal.store import MemoryStore
 from rascal.telemetry import AgentStates
 from rascal.workflow import physics
-from rascal.workflow.tools import make_tools
+from rascal.workflow.tools import inline_tools
 
 
 def ctx_for(cid: str):
@@ -22,7 +22,7 @@ def ctx_for(cid: str):
         candidates={cid: physics.candidate(physics.index_of(cid), bench)},
         states=AgentStates([cid]),
     )
-    return ctx, rec, {t.name: t for t in make_tools(ctx)}
+    return ctx, rec, {t.name: t for t in inline_tools(ctx)}
 
 
 def call(tool, args, cid):
@@ -65,3 +65,10 @@ def test_a_written_key_missing_from_the_store_is_a_store_miss():
     out = call(tools["analyze"], {"result_key": f"res/{cid}/call-1"}, cid)
     assert "error" in out
     assert rec.store_misses == 1 and rec.wrong_keys == []
+
+
+def test_lookups_are_sent_again_after_a_lost_connection():
+    """A lookup can safely run twice, so the tool service resends it; Flowgentic does not by default."""
+    from rascal.workflow.tools import LOOKUP
+
+    assert LOOKUP.idempotent
