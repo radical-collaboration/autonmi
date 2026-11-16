@@ -41,7 +41,9 @@ every run records the parameters it used:
 |---|---|---|
 | Simulations per agent | `--sims-per-agent` | 0: the scoring function decides, 2 or 3; k gives every agent exactly k (at most `--max-sims`, 4) |
 | MCP calls per agent | `--lookup-calls` | 1; 0 puts the starting parameters in the task |
-| Model calls per agent | follows from the tool calls | `lookup_calls + 2 × simulations + 2` |
+| Model calls per agent | follows from the tool calls | `lookup_calls + 2 × simulations + 2`, plus `N × (simulations + 1)` with notes |
+| Notes per decision point | `--plan-calls` | 0; N: calls to an in-process `note` tool (a plan or a reflection) before each decision |
+| Padding of tool results | `--tool-result-tokens` | 0; K: a reference document of about K tokens in each lookup, the spectrum as about K tokens of numbers in each analysis |
 | Simulation durations | `--sim-distribution`, `--sim-median`, `--sim-sigma`, `--sim-range` | lognormal, median 10 s, σ 0.5; or `fixed`, or `uniform` over a range such as `--sim-range 30 300` |
 | Simulation output | `--sim-out-elems` | 1,024 float64 values to RaDEX |
 | MCP latency | `--mcp-latency-ms` | 5 to 50 ms |
@@ -104,6 +106,32 @@ thinks min(budget, a natural length), a seeded lognormal like Qwen3-8B's on this
 `--stub-think-median` 320 tokens, `--stub-think-sigma` 0.25; a median of 0 thinks the whole budget),
 at `--stub-decode-rate` tokens per second. The summary's
 `results.thinking` has the decision calls, the thinking tokens and whether the budget held.
+
+### A GPU-heavy setting
+
+The default setting makes about 8.6 short model calls per agent around two or three simulations,
+so CPUs set the time. Agents that read documents, plan and reflect, and reason before they act lean
+on the models instead. Two knobs, with the reasoning knob and a bigger model, make that setting:
+
+- **`--plan-calls N`: model calls not tied to HPC work.** Each decision point (the choice of each
+  simulation, and of the report) starts with N calls to `note(text)`, a cheap in-process tool that
+  records the agent's plan before its first simulation and a reflection after each analysis. An
+  agent that runs s simulations makes `N × (s + 1)` more model calls. The decision call, which gets
+  the thinking budget, is the one after the N-th note. The physics is unchanged, so runs still
+  verify, and the check `notes_exact_per_decision` counts each agent's notes.
+- **`--tool-result-tokens K`: longer contexts.** Each reference lookup returns, after its fields, a
+  reference document of about K tokens: seeded sentences of words that are one token each with
+  Qwen3's tokenizer. Each analysis returns, after its fields, the simulation's spectrum sampled to
+  about K tokens of numbers. The fields the agent needs stay as they are, so a correct run does not
+  depend on reading the padding. Contexts grow by about K per lookup and per analysis.
+
+With either knob on, the check `decision_calls_give_tool_calls` counts the decision calls that
+answered without a tool call (the agent then stops before its next simulation or its report). The
+summary records prompt and completion tokens per call, and the notes per decision point.
+
+A model larger than one GPU runs with tensor parallelism: `RASCAL_TP=k jobs/submit model ...`
+starts one vLLM server per k GPUs of the job (`--tensor-parallel-size k`), and the fleet sees one
+replica per group, with its admission caps.
 
 ## The system
 
@@ -181,6 +209,26 @@ Every `summary.json` has a `characterization` section:
 - the prefix cache per call: how often an agent's context was still cached after a simulation and
   after a quick tool, what an evicted context cost, and how many agents' contexts a replica holds;
 - what ran out first.
+
+## Rates and sizing
+
+How many GPUs a setting needs depends on what one GPU sustains for its calls: their context
+lengths, reply lengths and thinking. Two tools measure that and size a run from it:
+
+- `rascal-launch --keep-conversations k` writes the conversations of agents 0 to k-1 to the run's
+  `raw/` directory.
+- `python -m rascal.launch.rate --run RUN --endpoints-file FLEET/endpoints --api-key-file
+  FLEET/api-key --ns 64,128 --modes cached,evicted --think-budgets 0,256` replays them against one
+  model server at N requests in flight, with the run's tools and a thinking budget on the decision
+  calls, and reports calls/s and generated tokens/s over a steady-state window, with tokens per
+  call, prefix-cache hits, latencies and the server's counters. `cached` walks each conversation
+  call by call, so the N agents' contexts can stay in the prefix cache; `evicted` takes many
+  conversations in first-come first-served order, so every call recomputes its context, as in a
+  campaign where thousands of agents wait.
+- `python -m rascal.launch.size sizing.json` gives, for A agents and target times, the GPUs
+  (model calls over T times a replica's rate, times its GPUs) and the cores (simulation
+  core-seconds over T), from settings measured by campaigns and rates measured by the probe or by
+  campaigns. A new machine's rates drop in as new entries.
 
 ## Reference lookups at scale
 

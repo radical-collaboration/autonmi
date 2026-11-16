@@ -1,0 +1,60 @@
+"""Sizing a campaign from measured rates: GPUs and cores for A agents in time T."""
+
+import json
+
+import pytest
+
+from rascal.config import Benchmark
+from rascal.launch import size
+
+
+def summary(path, agents, calls, sims, core_s, calls_per_s, replicas):
+    path.write_text(
+        json.dumps(
+            {
+                "run_id": path.parent.name,
+                "params": {"benchmark": Benchmark(agents=agents).asdict()},
+                "results": {
+                    "model_calls": calls, "simulations": sims, "simulation_core_s": core_s,
+                    "prompt_tokens": calls * 1500, "completion_tokens": calls * 90, "model_calls_per_s": calls_per_s,
+                },
+                "hosts": [{"fleet": {"replicas": replicas}}],
+            }
+        )
+    )  # fmt: skip
+
+
+def test_gpus_and_cores_follow_from_the_work_and_the_rates(tmp_path):
+    (tmp_path / "m3").mkdir()
+    # today's setting at 100K: 857,000 calls, 2.78 simulations of 11.3 s per agent, 58.6 calls/s on 2 GPUs
+    summary(tmp_path / "m3" / "summary.json", 100_000, 857_000, 278_000, 278_000 * 11.33, 58.6, 2)
+    probe = {"label": "probe", "points": [
+        {"n": 64, "mode": "evicted", "think_budget": 0, "calls_per_s": 6.0},
+        {"n": 128, "mode": "evicted", "think_budget": 0, "calls_per_s": 7.5},
+    ]}  # fmt: skip
+    (tmp_path / "rate.json").write_text(json.dumps(probe))
+    spec = {
+        "settings": {
+            "sim-heavy": {"summary": "m3/summary.json"},
+            "gpu-heavy": {"calls_per_agent": 15.3, "sims_per_agent": 2.78, "sim_mean_s": 11.33, "source": "s2"},
+        },
+        "rates": [
+            {"setting": "sim-heavy", "model": "Qwen3-8B", "campaign": "m3/summary.json"},
+            {"setting": "gpu-heavy", "model": "Qwen3-8B", "probe": "rate.json", "n": 128, "mode": "evicted"},
+            {"setting": "gpu-heavy", "model": "Qwen3-32B", "gpus_per_replica": 2, "calls_per_s": 4.0, "source": "tp2"},
+        ],
+    }
+    (tmp_path / "sizing.json").write_text(json.dumps(spec))
+    rows = size.size(spec, tmp_path, 100_000, [3600.0, 1800.0])
+    sim, heavy, tp = rows
+    assert sim["calls_per_s_per_replica"] == pytest.approx(29.3)
+    assert sim["gpus_3600s"] == 9 and sim["gpus_1800s"] == 17  # 857,000 / (3600 * 29.3) = 8.1
+    assert sim["cores_3600s"] == 875 and sim["cores_1800s"] == 1750  # 3.15 M core-seconds
+    assert heavy["calls_per_s_per_replica"] == 7.5 and heavy["gpus_3600s"] == 57  # 1.53 M / (3600 * 7.5) = 56.7
+    assert tp["gpus_3600s"] == 2 * 107  # 1.53 M / (3600 * 4) = 106.3 replicas of 2 GPUs
+    assert heavy["rate_source"] == "probe, evicted, N=128"
+    assert size.main([str(tmp_path / "sizing.json"), "--out", str(tmp_path / "table.md")]) == 0
+    table = (tmp_path / "table.md").read_text()
+    assert "| GPUs in 1 h | cores in 1 h | GPUs in 30 min | cores in 30 min |" in table
+    with pytest.raises(ValueError, match="0 points match"):
+        size.rate_of({"probe": "rate.json", "n": 32}, tmp_path)
