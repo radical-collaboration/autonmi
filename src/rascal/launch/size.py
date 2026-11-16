@@ -19,7 +19,7 @@ replica for that setting's calls, on one machine. New machines' rates drop in as
         ...},                                                       # either may set "sim_mean_s" to rescale
      "rates": [
         {"setting": "<setting>", "model": "Qwen3-8B", "gpu": "RTX PRO 6000 Blackwell 96 GB",
-         "gpus_per_replica": 1, "calls_per_s": 9.4, "source": "..."},
+         "gpus_per_replica": 1, "calls_per_s": 9.4, "contexts": "evicted", "source": "..."},
         {"setting": "<setting>", "model": ..., "gpu": ..., "probe": "rate.json", "n": 128, "mode": "evicted",
          "think_budget": 0},                                        # a point of `rascal.launch.rate`'s output
         {"setting": "<setting>", "model": ..., "gpu": ..., "campaign": "RUN/summary.json"},  # calls/s per replica
@@ -93,6 +93,7 @@ def size(spec: dict, base: Path, agents: int, times: list[float]) -> list[dict]:
             "setting": e["setting"],
             "model": e["model"],
             "gpu": e.get("gpu", ""),
+            "contexts": e.get("contexts", ""),
             "gpus_per_replica": per_replica,
             "calls_per_agent": round(st["calls_per_agent"], 2),
             "model_calls": round(calls),
@@ -115,12 +116,15 @@ def label(t: float) -> str:
 
 def markdown(rows: list[dict], agents: int, times: list[float]) -> str:
     cols = " | ".join(f"GPUs in {label(t)} | cores in {label(t)}" for t in times)
-    head = f"| Setting | Model | GPUs per replica | Model calls per agent | Calls/s per replica | GPU-hours | {cols} | Rate from |"
+    head = (
+        "| Setting | Model | Contexts | GPUs per replica | Model calls per agent | Calls/s per replica | GPU-hours |"
+        f" {cols} | Rate from |"
+    )
     out = [f"For {agents:,} agents.", "", head, "|" + "---|" * (head.count("|") - 1)]
     for r in rows:
         per_t = " | ".join(f"{r[f'gpus_{int(t)}s']} | {r[f'cores_{int(t)}s']}" for t in times)
         out.append(
-            f"| {r['setting']} | {r['model']} | {r['gpus_per_replica']} | {r['calls_per_agent']} |"
+            f"| {r['setting']} | {r['model']} | {r['contexts']} | {r['gpus_per_replica']} | {r['calls_per_agent']} |"
             f" {r['calls_per_s_per_replica']} | {r['gpu_hours']} | {per_t} | {r['rate_source']} |"
         )
     return "\n".join(out)
