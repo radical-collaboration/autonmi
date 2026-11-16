@@ -252,7 +252,9 @@ async def run_point(
     return records
 
 
-def summarize(records: list[dict], n: int, mode: str, budget: int, vllm: dict | None = None) -> dict:
+def summarize(
+    records: list[dict], n: int, mode: str, budget: int, vllm: dict | None = None, warmup_s: float = 60.0
+) -> dict:
     """A point's rates, tokens, latencies and deviations from its records, and the server's counters."""
     meta = records[-1]
     t_open, t_close = meta["window"]
@@ -262,6 +264,10 @@ def summarize(records: list[dict], n: int, mode: str, budget: int, vllm: dict | 
     prompt = sum(r["prompt"] for r in win)
     cached = [r["cached"] for r in win if r.get("cached") is not None]
     decisions = [r for r in win if r["decision"]]
+    # Slow servers leave a short window after the warm-up; with contexts recomputed anyway, the calls
+    # that end after the point's first `warmup_s` count as well (G2's window is the stricter measure).
+    after = [r for r in records[:-1] if "error" not in r and r["t1"] >= meta["t_start"] + warmup_s]
+    after_span = t_close - meta["t_start"] - warmup_s
     out = {
         "n": n,
         "mode": mode,
@@ -269,6 +275,8 @@ def summarize(records: list[dict], n: int, mode: str, budget: int, vllm: dict | 
         "window_s": round(span, 1),
         "calls": len(win),
         "calls_per_s": round(len(win) / span, 3),
+        "calls_after_warmup": len(after),
+        "calls_per_s_after_warmup": round(len(after) / after_span, 3) if after_span > 0 else None,
         "output_tokens_per_s": round(sum(r["completion"] for r in win) / span, 1),
         "prompt_tokens_per_call": round(prompt / len(win), 1) if win else None,
         "completion_tokens_per_call": round(sum(r["completion"] for r in win) / len(win), 1) if win else None,

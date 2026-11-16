@@ -63,6 +63,8 @@ def test_cached_agents_walk_their_conversations_call_by_call(kept):
     assert p["calls"] >= 60 and p["calls_per_s"] > 0 and p["errors"] == 0
     assert p["prefix_cache_hit"] == pytest.approx(0.5, abs=0.01)
     assert p["thinking_per_decision_call"]["p50"] == 64 and p["no_tool_where_recorded"] == 0
+    late = rate.summarize(records, 4, "cached", 128, warmup_s=0.1)
+    assert late["calls_after_warmup"] > 0 and late["calls_per_s_after_warmup"] > 0
 
 
 def test_evicted_workers_take_the_queue_in_turn(kept):
