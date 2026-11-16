@@ -47,11 +47,63 @@ every run records the parameters it used:
 | MCP latency | `--mcp-latency-ms` | 5 to 50 ms |
 | How often agents suspend | `--suspend-fraction` | 1: before every simulation; a seeded draw per simulation otherwise |
 | Agents per process | `--agents-per-process`, `--processes` | at most 5,000 |
+| Simulation cost per candidate | `--sim-cost-sigma` | 0: the same for all; σ gives each candidate a seeded lognormal cost scale (median 1) that multiplies its simulations |
+| The reasoning knob | `--think-budget`, `--think-policy`, `--think-budget-max`, `--think-gain` | budget 0: thinking off. See below |
 
 The candidates' domain is only vocabulary. The code still uses a materials one: candidates are
 named `mat-000123`, the two parameters are a synthesis temperature and a dopant fraction, and the
 reference data is a related compound's. Those words appear in the prompt, the tools' arguments and
 the scoring function (`rascal.workflow.physics`); the knobs, not the domain, set the workload.
+
+### The reasoning knob
+
+The knob tunes each agent's reasoning to the simulation it uses. Reasoning has a real cost and a
+modeled gain:
+
+- **The cost:** thinking tokens on the GPUs. An agent's *decision calls* (the model calls after a
+  reference lookup or an analysis, which choose the next simulation or stop) get a thinking budget;
+  its other calls keep thinking off. The fleet sends vLLM `thinking_token_budget` with
+  `enable_thinking`, and raises `max_tokens` by the budget.
+- **The gain:** better proposals, so fewer simulations to converge. The analysis of a simulation
+  whose conditions a decision call chose points at next conditions
+  `contraction / (1 + gain × log2(1 + b / 256))` times as far from the optimum, where b is
+  min(budget, thinking tokens the call used) (`--think-gain-on used`, the default), or the budget
+  asked for (`asked`). A model may think less than its budget; then it gains less. With
+  `--think-gain 0` the knob shows cost only.
+- **Per agent:** `--think-policy fixed` gives every agent the budget B; `proportional` gives agent i
+  B × s_i, its candidate's cost scale (`--sim-cost-sigma`), clipped to `--think-budget-max`.
+
+With the gain on the tokens used, each agent's simulations depend on how much the model thought, so
+they are not known in advance: the run verifies each agent's report (within tolerance of its
+candidate's best, after 1 to `--max-sims` simulations), and the summary says so
+(`verification.simulations_known_in_advance`). With the gain on the budget asked for, every agent's
+decision calls have the same budget, so the scoring function knows each agent's simulations in
+advance. The model servers need a reasoning
+parser: set `RASCAL_REASONING=qwen3` when submitting the model job. The knob does not depend on
+Qwen3: the model's settings are configuration, Qwen3-8B's by default. The model job takes
+`RASCAL_MODEL_NAME`, `RASCAL_TOOL_PARSER`, `RASCAL_REASONING` and the strings that start and end the
+thinking (`RASCAL_REASONING_START`, `RASCAL_REASONING_END`; see `jobs/local.env.example`), and
+`rascal-launch` takes the thinking switch (`--thinking-off`, `--thinking-on`, as chat-template
+arguments in JSON) and `--model-name`. A budget of 0 with thinking on does not stop the thinking in
+vLLM 0.19.1, so calls without a budget keep thinking off.
+
+NVIDIA Nemotron 3 Nano 30B-A3B (FP8) runs with `RASCAL_MODEL_NAME=Nemotron-3-Nano
+RASCAL_TOOL_PARSER=qwen3_coder RASCAL_REASONING=nemotron_v3` and the same thinking switch, with
+vLLM's built-in parsers. Where FlashInfer cannot build its attention kernels for the FP8 KV cache,
+add `RASCAL_VLLM_ARGS="--attention-backend TRITON_ATTN"`. With thinking off it runs the workflow
+and verifies, but vLLM caches a Mamba hybrid's prefixes only in whole blocks of several thousand
+tokens, so the workflow's contexts get no prefix-cache hits. With a budget it does not take vLLM's
+forced end of thinking: it keeps reasoning in its answer, and some decision calls lose their tool
+call. The knob needs Qwen3 for now.
+
+vLLM 0.19's chat API does not
+split thinking tokens out of its usage, so the fleet counts them from the reasoning text, exactly with
+`--tokenizer <model directory>` and otherwise by the reasoning's share of the reply's characters.
+The text itself is dropped, as `ChatOpenAI` drops it, so it stays out of the conversation. The stub
+thinks min(budget, a natural length), a seeded lognormal like Qwen3-8B's on this workflow (median
+`--stub-think-median` 320 tokens, `--stub-think-sigma` 0.25; a median of 0 thinks the whole budget),
+at `--stub-decode-rate` tokens per second. The summary's
+`results.thinking` has the decision calls, the thinking tokens and whether the budget held.
 
 ## The system
 

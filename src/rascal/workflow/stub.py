@@ -13,12 +13,20 @@ that the stub raises `ToolGaveUp`, and the agent ends with that error (MTU-120).
 With `kv_tokens` it keeps a prefix cache of that many tokens, least recently used first out, one
 entry per conversation, and reports the prompt tokens it found there (`cache_read`), as vLLM does
 with `--enable-prompt-tokens-details`.
+
+A call with a thinking budget (`think_budget`, the reasoning knob) thinks for min(budget, a natural
+length), as Qwen3-8B does: the natural length is a seeded lognormal per agent and call (median
+`think_median`, shape `think_sigma`; with a median of 0 it thinks for the whole budget). It takes
+`thinking / decode_tps` seconds longer, and reports the thinking tokens
+(`output_token_details.reasoning`), within its output tokens.
 """
 
 from __future__ import annotations
 
 import asyncio
 import json
+import math
+import random
 import re
 from collections import OrderedDict
 from typing import Any
@@ -54,6 +62,9 @@ class WorkflowStub(BaseChatModel):
     kv_tokens: int = 0
     kv: Any = None  # conversation -> tokens cached, oldest first
     tool_retries: int = 3
+    decode_tps: float = 30.0  # thinking tokens per second of a call
+    think_median: float = 320.0  # the natural length of a decision call's thinking (0: the whole budget)
+    think_sigma: float = 0.25
 
     @property
     def _llm_type(self) -> str:
@@ -102,9 +113,22 @@ class WorkflowStub(BaseChatModel):
         best = max(good, key=lambda a: a["score"])
         return "report", {"temperature": best["temperature"], "doping": best["doping"], "score": best["score"]}
 
+    def thinking(self, messages: list[BaseMessage], budget: int) -> int:
+        """Thinking tokens of a call with this budget: min(budget, the call's natural length)."""
+        if budget <= 0 or self.think_median <= 0:
+            return max(budget, 0)
+        human = next((m for m in messages if isinstance(m, HumanMessage)), None)
+        found = CID.search(str(human.content)) if human is not None else None
+        n = sum(1 for m in messages if isinstance(m, AIMessage))
+        seed = (self.bench or Benchmark()).seed
+        r = random.Random(f"rascal-think/{seed}/{found.group(0) if found else ''}/{n}")
+        return min(budget, max(1, round(r.lognormvariate(math.log(self.think_median), self.think_sigma))))
+
     async def _agenerate(self, messages: list[BaseMessage], stop=None, run_manager=None, **kwargs: Any) -> ChatResult:
-        if self.latency_s > 0:
-            await asyncio.sleep(self.latency_s)
+        think = self.thinking(messages, int(kwargs.get("think_budget") or 0))
+        latency = self.latency_s + (think / self.decode_tps if think and self.decode_tps > 0 else 0.0)
+        if latency > 0:
+            await asyncio.sleep(latency)
         else:
             await asyncio.sleep(0)
         call = self.next_call(messages)
@@ -116,10 +140,13 @@ class WorkflowStub(BaseChatModel):
             reply = AIMessage("", tool_calls=[{"name": name, "args": args, "id": f"call-{n}", "type": "tool_call"}])
         prompt_chars = sum(len(str(m.content)) for m in messages)
         out_chars = len(str(reply.content)) + sum(len(json.dumps(c["args"])) for c in reply.tool_calls)
-        prompt, out = prompt_chars // 4, out_chars // 4
+        prompt, out = prompt_chars // 4, out_chars // 4 + think
         reply.usage_metadata = {"input_tokens": prompt, "output_tokens": out, "total_tokens": prompt + out}
+        if think:
+            reply.usage_metadata["output_token_details"] = {"reasoning": think}
         if self.kv_tokens > 0:
-            reply.usage_metadata["input_token_details"] = {"cache_read": self._cache(messages, prompt, out)}
+            # the thinking is not kept in the conversation, so not in the cache either
+            reply.usage_metadata["input_token_details"] = {"cache_read": self._cache(messages, prompt, out - think)}
         return ChatResult(generations=[ChatGeneration(message=reply)])
 
     def _cache(self, messages: list[BaseMessage], prompt: int, out: int) -> int:

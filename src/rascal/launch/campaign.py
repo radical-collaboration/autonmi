@@ -454,8 +454,9 @@ def lookup_record(raw_dir: Path, services: int, t_go: float, step: float) -> dic
 
 
 def load_calls(raw_dir: Path, processes: int) -> dict:
-    """Every model call's record (`rascal.fleet.CALL_FIELDS`), over the agent processes."""
-    from rascal.fleet import CALL_FIELDS
+    """Every model call's record (`rascal.fleet.CALL_FIELDS`, and `THINK_FIELDS` with the reasoning
+    knob), over the agent processes."""
+    from rascal.fleet import CALL_FIELDS, THINK_FIELDS
 
     calls: dict[str, list] = {f: [] for f in CALL_FIELDS}
     for i in range(processes):
@@ -464,7 +465,40 @@ def load_calls(raw_dir: Path, processes: int) -> dict:
             d = json.loads(f.read_text())
             for k in CALL_FIELDS:
                 calls[k] += d.get(k, [])
+            for k in THINK_FIELDS:
+                if k in d:
+                    calls.setdefault(k, []).extend(d[k])
     return calls
+
+
+def thinking_summary(bench: Benchmark, fleets: list[dict], calls: dict, rows: list[dict]) -> dict | None:
+    """The reasoning knob: its setting, the decision calls, their thinking tokens, and whether the
+    budget held. None without the knob."""
+    ts = [f["thinking"] for f in fleets if f.get("thinking")]
+    if not ts:
+        return None
+    budgets, thinking = calls.get("budget", []), calls.get("thinking", [])
+    decisions = [t for b, t in zip(budgets, thinking) if b > 0]
+    total = sum(t["thinking_tokens"] for t in ts)
+    completion = sum(f["completion_tokens"] for f in fleets)
+    agent_budgets = [r["think_budget"] for r in rows if "think_budget" in r]
+    return {
+        "budget": bench.think_budget,
+        "policy": bench.think_policy,
+        "gain": bench.think_gain,
+        "sim_cost_sigma": bench.sim_cost_sigma,
+        "agent_budget": percentiles(agent_budgets, ps=(10, 50, 90)),
+        "decision_calls": sum(t["decision_calls"] for t in ts),
+        "decisions_without_tool_call": sum(t["decisions_without_tool_call"] for t in ts),
+        "thinking_tokens": total,
+        "thinking_tokens_per_agent": round(total / bench.agents, 1),
+        "thinking_share_of_completion_tokens": round(total / completion, 4) if completion else None,
+        "calls_with_thinking": sum(t["calls_with_thinking"] for t in ts),
+        "thinking_per_decision_call": percentiles(decisions, ps=(10, 50, 90, 99)),
+        "over_budget_calls": sum(t["over_budget_calls"] for t in ts),
+        "over_budget_max_tokens": max(t["over_budget_max_tokens"] for t in ts),
+        "counted_by": ts[0]["counted_by"],
+    }
 
 
 def characterization(
@@ -638,6 +672,7 @@ def summarize(cfg, runtime, timeline, t_go, t_done, hosts, service, verification
             "model_service_s": percentiles(services),
             "prompt_tokens": int(_sum(fleets, "prompt_tokens")),
             "completion_tokens": int(_sum(fleets, "completion_tokens")),
+            "thinking": thinking_summary(bench, fleets, calls, rows),
             # model servers that went away and came back: calls sent again, and the longest time an
             # agent process saw replicas down (each process watches for itself). After a requeued
             # model job, `vllm_counters_delta` and `characterization.vllm` are not valid.

@@ -23,10 +23,13 @@ def bench_for(agents: int, **bench) -> Benchmark:
     )
 
 
-def campaign(tmp_path, runtime: str, agents: int, launch: dict | None = None, **bench) -> dict:
+def campaign(
+    tmp_path, runtime: str, agents: int, launch: dict | None = None, model: dict | None = None, **bench
+) -> dict:
     b = bench_for(agents, **bench)
     cfg = LaunchConfig(
-        run_id="test", run_dir=str(tmp_path / "run"), runtime=runtime, bench=b, model=ModelConfig(kind="stub", stub_replicas=2),
+        run_id="test", run_dir=str(tmp_path / "run"), runtime=runtime, bench=b,
+        model=ModelConfig(kind="stub", stub_replicas=2, **(model or {})),
         processes=2, workers=8 if runtime == "local" else 4, managers=2, manager_gib=1.0, start_batch=25, start_interval_s=0.05,
         timeout_s=600, **(launch or {}),
     )  # fmt: skip
@@ -80,6 +83,37 @@ def test_local_campaign(tmp_path):
     summary = campaign(tmp_path, "local", agents)
     check(summary, agents, bench_for(agents))
     assert json.loads((tmp_path / "run" / "summary.json").read_text())["ok"]
+    assert summary["results"]["thinking"] is None  # no reasoning knob
+
+
+@pytest.mark.parametrize("lookups", [1, 0])
+def test_local_campaign_with_the_reasoning_knob(tmp_path, lookups):
+    agents = 60
+    knob = {"think_budget": 512, "think_policy": "proportional", "sim_cost_sigma": 0.5, "think_gain": 2.0}
+    # the stub thinks for the whole budget, so the tokens used are the budget, and the counts are known
+    model = {"stub_decode_tps": 1e5, "stub_think_median": 0}
+    summary = campaign(tmp_path, "local", agents, model=model, lookup_calls=lookups, **knob)
+    bench = bench_for(agents, lookup_calls=lookups, **knob)
+    check(summary, agents, bench)  # the gain changes how many simulations each agent runs, and all verify
+    plain = bench_for(agents, lookup_calls=lookups)
+    before = sum(physics.expected_sims(physics.candidate(i, plain), plain) for i in range(agents))
+    assert summary["results"]["simulations"] < before
+    # every decision call (after the lookup, or the first without one, and after each analysis) thinks for its budget
+    t = summary["results"]["thinking"]
+    sims = {i: physics.expected_sims(physics.candidate(i, bench), bench) for i in range(agents)}
+    assert t["decision_calls"] == sum(1 + n for n in sims.values())
+    assert t["thinking_tokens"] == sum(physics.think_budget(i, bench) * (1 + n) for i, n in sims.items())
+    assert t["decisions_without_tool_call"] == 0 and t["over_budget_calls"] == 0
+    assert t["policy"] == "proportional" and t["agent_budget"]["count"] == agents
+    rows = [json.loads(line) for line in (tmp_path / "run" / "raw" / "agents-0.jsonl").read_text().splitlines()]
+    for r in rows:
+        i = physics.index_of(r["cid"])
+        assert r["think_budget"] == physics.think_budget(i, bench) and r["thinking_tokens"] == r["think_budget"] * (
+            1 + len(r["sims"])
+        )
+        assert set(r["sim_budgets"].values()) == {
+            r["think_budget"]
+        }  # each simulation was chosen with the agent's budget
 
 
 @pytest.mark.parametrize(
@@ -128,3 +162,27 @@ def test_dragon_campaign(tmp_path):
     agents = int(os.environ.get("RASCAL_DRAGON_AGENTS", "100"))
     summary = campaign(tmp_path, "dragon", agents, sim_median_s=0.5, sim_burn=True)
     check(summary, agents, bench_for(agents, sim_median_s=0.5, sim_burn=True))
+
+
+def test_local_campaign_with_the_gain_on_the_tokens_used(tmp_path):
+    agents = 60
+    knob = {"think_budget": 512, "think_policy": "proportional", "sim_cost_sigma": 0.5, "think_gain": 2.0}
+    model = {"stub_decode_tps": 1e5, "stub_think_median": 150.0, "stub_think_sigma": 0.5}
+    summary = campaign(tmp_path, "local", agents, model=model, **knob)
+    bench = bench_for(agents, **knob)
+    assert summary["ok"] and summary["verification"]["verified"] == agents
+    assert summary["verification"]["simulations_known_in_advance"] is False
+    plain = bench_for(agents)
+    rows = [
+        json.loads(line)
+        for f in ("agents-0.jsonl", "agents-1.jsonl")
+        for line in (tmp_path / "run" / "raw" / f).read_text().splitlines()
+    ]
+    for r in rows:
+        c = physics.candidate(physics.index_of(r["cid"]), bench)
+        # less gain than with the whole budget, no less than without the knob
+        assert physics.expected_sims(c, bench) <= len(r["sims"]) <= physics.expected_sims(c, plain)
+        assert all(b <= r["think_budget"] for b in r["sim_budgets"].values())
+    t = summary["results"]["thinking"]
+    assert t["over_budget_calls"] == 0 and t["decisions_without_tool_call"] == 0
+    assert t["thinking_per_decision_call"]["p50"] < 300  # the stub's natural length, not the budgets

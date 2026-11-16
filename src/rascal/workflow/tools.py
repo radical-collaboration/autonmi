@@ -7,6 +7,10 @@
 - `lookup_reference(material)`: an MCP tool on the reference-data server, called through the tool
   service.
 - `analyze(result_key)`: reads the tensor from RaDEX, scores it, and points at the next conditions.
+  With the reasoning knob, how close it points depends on the thinking budget of the decision call
+  that chose the simulation's conditions, or the thinking tokens it used if fewer
+  (`physics.gain_budget`): `simulate` reads both from the agent's state and keeps the result with
+  the simulation's key.
 - `report(temperature, doping, score)`: writes the agent's answer to RaDEX under `report/{cid}`.
 
 Each returns a JSON object as text; errors are JSON too (`{"error": ...}`), so the model reads them.
@@ -22,6 +26,7 @@ from typing import Annotated
 
 from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import InjectedToolCallId, tool
+from langgraph.prebuilt import InjectedState
 
 from rascal.telemetry import HOST, SIM_WAIT, TOOL
 from rascal.workflow import physics
@@ -38,11 +43,17 @@ def make_tools(ctx) -> list:
 
     @tool
     async def simulate(
-        temperature: float, doping: float, config: RunnableConfig, tool_call_id: Annotated[str, InjectedToolCallId]
+        temperature: float,
+        doping: float,
+        config: RunnableConfig,
+        tool_call_id: Annotated[str, InjectedToolCallId],
+        state: Annotated[dict, InjectedState],
     ) -> str:
         """Run a simulation of the material at this synthesis temperature (K) and dopant fraction. Returns a result_key."""
         cid = _thread(config)
         rec = ctx.records[cid]
+        # what the gain counts for the model call that asked for this simulation: min(budget, used) or the budget
+        budget = physics.gain_budget(state.get("think_budget") or 0, state.get("think_used"), bench)
         t = time.perf_counter()
         job = ctx.compute.simulate(cid, tool_call_id, temperature, doping)
         if not job.done():
@@ -57,6 +68,8 @@ def make_tools(ctx) -> list:
         rec.tool_s["simulate"] += time.perf_counter() - t
         if "result_key" in result and not any(s[2] == result["result_key"] for s in rec.sims):
             rec.sims.append((float(temperature), float(doping), result["result_key"]))
+            if budget:
+                rec.sim_budgets[result["result_key"]] = budget
         return json.dumps(result)
 
     @tool
@@ -111,7 +124,8 @@ def make_tools(ctx) -> list:
         temperature, doping = round(float(tensor[0]), 3), round(float(tensor[1]), 5)
         s = float(tensor[2:].max())  # the score, read from the simulation's result
         n = 1 + [k for _, _, k in rec.sims].index(result_key)  # which of the agent's simulations
-        _, done, nxt = physics.analysis(c, temperature, doping, n, bench)
+        budget = rec.sim_budgets.get(result_key, 0)  # of the decision call that chose its conditions
+        _, done, nxt = physics.analysis(c, temperature, doping, n, bench, budget)
         out = {
             "result_key": result_key,
             "temperature": temperature,
