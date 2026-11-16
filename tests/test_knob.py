@@ -279,9 +279,11 @@ def test_the_flags():
 
 
 def test_the_tools_schemas_do_not_change():
+    from rascal.host.compute import Compute
     from rascal.workflow.tools import make_tools
 
-    ctx = type("Ctx", (), {"bench": Benchmark()})()
+    bench = Benchmark()
+    ctx = type("Ctx", (), {"bench": bench, "compute": Compute(None, "memory", bench)})()
     simulate = make_tools(ctx)[0]
     assert set(simulate.tool_call_schema.model_json_schema()["properties"]) == {"temperature", "doping"}
 
@@ -304,9 +306,10 @@ def test_admission_counts_the_thinking_budget_and_the_estimate_leaves_the_thinki
     plain = fleet.rec["estimate"][-1]
     asyncio.run(go(4000))
     assert fleet.rec["estimate"][-1] == plain + 4000  # the same conversation, known size, plus the budget
-    assert fleet.gates[0].tokens_max >= plain + 4000
-    known = fleet.tokens.known["mat-000001"][1]
-    assert known == fleet.rec["prompt"][-1] + fleet.rec["completion"][-1] - 4000  # without the thinking
+    assert fleet.fleet.stats()["gates"][0]["tokens_in_flight_max"] >= plain + 4000
+    kept = fleet.rec["prompt"][-1] + fleet.rec["completion"][-1] - 4000  # without the thinking
+    asyncio.run(go(0))  # the same messages again: the agent's learned size, plus the reply's reserve
+    assert fleet.rec["estimate"][-1] == kept + fleet.reply_reserve
 
 
 def test_the_thinking_switch_is_the_models_configuration():

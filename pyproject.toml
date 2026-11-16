@@ -19,6 +19,7 @@ dependencies = [
     "numpy>=2.0",
     "psutil>=6",
     "rhapsody-py",
+    "flowgentic[langgraph,rhapsody,mcp]",
 ]
 
 [project.optional-dependencies]
