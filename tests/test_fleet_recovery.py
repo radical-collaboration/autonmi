@@ -100,10 +100,18 @@ def test_a_call_fails_once_the_outage_lasts_too_long():
         cfg_for(outage_s=0.2), build=lambda u, k: Down(server, u, k), health=lambda url: False, poll_s=0.02
     )
     fleet = Fleet([Down(server)], cap=2, recovery=recovery)
-    t0 = time.monotonic()
-    with pytest.raises(APIConnectionError):
-        asyncio.run(fleet.ainvoke("mat-000001", [HumanMessage("hi")]))
-    assert 0.2 <= time.monotonic() - t0 < 2
+
+    async def go() -> float:
+        t0 = time.monotonic()
+        with pytest.raises(APIConnectionError):
+            await fleet.ainvoke("mat-000001", [HumanMessage("hi")])
+        failed_after = time.monotonic() - t0
+        # The call stops waiting `outage_s` after its first failure; the replica's watch, which
+        # other calls may share, gives up at its own next poll.
+        await asyncio.sleep(0.1)
+        return failed_after
+
+    assert 0.2 <= asyncio.run(go()) < 2
     assert recovery.gave_up == [1]
 
 

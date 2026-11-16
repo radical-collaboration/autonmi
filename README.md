@@ -135,6 +135,14 @@ uv pip install --python .venv/bin/python -r requirements-ci.txt -e '.[test]'
 .venv/bin/rascal-launch --runtime local --agents 200 --sim-median 0.05 --no-burn
 ```
 
+Flowgentic is pinned by commit until its 0.5.0 release, in `requirements-ci.txt`. In a cluster's
+environment (`RASCAL_VENV`), add it alone: rascal's own requirements bring what it needs.
+
+```bash
+uv pip install --python "$RASCAL_VENV/bin/python" --no-deps \
+    "flowgentic @ git+https://github.com/stride-research/flowgentic@bc90bf9e8e8b5086b9dbb94a8dc32360d698a779"
+```
+
 On a Slurm cluster, copy `jobs/local.env.example` to `jobs/local.env` (not committed) and fill in
 the paths and Slurm settings. Then:
 
