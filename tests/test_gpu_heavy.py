@@ -152,6 +152,10 @@ def test_the_note_tool_counts_its_place_and_says_when_the_notes_are_written():
     # two notes in one reply take places 1 and 2
     msgs2 = [SystemMessage("s"), HumanMessage("task"), _ask("lookup_reference"), _tool("lookup_reference")]
     assert _note(tools["note"], msgs2, ["a", "b"]) == [{"saved": "note 1 of 2"}, {"saved": "note 2 of 2"}]
+    # a note after the report is answered with the way out
+    rec.report = {"material": "mat-000003"}
+    after = _note(tools["note"], msgs2, ["c"])[0]
+    assert after["hint"] == "Your report is saved. Reply with the single word DONE."
 
 
 def test_notes_are_counted_per_decision_point_from_the_conversation():

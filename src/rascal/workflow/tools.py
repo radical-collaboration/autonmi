@@ -190,7 +190,9 @@ def make_tools(ctx) -> list:
         rec.note_chars += len(str(text))
         rec.tool_s["note"] += time.perf_counter() - t
         out = {"saved": f"note {k} of {bench.plan_calls}"}
-        if k > bench.plan_calls:  # at temperature 0 a model can keep noting until the recursion limit
+        if rec.report is not None:  # the work is done: a model can add closing notes before its answer
+            out["hint"] = "Your report is saved. Reply with the single word DONE."
+        elif k > bench.plan_calls:  # at temperature 0 a model can keep noting until the recursion limit
             out["hint"] = "The notes for this step are written. Go on with the next step: call simulate or report."
         return json.dumps(out)
 
