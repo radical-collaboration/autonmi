@@ -516,9 +516,9 @@ def notes_summary(bench: Benchmark, rows: list[dict]) -> dict | None:
         want = bench.decisions(len(r["sims"]))
         points += want
         exact_points += sum(1 for k in runs if k == n)
-        extra += sum(max(0, k - n) for k in runs)
+        extra += sum(max(0, k - n) for k in runs) + r.get("notes_misplaced", 0)
         missing += sum(max(0, n - k) for k in runs) + n * max(0, want - len(runs))
-        agents_exact += len(runs) == want and all(k == n for k in runs)
+        agents_exact += len(runs) == want and all(k == n for k in runs) and not r.get("notes_misplaced")
     notes = sum(r.get("notes", 0) for r in rows)
     return {
         "plan_calls": n,

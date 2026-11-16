@@ -61,6 +61,37 @@ def trailing_notes(messages: list) -> tuple[int, ToolMessage | None]:
     return k, None
 
 
+def note_runs(messages: list, bench: Benchmark) -> tuple[list[int], int]:
+    """The notes at each decision point of a conversation, in order, and the notes found elsewhere.
+
+    A decision point follows a reference lookup or an analysis (a repeat of the same tool with no note
+    in between, after a failed lookup or a wrong key, is the same point), or, with no lookups, is the
+    conversation's start. Notes the model asked for in one reply count one by one."""
+    runs: list[int] = []
+    kinds: list[str] = []
+    open_: int | None = None
+    if bench.lookup_calls == 0:
+        runs, kinds, open_ = [0], ["start"], 0
+    misplaced = 0
+    for m in messages:
+        if not isinstance(m, ToolMessage):
+            continue
+        if m.name == NOTE:
+            if open_ is None:
+                misplaced += 1
+            else:
+                runs[open_] += 1
+        elif m.name in DECIDES_AFTER:
+            if open_ is not None and kinds[open_] == m.name and runs[open_] == 0:
+                continue
+            runs.append(0)
+            kinds.append(m.name)
+            open_ = len(runs) - 1
+        else:
+            open_ = None
+    return runs, misplaced
+
+
 def decision_call(messages: list, bench: Benchmark) -> bool:
     """Whether the next model call decides: it follows a reference lookup or an analysis, or, with no
     lookups, it is the agent's first call (which chooses the first simulation). With notes

@@ -172,20 +172,27 @@ def make_tools(ctx) -> list:
         return json.dumps({"saved": f"report/{cid}"})
 
     @tool
-    async def note(text: str, config: RunnableConfig, state: Annotated[dict, InjectedState]) -> str:
+    async def note(
+        text: str,
+        config: RunnableConfig,
+        tool_call_id: Annotated[str, InjectedToolCallId],
+        state: Annotated[dict, InjectedState],
+    ) -> str:
         """Record a note in your notebook: your plan, or your reflection on a result."""
         cid = _thread(config)
         rec = ctx.records[cid]
         t = time.perf_counter()
-        k = trailing_notes(state.get("messages") or [])[0] + 1  # this note's place at its decision point
-        if k == 1 or not rec.note_runs:
-            rec.note_runs.append(1)
-        else:
-            rec.note_runs[-1] += 1
+        messages = state.get("messages") or []
+        # this note's place at its decision point: the notes before it, and those before it in the same reply
+        asked = [c["id"] for c in (messages[-1].tool_calls if messages else []) if c["name"] == "note"]
+        k = trailing_notes(messages)[0] + 1 + (asked.index(tool_call_id) if tool_call_id in asked else 0)
         rec.notes += 1
         rec.note_chars += len(str(text))
         rec.tool_s["note"] += time.perf_counter() - t
-        return json.dumps({"saved": f"note {k} of {bench.plan_calls}"})
+        out = {"saved": f"note {k} of {bench.plan_calls}"}
+        if k > bench.plan_calls:  # at temperature 0 a model can keep noting until the recursion limit
+            out["hint"] = "The notes for this step are written. Go on with the next step: call simulate or report."
+        return json.dumps(out)
 
     tools = [simulate, lookup_reference, analyze, report]
     return tools + [note] if bench.plan_calls else tools

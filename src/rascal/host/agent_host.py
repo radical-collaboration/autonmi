@@ -38,7 +38,7 @@ from rascal.store.saver import StoreSaver
 from rascal.telemetry import DONE, HOST, SIM_WAIT, AgentStates, GcTimer, LoopLag, ProcessSampler, percentiles
 from rascal.toolservice.client import ToolServiceClient
 from rascal.workflow import physics
-from rascal.workflow.graph import build_graph
+from rascal.workflow.graph import build_graph, note_runs
 from rascal.workflow.prompts import NUDGE, system_prompt, task_message
 from rascal.workflow.tools import make_tools
 
@@ -63,7 +63,8 @@ class AgentRecord:
     sim_budgets: dict = field(default_factory=dict)  # result key -> thinking budget of the call that chose it
     notes: int = 0  # calls to the note tool
     note_chars: int = 0
-    note_runs: list = field(default_factory=list)  # notes at each decision point, in order
+    note_runs: list = field(default_factory=list)  # notes at each decision point, in order (`graph.note_runs`)
+    notes_misplaced: int = 0  # notes not at a decision point
     report: dict | None = None
     tool_s: dict = field(default_factory=lambda: defaultdict(float))
 
@@ -128,6 +129,8 @@ class AgentHost:
                     inp = {"messages": [HumanMessage(NUDGE)]}
                     continue
                 rec.finished = rec.report is not None
+                if self.bench.plan_calls:
+                    rec.note_runs, rec.notes_misplaced = note_runs(out["messages"], self.bench)
                 if physics.index_of(cid) < self.cfg.keep_conversations:
                     self.conversations[cid] = messages_to_dict(out["messages"])
                 break

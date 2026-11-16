@@ -51,14 +51,17 @@ TASK_WITH_START = (
 
 # With notes (`bench.plan_calls`): N notes before the first simulation, and after each analysis
 NOTE_PLAN = "Call note {times} to record your plan: which conditions you will simulate first, and why."
-NOTE_REFLECT = "Call note {times} to record your reflection on the analysis and your plan for the next step."
+NOTE_REFLECT = (
+    "After every analysis, the last one too, call note {times} to record your reflection on the analysis "
+    "and your plan for the next step."
+)
 STEPS_NOTES = [
     "Call analyze with the result_key that simulate returned.",
     NOTE_REFLECT,
     'If the analysis said converged is false, call simulate with the temperature and doping in its "next" field, '
     "then analyze and note again. You may run at most {max_sims} simulations in all.",
-    "When an analysis says converged is true, or after {max_sims} simulations, call report with the temperature, "
-    "doping and score of the best analysis so far.",
+    "When an analysis says converged is true, or after {max_sims} simulations, write its notes, then call report "
+    "with the temperature, doping and score of the best analysis so far.",
     "After report returns, reply with the single word DONE.",
 ]
 

@@ -18,10 +18,9 @@ from rascal.launch.cli import parse
 from rascal.store import MemoryStore
 from rascal.telemetry import AgentStates
 from rascal.workflow import physics, prompts
-from rascal.workflow.graph import decision_call, trailing_notes
+from rascal.workflow.graph import decision_call, note_runs, trailing_notes
 from rascal.workflow.stub import WorkflowStub
 from rascal.workflow.tools import make_tools
-
 
 
 # --- the defaults ------------------------------------------------------------------------------
@@ -69,7 +68,10 @@ def test_the_prompt_asks_for_the_notes():
     p = prompts.system_prompt(Benchmark(plan_calls=2))
     assert "- note(text): records a note" in p
     assert "2. Call note twice, one call at a time, to record your plan" in p
-    assert "5. Call note twice, one call at a time, to record your reflection on the analysis" in p
+    assert (
+        "5. After every analysis, the last one too, call note twice, one call at a time, to record your reflection" in p
+    )
+    assert "7. When an analysis says converged is true, or after 4 simulations, write its notes, then call report" in p
     one = prompts.system_prompt(Benchmark(plan_calls=1, lookup_calls=0))
     assert "1. Call note once to record your plan" in one and "2. Call simulate with the starting conditions" in one
 
@@ -123,21 +125,59 @@ def _call(tool, args: dict, cid: str = "mat-000003") -> dict:
     return json.loads(asyncio.run(tool.ainvoke(args, {"configurable": {"thread_id": cid}})))
 
 
-def test_notes_are_counted_per_decision_point():
-    _, rec, tools = _ctx(Benchmark(agents=10, plan_calls=2))
-    note = tools["note"]
-    msgs = [SystemMessage("s"), HumanMessage("task"), _ask("lookup_reference"), _tool("lookup_reference")]
-    for k in (1, 2):
-        call = {"name": "note", "args": {"text": f"plan {k}"}, "id": f"n{k}", "type": "tool_call"}
+def _note(tool, msgs: list, ids: list[str]) -> list[dict]:
+    """Calls the note tool for the notes `ids` that one reply asks for, as LangGraph's tool node does."""
+    calls = [{"name": "note", "args": {"text": f"text {i}"}, "id": i, "type": "tool_call"} for i in ids]
+    state = {"messages": [*msgs, AIMessage("", tool_calls=calls)]}
+    outs = []
+    for c in calls:
         out = asyncio.run(
-            note.ainvoke(
-                {**call, "args": {**call["args"], "state": {"messages": [*msgs, AIMessage("", tool_calls=[call])]}}},
-                {"configurable": {"thread_id": "mat-000003"}},
-            )
+            tool.ainvoke({**c, "args": {**c["args"], "state": state}}, {"configurable": {"thread_id": "mat-000003"}})
         )
-        assert json.loads(out.content) == {"saved": f"note {k} of 2"}
-        msgs += [AIMessage("", tool_calls=[call]), ToolMessage(out.content, name="note", tool_call_id=f"n{k}")]
-    assert rec.notes == 2 and rec.note_runs == [2] and rec.note_chars == len("plan 1") + len("plan 2")
+        outs.append(json.loads(out.content))
+    msgs += [state["messages"][-1]] + [
+        ToolMessage(json.dumps(o), name="note", tool_call_id=i) for o, i in zip(outs, ids)
+    ]
+    return outs
+
+
+def test_the_note_tool_counts_its_place_and_says_when_the_notes_are_written():
+    _, rec, tools = _ctx(Benchmark(agents=10, plan_calls=2))
+    msgs = [SystemMessage("s"), HumanMessage("task"), _ask("lookup_reference"), _tool("lookup_reference")]
+    assert _note(tools["note"], msgs, ["n1"]) == [{"saved": "note 1 of 2"}]
+    assert _note(tools["note"], msgs, ["n2"]) == [{"saved": "note 2 of 2"}]
+    third = _note(tools["note"], msgs, ["n3"])[0]
+    assert third["saved"] == "note 3 of 2" and "call simulate or report" in third["hint"]
+    assert rec.notes == 3 and rec.note_chars == 3 * len("text n1")
+    # two notes in one reply take places 1 and 2
+    msgs2 = [SystemMessage("s"), HumanMessage("task"), _ask("lookup_reference"), _tool("lookup_reference")]
+    assert _note(tools["note"], msgs2, ["a", "b"]) == [{"saved": "note 1 of 2"}, {"saved": "note 2 of 2"}]
+
+
+def test_notes_are_counted_per_decision_point_from_the_conversation():
+    b = Benchmark(plan_calls=2)
+    start = [SystemMessage("s"), HumanMessage("task")]
+
+    def conv(*names):
+        out = list(start)
+        for n in names:
+            out += [_ask(n), _tool(n)]
+        return out
+
+    full = conv("lookup_reference", "note", "note", "simulate", "analyze", "note", "note", "report")
+    assert note_runs(full, b) == ([2, 2], 0)
+    # the reflection after the last analysis skipped: that decision point has none
+    assert note_runs(conv("lookup_reference", "note", "note", "simulate", "analyze", "report"), b) == ([2, 0], 0)
+    # a failed lookup asked again, or a wrong key analyzed again, is the same decision point
+    again = conv("lookup_reference", "lookup_reference", "note", "note", "simulate", "analyze", "analyze", "note")
+    assert note_runs(again, b) == ([2, 1], 0)
+    # a note after a simulation is not at a decision point
+    assert note_runs(conv("lookup_reference", "note", "note", "simulate", "note"), b) == ([2], 1)
+    # with no lookups, the start is the first decision point
+    assert note_runs(conv("note", "simulate", "analyze", "note"), Benchmark(plan_calls=1, lookup_calls=0)) == (
+        [1, 1],
+        0,
+    )
 
 
 def test_the_reference_document_is_about_k_tokens_of_one_token_words():
