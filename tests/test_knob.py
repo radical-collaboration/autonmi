@@ -367,3 +367,21 @@ def test_the_gain_counts_the_tokens_used_or_the_budget_asked():
         assert physics.expected_sims(c, used) <= physics.expected_sims(c, used, 100) <= physics.expected_sims(c, plain)
     assert parse(["--think-gain-on", "asked"]).bench.think_gain_on == "asked"
     assert parse([]).bench.think_gain_on == "used"
+
+
+def test_a_model_rebuilt_after_an_outage_keeps_the_knobs_settings(monkeypatch):
+    import rascal.fleet as fleet_mod
+
+    tok = object()
+    monkeypatch.setattr(fleet_mod, "load_tokenizer", lambda path: tok)
+    cfg = ModelConfig(
+        kind="openai", endpoints=["http://127.0.0.1:1"], tokenizer="/models/x", outage_s=60.0,
+        thinking_off={"thinking": False},
+    )  # fmt: skip
+    fleet = make_fleet(cfg, None, Benchmark(agents=10))
+    assert fleet.recovery is not None and fleet.thinking_counted == "tokenizer"
+    rebuilt = fleet.recovery.build("http://127.0.0.1:2", "new-key")  # a requeued model job: new port and key
+    assert isinstance(rebuilt, reasoning_chat_openai()) and rebuilt._tokenizer is tok
+    payload = rebuilt._get_request_payload([HumanMessage("hi")])
+    assert payload["extra_body"] == {"chat_template_kwargs": {"thinking": False}}
+    assert str(rebuilt.openai_api_base).startswith("http://127.0.0.1:2")

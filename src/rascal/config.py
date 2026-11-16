@@ -158,6 +158,13 @@ class ModelConfig:
     reply_reserve_tokens: int = 64  # counted with each request's context, for its reply
     max_tokens: int = 512
     timeout_s: float = 600.0
+    # A replica whose server goes away (it crashed and is restarting, or its job was preempted and
+    # requeued) is waited for this long before its calls fail; 0 fails them at once. While it is
+    # down the fleet polls the server's `/health` and rereads the model job's files, since a
+    # requeued job comes back on new ports with a new key.
+    outage_s: float = 1800.0
+    endpoints_file: str | None = None  # the model job's base URLs, one per line
+    api_key_file: str | None = None
     stub_replicas: int = 1
     stub_latency_s: float = 0.0
     stub_kv_tokens: int = 0  # the stub's prefix cache per replica, in tokens (0: it reports none)

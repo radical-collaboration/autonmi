@@ -38,9 +38,12 @@ import asyncio
 import functools
 import json
 import time
+import urllib.request
 import zlib
 from array import array
 from collections import Counter, deque
+from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
 from langchain_core.messages import AIMessage, BaseMessage, ToolMessage
@@ -212,6 +215,122 @@ THINK_FIELDS = ("budget", "thinking")
 _TYPES = {"replica": "h", "prompt": "l", "cached": "l", "completion": "l", "after_sim": "b", "estimate": "l", "prev_prompt": "l", "budget": "l", "thinking": "l"}  # fmt: skip
 
 
+# A model server that is down, restarting or overloaded, rather than a bad request. APITimeoutError
+# is an APIConnectionError; InternalServerError is any 5xx; AuthenticationError follows a requeued
+# model job's new key. Matched by name along the class's MRO, so langchain-openai's wrappers
+# (`OpenAIConnectionError` and the like, subclasses of these) match too.
+TRANSIENT = frozenset({"APIConnectionError", "APITimeoutError", "InternalServerError", "AuthenticationError"})
+
+
+def transient(exc: BaseException) -> bool:
+    return any(c.__name__ in TRANSIENT for c in type(exc).__mro__)
+
+
+def http_health(url: str, timeout: float = 5.0) -> bool:
+    """vLLM's `/health` answers 200 once the server serves, without the API key."""
+    try:
+        with urllib.request.urlopen(url.rstrip("/") + "/health", timeout=timeout) as r:
+            return r.status == 200
+    except Exception:  # noqa: BLE001 - down, refused, timed out: not healthy
+        return False
+
+
+class Recovery:
+    """Waits out a replica whose server went away, for at most `cfg.outage_s`.
+
+    The first call that fails on a replica starts one watch for it; later calls wait on the same
+    watch. The watch polls the server's `/health` every `poll_s`, rereading the model job's
+    endpoints and key files first: a server restarted in place comes back at the same URL, while a
+    model job that was preempted and requeued comes back on new ports with a new key. When the URL
+    or the key changed, `generation` counts up and the fleet builds a new model for the replica.
+    """
+
+    def __init__(
+        self,
+        cfg: ModelConfig,
+        build: Callable[[str, str], Any],
+        health: Callable[[str], bool] = http_health,
+        poll_s: float = 5.0,
+    ) -> None:
+        self.endpoints = list(cfg.endpoints)
+        self.api_key = cfg.api_key
+        self.endpoints_file = cfg.endpoints_file
+        self.api_key_file = cfg.api_key_file
+        self.outage_s = cfg.outage_s
+        self.build = build
+        self.health = health
+        self.poll_s = poll_s
+        n = len(self.endpoints)
+        self.generation = [0] * n
+        self.outages = [0] * n  # watches that saw the replica come back
+        self.down_s = [0.0] * n
+        self.gave_up = [0] * n  # watches that waited `outage_s` in vain
+        self._watches: dict[int, asyncio.Future] = {}
+        self._tasks: set[asyncio.Task] = set()
+
+    def _reread(self) -> tuple[list[str], str] | None:
+        """The model job's endpoints and key now, or None while its files are missing or partial."""
+        endpoints, key = self.endpoints, self.api_key
+        try:
+            if self.endpoints_file:
+                endpoints = [u.strip() for u in Path(self.endpoints_file).read_text().splitlines() if u.strip()]
+            if self.api_key_file:
+                key = Path(self.api_key_file).read_text().strip()
+        except OSError:
+            return None
+        if len(endpoints) != len(self.endpoints) or not key:
+            return None  # a job still starting, or one with another number of servers
+        return endpoints, key
+
+    async def wait(self, i: int) -> bool:
+        """True once replica `i` serves again, False after `outage_s`."""
+        fut = self._watches.get(i)
+        if fut is None:
+            fut = self._watches[i] = asyncio.get_running_loop().create_future()
+            task = asyncio.create_task(self._watch(i, fut))
+            self._tasks.add(task)
+            task.add_done_callback(self._tasks.discard)
+        return await asyncio.shield(fut)
+
+    async def _watch(self, i: int, fut: asyncio.Future) -> None:
+        t0 = time.monotonic()
+        try:
+            while True:
+                now = await asyncio.to_thread(self._reread)
+                if now is not None and await asyncio.to_thread(self.health, now[0][i]):
+                    endpoints, key = now
+                    if endpoints[i] != self.endpoints[i] or key != self.api_key:
+                        self.generation[i] += 1
+                    self.endpoints, self.api_key = endpoints, key
+                    self.outages[i] += 1
+                    self.down_s[i] += time.monotonic() - t0
+                    fut.set_result(True)
+                    return
+                if time.monotonic() - t0 >= self.outage_s:
+                    self.gave_up[i] += 1
+                    self.down_s[i] += time.monotonic() - t0
+                    fut.set_result(False)
+                    return
+                await asyncio.sleep(self.poll_s)
+        except Exception as exc:  # noqa: BLE001 - a broken watch fails its calls, not the process
+            if not fut.done():
+                fut.set_exception(exc)
+        finally:
+            self._watches.pop(i, None)
+
+    def model(self, i: int):
+        return self.build(self.endpoints[i], self.api_key)
+
+    def metrics(self) -> dict:
+        return {
+            "outage_s": self.outage_s,
+            "outages": list(self.outages),
+            "down_s": [round(s, 1) for s in self.down_s],
+            "gave_up": list(self.gave_up),
+            "endpoint_changes": list(self.generation),
+        }
+
+
 class Fleet:
     def __init__(
         self,
@@ -222,6 +341,7 @@ class Fleet:
         cap_tokens: int | None = None,
         reply_reserve: int = 64,
         think_kwargs=None,
+        recovery: Recovery | None = None,
     ) -> None:
         if not models:
             raise ValueError("a fleet needs at least one replica")
@@ -254,6 +374,10 @@ class Fleet:
         self.last_end: dict[str, float] = {}
         self.prev_prompt: dict[str, int] = {}
         self.rec = {f: array(_TYPES.get(f, "d")) for f in CALL_FIELDS}
+        self.recovery = recovery
+        self.tools: list | None = None
+        self.generation = [0] * len(models)  # the recovery's generation each replica's model was built for
+        self.retried = 0  # calls sent again after their replica came back
         # the reasoning knob: what a call with a thinking budget sends (`budget -> kwargs`), and its record
         self.think_kwargs = think_kwargs or (lambda b: {"think_budget": b})
         self.think_on = False  # set by the first call that carries a budget
@@ -270,7 +394,18 @@ class Fleet:
         return len(self.models)
 
     def bind_tools(self, tools: list) -> None:
+        self.tools = tools
         self.bound = [m.bind_tools(tools) for m in self.models]
+
+    def _rebuild(self, i: int) -> None:
+        """A new model for replica `i` once its URL or key changed (a requeued model job)."""
+        r = self.recovery
+        if r is None or self.generation[i] == r.generation[i]:
+            return
+        m = r.model(i)
+        self.models[i] = m
+        self.bound[i] = m.bind_tools(self.tools) if self.tools is not None else m
+        self.generation[i] = r.generation[i]
 
     def gate_snapshot(self) -> list[int]:
         """Per replica: tokens of live context in flight, then requests in flight, then requests waiting."""
@@ -292,23 +427,37 @@ class Fleet:
         asked_at = time.time()
         asked = time.perf_counter()
         try:
-            await gate.acquire(weight)
-            try:
-                got = time.perf_counter()
-                if states is not None:
-                    states.enter(thread_id, MODEL)
-                self.in_flight += 1
-                self.in_flight_max = max(self.in_flight_max, self.in_flight)
+            # A call whose server went away waits for it in the queue and goes again; its admission
+            # wait then includes the outage and its service time is the last attempt's.
+            while True:
+                await gate.acquire(weight)
+                failed = None
                 try:
-                    reply = await self.bound[i].ainvoke(messages, **kwargs)
-                except Exception as exc:
-                    self.errors[type(exc).__name__] += 1
-                    raise
+                    got = time.perf_counter()
+                    if states is not None:
+                        states.enter(thread_id, MODEL)
+                    self.in_flight += 1
+                    self.in_flight_max = max(self.in_flight_max, self.in_flight)
+                    try:
+                        reply = await self.bound[i].ainvoke(messages, **kwargs)
+                    except Exception as exc:
+                        self.errors[type(exc).__name__] += 1
+                        if self.recovery is None or not transient(exc):
+                            raise
+                        failed = exc
+                    finally:
+                        self.in_flight -= 1
+                    done = time.perf_counter()
                 finally:
-                    self.in_flight -= 1
-                done = time.perf_counter()
-            finally:
-                gate.release(weight)
+                    gate.release(weight)
+                if failed is None:
+                    break
+                if states is not None:
+                    states.enter(thread_id, MODEL_QUEUE)
+                if not await self.recovery.wait(i):
+                    raise failed
+                self._rebuild(i)
+                self.retried += 1
         finally:
             if states is not None:
                 states.enter(thread_id, HOST)
@@ -420,6 +569,8 @@ class Fleet:
             "replies_final": self.replies_final,
             "deviations": dict(self.deviations),
             "errors": dict(self.errors),
+            "retried_calls": self.retried,
+            "recovery": self.recovery.metrics() if self.recovery is not None else None,
             **({"thinking": self.think_metrics()} if self.think_on else {}),
         }
 
@@ -509,29 +660,33 @@ def reasoning_chat_openai():
     return ReasoningChatOpenAI
 
 
+def openai_model(cfg: ModelConfig, url: str, api_key: str | None = None, tokenizer=None):
+    """A `ChatOpenAI` on one vLLM server, with G0's settings: temperature 0, thinking off (the model's
+    `thinking_off` switch). It counts the thinking tokens of the calls with a budget
+    (`reasoning_chat_openai`), with `tokenizer` if given; the fleet builds it again, with the same
+    tokenizer, when the server's URL or key changes (`Recovery`)."""
+    m = reasoning_chat_openai()(
+        model=cfg.name,
+        base_url=url.rstrip("/") + "/v1",
+        api_key=(api_key if api_key is not None else cfg.api_key) or "EMPTY",
+        temperature=0,
+        max_tokens=cfg.max_tokens,
+        timeout=cfg.timeout_s,
+        max_retries=2,
+        extra_body={"chat_template_kwargs": dict(cfg.thinking_off)} if cfg.thinking_off else None,
+        tokenizer_path=cfg.tokenizer,
+    )
+    if tokenizer is not None:
+        m._tokenizer = tokenizer
+    return m
+
+
 def openai_models(cfg: ModelConfig) -> list:
-    """A `ChatOpenAI` per vLLM server, with G0's settings: temperature 0, thinking off (the model's
-    `thinking_off` switch). The calls with a thinking budget turn thinking on (`openai_think_kwargs`)."""
-    cls = reasoning_chat_openai()
-    models = [
-        cls(
-            model=cfg.name,
-            base_url=url.rstrip("/") + "/v1",
-            api_key=cfg.api_key or "EMPTY",
-            temperature=0,
-            max_tokens=cfg.max_tokens,
-            timeout=cfg.timeout_s,
-            max_retries=2,
-            extra_body={"chat_template_kwargs": dict(cfg.thinking_off)} if cfg.thinking_off else None,
-            tokenizer_path=cfg.tokenizer,
-        )
-        for url in cfg.endpoints
-    ]
-    if cfg.tokenizer:  # once, at start-up: loading it in a reply held an agent process's loop for 6.7 s
-        tokenizer = load_tokenizer(cfg.tokenizer)
-        for m in models:
-            m._tokenizer = tokenizer
-    return models
+    """A `ChatOpenAI` per vLLM server. The calls with a thinking budget turn thinking on
+    (`openai_think_kwargs`). The tokenizer is loaded once, at start-up: loading it in a reply held an
+    agent process's loop for 6.7 s."""
+    tokenizer = load_tokenizer(cfg.tokenizer) if cfg.tokenizer else None
+    return [openai_model(cfg, url, tokenizer=tokenizer) for url in cfg.endpoints]
 
 
 def openai_think_kwargs(cfg: ModelConfig):
@@ -550,9 +705,13 @@ def openai_think_kwargs(cfg: ModelConfig):
 
 def make_fleet(cfg: ModelConfig, states: AgentStates | None, bench: Any = None, share: float = 1.0) -> Fleet:
     """The fleet of one agent process, which gets `share` of each replica's caps."""
+    recovery = None
     if cfg.kind == "openai":
         models = openai_models(cfg)
         think, counted = openai_think_kwargs(cfg), ("tokenizer" if cfg.tokenizer else "characters")
+        if cfg.outage_s > 0:
+            tokenizer = models[0]._tokenizer if models else None  # loaded once by `openai_models`
+            recovery = Recovery(cfg, build=lambda url, key: openai_model(cfg, url, key, tokenizer=tokenizer))
     elif cfg.kind == "stub":
         from rascal.workflow.stub import WorkflowStub
 
@@ -573,6 +732,7 @@ def make_fleet(cfg: ModelConfig, states: AgentStates | None, bench: Any = None, 
         cap_tokens=cap_tokens,
         reply_reserve=cfg.reply_reserve_tokens,
         think_kwargs=think,
+        recovery=recovery,
     )
     fleet.thinking_counted = counted
     return fleet

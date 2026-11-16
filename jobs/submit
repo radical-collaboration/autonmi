@@ -8,9 +8,11 @@
 #   jobs/submit bench    RUN_DIR [sbatch options] -- [benchmark options]            the MCP lookup benchmark
 #
 # One model job can serve several campaigns: it ends when FLEET_DIR/stop appears, which a campaign
-# writes only when given `--stop-file FLEET_DIR/stop`, or at its time limit.
+# writes only when given `--stop-file FLEET_DIR/stop`, or at its time limit. It is requeueable, with
+# its output appended across starts: if it is preempted, campaigns wait for it (`--model-outage`).
 #
-# Give the job's size and place as sbatch options (--cpus-per-task, --mem, --time, -w, -J, -d).
+# Give the job's size and place as sbatch options (--cpus-per-task, --mem, --time, -w, -J, -d, and
+# --reservation and --qos for a reserved node).
 set -euo pipefail
 RASCAL_REPO=$(cd "$(dirname "$0")/.." && pwd)
 export RASCAL_REPO
@@ -24,8 +26,8 @@ model)
 	mkdir -p "$fleet"
 	gres=(--gres="$SLURM_GPU_GRES")
 	for a in "$@"; do case $a in --gres*) gres=() ;; esac; done # a --gres among the options replaces the default
-	sbatch -A "$SLURM_ACCOUNT" -p "$SLURM_GPU_PARTITION" "${gres[@]}" -o "$fleet/model-%j.out" "$@" \
-		"$RASCAL_REPO/jobs/model.sh" "$fleet"
+	sbatch -A "$SLURM_ACCOUNT" -p "$SLURM_GPU_PARTITION" "${gres[@]}" --requeue --open-mode=append \
+		-o "$fleet/model-%j.out" "$@" "$RASCAL_REPO/jobs/model.sh" "$fleet"
 	;;
 campaign)
 	run=$(realpath -m "${1:?run directory}"); shift
