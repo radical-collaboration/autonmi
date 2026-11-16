@@ -127,8 +127,20 @@ def vllm_counters(url: str, key: str | None) -> dict:
     return out
 
 
+def _healthy(url: str) -> bool:
+    try:
+        http_get(url.rstrip("/") + "/health", timeout=5)
+        return True
+    except Exception:  # noqa: BLE001
+        return False
+
+
 async def wait_models(cfg: LaunchConfig) -> dict:
-    """The fleet's endpoints, ready: read from the GPU job's file, then each `/health` answers 200."""
+    """The fleet's endpoints, ready: read from the GPU job's file, then each `/health` answers 200.
+
+    The file is read again until all its servers answer, so a file left by an earlier model job, or
+    one rewritten by a job that was requeued while it started, does not hold the campaign up.
+    """
     model = cfg.model
     if model.kind != "openai":
         return {"kind": model.kind}
@@ -137,11 +149,14 @@ async def wait_models(cfg: LaunchConfig) -> dict:
         if not cfg.endpoints_file:
             raise ValueError("an openai fleet needs endpoints or an endpoints file")
         path = Path(cfg.endpoints_file)
-        while not (path.exists() and path.read_text().strip()):
+        while True:
+            urls = [line.strip() for line in path.read_text().splitlines() if line.strip()] if path.exists() else []
+            if urls and all([await asyncio.to_thread(_healthy, u) for u in urls]):
+                model.endpoints = urls
+                break
             if time.monotonic() > end:
-                raise TimeoutError(f"no endpoints file after {cfg.model_wait_s} s")
+                raise TimeoutError(f"no healthy servers in {path} after {cfg.model_wait_s} s (last read: {urls})")
             await asyncio.sleep(5)
-        model.endpoints = [line.strip() for line in path.read_text().splitlines() if line.strip()]
     if cfg.api_key_file:
         model.api_key = Path(cfg.api_key_file).read_text().strip()
     info = {}
@@ -623,6 +638,11 @@ def summarize(cfg, runtime, timeline, t_go, t_done, hosts, service, verification
             "model_service_s": percentiles(services),
             "prompt_tokens": int(_sum(fleets, "prompt_tokens")),
             "completion_tokens": int(_sum(fleets, "completion_tokens")),
+            # model servers that went away and came back: calls sent again, and the longest time an
+            # agent process saw replicas down (each process watches for itself). After a requeued
+            # model job, `vllm_counters_delta` and `characterization.vllm` are not valid.
+            "model_retried_calls": int(_sum(fleets, "retried_calls")),
+            "model_down_s_max": max((sum(f["recovery"]["down_s"]) for f in fleets if f.get("recovery")), default=0.0),
         },
         "timeline_s": {k: round(v - timeline["launch"], 2) for k, v in timeline.items()}
         | {

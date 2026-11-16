@@ -6,6 +6,12 @@ requests in flight under a second cap (spike part 2, G2). Each agent process get
 each replica's caps (`share`). Flowgentic counts agents queued for admission and in flight at a
 server in its agent states.
 
+A model server that goes away (it crashed and is restarting, or its job was preempted and
+requeued) is waited out by Flowgentic's `Recovery`: one watch per replica, while the calls wait for
+admission again. This module's `Recovery` is the check that watch runs: it rereads the model job's
+endpoints and key files, asks the server's `/health`, and builds a new model when a requeued job
+came back on another port or with another key.
+
 This module keeps what the characterization needs from each call (Flowgentic hands it a
 `CallRecord`): the wait for admission, the time at the server, the tokens, how many prompt tokens
 the server found in its prefix cache, the gap since the agent's previous call, and whether a
@@ -14,12 +20,22 @@ simulation ran in between; and the deviations from a parsed tool call.
 
 from __future__ import annotations
 
+import asyncio
+import urllib.request
 from array import array
 from collections import Counter
+from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
-from flowgentic.fleet import CallRecord, RequestAdmission, TokenAdmission
+from flowgentic.fleet import (
+    TRANSIENT,  # noqa: F401 - re-exported: the errors waited out
+    CallRecord,
+    RequestAdmission,
+    TokenAdmission,
+)
 from flowgentic.fleet import Fleet as FlowgenticFleet
+from flowgentic.fleet import Recovery as FlowgenticRecovery
 from langchain_core.messages import AIMessage, BaseMessage
 
 from rascal.config import ModelConfig
@@ -52,11 +68,21 @@ class Fleet:
         name: str = "",
         cap_tokens: int | None = None,
         reply_reserve: int = 64,
+        recovery: Recovery | None = None,
     ) -> None:
         if cap < 1:
             raise ValueError("the admission cap must be at least 1")
         admission = TokenAdmission(cap_tokens, cap) if cap_tokens else RequestAdmission(cap)
-        self.fleet = FlowgenticFleet(models, admission=admission, reply_reserve=reply_reserve)
+        self.recovery = recovery
+        if recovery is not None:
+            recovery.models = list(models)
+        self._models = list(models)
+        self.fleet = FlowgenticFleet(
+            models,
+            admission=admission,
+            reply_reserve=reply_reserve,
+            recovery=None if recovery is None else recovery.watch,
+        )
         self.fleet.add_listener(self._record)
         self.bound = self.fleet
         self.cap = cap
@@ -72,6 +98,11 @@ class Fleet:
     @property
     def replicas(self) -> int:
         return self.fleet.replicas
+
+    @property
+    def models(self) -> list:
+        """Each replica's model now: a requeued model job's replica gets a new one."""
+        return self.recovery.models if self.recovery is not None else self._models
 
     def bind_tools(self, tools: list) -> None:
         self.bound = self.fleet.bind_tools(tools)
@@ -146,6 +177,8 @@ class Fleet:
             "replies_final": s["replies_final"],
             "deviations": dict(self.deviations),
             "errors": s["errors"],
+            "retried_calls": s["retried_calls"],
+            "recovery": self.recovery.metrics() if self.recovery is not None else None,
         }
 
     def raw(self) -> dict:
@@ -154,29 +187,134 @@ class Fleet:
         return out
 
 
-def openai_models(cfg: ModelConfig) -> list:
-    """A `ChatOpenAI` per vLLM server, with G0's settings: temperature 0, thinking off."""
+def http_health(url: str, timeout: float = 5.0) -> bool:
+    """vLLM's `/health` answers 200 once the server serves, without the API key."""
+    try:
+        with urllib.request.urlopen(url.rstrip("/") + "/health", timeout=timeout) as r:
+            return r.status == 200
+    except Exception:  # noqa: BLE001 - down, refused, timed out: not healthy
+        return False
+
+
+class Recovery:
+    """The check behind Flowgentic's recovery: is replica `i`'s server back, and on which URL and key?
+
+    Flowgentic waits out a replica whose calls failed with a transient error (`TRANSIENT`: a
+    connection error, a timeout, a 5xx, a 401 after a new key), for at most `cfg.outage_s`, with
+    one watch per replica that calls `check` every `poll_s`. The check rereads the model job's
+    endpoints and key files and asks the server's `/health`: a server restarted in place comes back
+    at the same URL, while a model job that was preempted and requeued comes back on new ports with
+    a new key. When the URL or the key changed, `generation` counts up and `build` makes a new
+    model for the replica.
+    """
+
+    def __init__(
+        self,
+        cfg: ModelConfig,
+        build: Callable[[str, str], Any],
+        health: Callable[[str], bool] = http_health,
+        poll_s: float = 5.0,
+    ) -> None:
+        self.endpoints = list(cfg.endpoints)
+        self.api_key = cfg.api_key
+        self.endpoints_file = cfg.endpoints_file
+        self.api_key_file = cfg.api_key_file
+        self.outage_s = cfg.outage_s
+        self.build = build
+        self.health = health
+        self.generation = [0] * len(self.endpoints)
+        self.models: list = []  # each replica's model now; the fleet sets the first ones
+        self.watch = FlowgenticRecovery(self.check, outage_s=cfg.outage_s, poll_s=poll_s)
+
+    @property
+    def poll_s(self) -> float:
+        return self.watch.poll_s
+
+    @poll_s.setter
+    def poll_s(self, value: float) -> None:
+        self.watch.poll_s = value
+
+    def _reread(self) -> tuple[list[str], str] | None:
+        """The model job's endpoints and key now, or None while its files are missing or partial."""
+        endpoints, key = self.endpoints, self.api_key
+        try:
+            if self.endpoints_file:
+                endpoints = [u.strip() for u in Path(self.endpoints_file).read_text().splitlines() if u.strip()]
+            if self.api_key_file:
+                key = Path(self.api_key_file).read_text().strip()
+        except OSError:
+            return None
+        if len(endpoints) != len(self.endpoints) or not key:
+            return None  # a job still starting, or one with another number of servers
+        return endpoints, key
+
+    async def check(self, i: int):
+        """Replica `i`'s model once its server answers, a new one if its URL or key changed; else None."""
+        now = await asyncio.to_thread(self._reread)
+        if now is None or not await asyncio.to_thread(self.health, now[0][i]):
+            return None
+        endpoints, key = now
+        if endpoints[i] != self.endpoints[i] or key != self.api_key:
+            self.generation[i] += 1
+            self.endpoints, self.api_key = endpoints, key
+            self.models[i] = self.build(endpoints[i], key)
+        return self.models[i]
+
+    def _per_replica(self, counts) -> list:
+        return [counts.get(i, 0) for i in range(len(self.generation))]
+
+    @property
+    def outages(self) -> list[int]:
+        """Watches that saw the replica come back."""
+        return self._per_replica(self.watch.outages)
+
+    @property
+    def gave_up(self) -> list[int]:
+        """Watches that waited `outage_s` in vain."""
+        return self._per_replica(self.watch.gave_up)
+
+    @property
+    def down_s(self) -> list[float]:
+        return [round(s, 1) for s in self._per_replica(self.watch.down_s)]
+
+    def metrics(self) -> dict:
+        return {
+            "outage_s": self.outage_s,
+            "outages": self.outages,
+            "down_s": self.down_s,
+            "gave_up": self.gave_up,
+            "endpoint_changes": list(self.generation),
+        }
+
+
+def openai_model(cfg: ModelConfig, url: str, api_key: str | None = None):
+    """A `ChatOpenAI` on one vLLM server, with G0's settings: temperature 0, thinking off."""
     from langchain_openai import ChatOpenAI
 
-    return [
-        ChatOpenAI(
-            model=cfg.name,
-            base_url=url.rstrip("/") + "/v1",
-            api_key=cfg.api_key or "EMPTY",
-            temperature=0,
-            max_tokens=cfg.max_tokens,
-            timeout=cfg.timeout_s,
-            max_retries=2,
-            extra_body={"chat_template_kwargs": {"enable_thinking": False}},
-        )
-        for url in cfg.endpoints
-    ]
+    return ChatOpenAI(
+        model=cfg.name,
+        base_url=url.rstrip("/") + "/v1",
+        api_key=(api_key if api_key is not None else cfg.api_key) or "EMPTY",
+        temperature=0,
+        max_tokens=cfg.max_tokens,
+        timeout=cfg.timeout_s,
+        max_retries=2,
+        extra_body={"chat_template_kwargs": {"enable_thinking": False}},
+    )
+
+
+def openai_models(cfg: ModelConfig) -> list:
+    """A `ChatOpenAI` per vLLM server."""
+    return [openai_model(cfg, url) for url in cfg.endpoints]
 
 
 def make_fleet(cfg: ModelConfig, states: AgentStates | None, bench: Any = None, share: float = 1.0) -> Fleet:
     """The fleet of one agent process, which gets `share` of each replica's caps."""
+    recovery = None
     if cfg.kind == "openai":
         models = openai_models(cfg)
+        if cfg.outage_s > 0:
+            recovery = Recovery(cfg, build=lambda url, key: openai_model(cfg, url, key))
     elif cfg.kind == "stub":
         from rascal.workflow.stub import WorkflowStub
 
@@ -192,4 +330,5 @@ def make_fleet(cfg: ModelConfig, states: AgentStates | None, bench: Any = None, 
         name=cfg.name,
         cap_tokens=cap_tokens,
         reply_reserve=cfg.reply_reserve_tokens,
+        recovery=recovery,
     )
