@@ -131,7 +131,9 @@ summary records prompt and completion tokens per call, and the notes per decisio
 
 A model larger than one GPU runs with tensor parallelism: `RASCAL_TP=k jobs/submit model ...`
 starts one vLLM server per k GPUs of the job (`--tensor-parallel-size k`), and the fleet sees one
-replica per group, with its admission caps.
+replica per group, with its admission caps. Where the GPUs' peer-to-peer transfers hang (CUDA can
+report peer access on hosts whose IOMMU then blocks it), the server stops at NCCL's start-up: set
+`NCCL_P2P_DISABLE=1` in the model job's environment, and NCCL goes through host memory.
 
 ## The system
 
