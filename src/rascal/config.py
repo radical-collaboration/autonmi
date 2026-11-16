@@ -232,3 +232,4 @@ class HostConfig:
     gc_threshold: int = 100_000
     raw_dir: str | None = None
     cap_share: float = 1.0  # this process's share of each replica's admission caps
+    keep_conversations: int = 0  # agents with an index below this write their conversation to raw_dir

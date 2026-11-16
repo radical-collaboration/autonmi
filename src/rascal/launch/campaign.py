@@ -60,6 +60,7 @@ class LaunchConfig:
     replica_rate: float | None = None  # model calls/s one replica serves (G2), for the model's lower bound
     vllm_interval_s: float = 2.0  # how often the model servers' counters are read
     step_s: float = 5.0  # bins of the time series in the summary
+    keep_conversations: int = 0  # agents 0..k-1 write their conversations to raw/ (for `rascal.launch.rate`)
 
 
 class ComponentFailed(RuntimeError):
@@ -330,6 +331,7 @@ async def run(cfg: LaunchConfig) -> dict:
                     index=i, first=first, count=count, bench=bench, model=model, store_spec=store_spec,
                     compute=runtime.compute, workers=cfg.workers, start_batch=cfg.start_batch,
                     start_interval_s=cfg.start_interval_s, raw_dir=str(raw_dir), cap_share=1.0 / p,
+                    keep_conversations=cfg.keep_conversations,
                 )
             )  # fmt: skip
             first += count

@@ -28,7 +28,7 @@ from collections import Counter, defaultdict
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
-from langchain_core.messages import HumanMessage, SystemMessage
+from langchain_core.messages import HumanMessage, SystemMessage, messages_to_dict
 
 from rascal.config import HostConfig
 from rascal.fleet import make_fleet
@@ -80,6 +80,7 @@ class AgentHost:
         self.started = 0
         self.problems: list[str] = []
         self.errors: Counter[str] = Counter()
+        self.conversations: dict[str, list] = {}  # the agents below `keep_conversations`, when they end
 
     async def start(self) -> None:
         t0 = time.perf_counter()
@@ -127,6 +128,8 @@ class AgentHost:
                     inp = {"messages": [HumanMessage(NUDGE)]}
                     continue
                 rec.finished = rec.report is not None
+                if physics.index_of(cid) < self.cfg.keep_conversations:
+                    self.conversations[cid] = messages_to_dict(out["messages"])
                 break
         except Exception as exc:  # noqa: BLE001 - one agent's failure must not stop the others
             rec.error = f"{type(exc).__name__}: {exc}"[:500]
@@ -308,6 +311,9 @@ class AgentHost:
         (d / f"states-{self.cfg.index}.json").write_text(json.dumps(self.states.series_dict()))
         (d / f"fleet-{self.cfg.index}.json").write_text(json.dumps(self.fleet.raw()))
         (d / f"compute-{self.cfg.index}.json").write_text(json.dumps(self.compute.raw()))
+        if self.conversations:
+            with open(d / f"conversations-{self.cfg.index}.jsonl", "w") as f:
+                f.writelines(json.dumps({"cid": c, "messages": m}) + "\n" for c, m in self.conversations.items())
 
 
 def host_main(cfg: HostConfig, req_q, reply_q, ctrl_q, go_q) -> None:

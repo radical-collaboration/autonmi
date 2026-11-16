@@ -160,6 +160,10 @@ def parse(argv: list[str] | None = None) -> LaunchConfig:
     p.add_argument("--runs-dir", default=None)
     p.add_argument("--run-id", default=None)
     p.add_argument("--label", default="")
+    p.add_argument(
+        "--keep-conversations", type=int, default=0,
+        help="agents 0 to k-1 write their conversations to raw/, for the rate probe (rascal.launch.rate)",
+    )  # fmt: skip
     a = p.parse_args(argv)
     bench = Benchmark(
         agents=a.agents, seed=a.seed, max_sims=a.max_sims, sims_per_agent=a.sims_per_agent, lookup_calls=a.lookup_calls,
@@ -189,6 +193,7 @@ def parse(argv: list[str] | None = None) -> LaunchConfig:
         start_interval_s=a.start_interval, endpoints_file=a.endpoints_file, api_key_file=a.api_key_file,
         stop_file=a.stop_file, gpu_log=a.gpu_log, model_wait_s=a.model_wait, timeout_s=a.timeout, label=a.label,
         replica_rate=a.replica_rate, vllm_interval_s=a.vllm_interval, step_s=a.step,
+        keep_conversations=a.keep_conversations,
     )  # fmt: skip
 
 
