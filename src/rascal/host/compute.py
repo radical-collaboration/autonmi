@@ -57,9 +57,13 @@ async def make_session(kind: str, workers: int | None):
     from rhapsody import Session
 
     if kind == "native":
+        from dragon.native.machine import current as current_node
         from rhapsody.backends import DragonNativeExecutionBackend
 
-        backend = await DragonNativeExecutionBackend(workers_per_node=workers)
+        # The pool stays on this agent process's node: in a runtime of several nodes, each node's
+        # agent processes run their simulations on that node's workers.
+        here = current_node().hostname
+        backend = await DragonNativeExecutionBackend(workers_per_node=workers, hosts=[here])
     elif kind == "local":
         from concurrent.futures import ThreadPoolExecutor
 

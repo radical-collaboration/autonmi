@@ -165,6 +165,23 @@ the campaign rereads from `FLEET/endpoints`. The summary counts the calls sent a
 long campaigns a `--timeout` (default 7,200 s) beyond their expected time: past it the run fails
 without a summary.
 
+**A campaign across nodes** runs under one Dragon runtime that spans the job's nodes. Give the job
+`-N` nodes with `--exclusive --ntasks-per-node=1`, and set `RASCAL_DRAGON_ARGS` in `jobs/local.env`
+to the cluster's Dragon transport and network (see `jobs/local.env.example`). Then:
+
+- RaDEX's dictionary has `--managers` managers on every node;
+- the MCP servers and the tool services stay on the first node;
+- the agent processes are spread over the nodes in contiguous blocks, `--processes` in all, and each
+  runs its simulations on `--workers` workers of its own node. RHAPSODY's native backend keeps each
+  pool on its node (its `hosts` argument), so give each agent process its node's share of cores.
+
+```bash
+jobs/submit campaign RUN FLEET -N 2 --exclusive --ntasks-per-node=1 --mem=<node memory> --time=01:00:00 -- \
+    --agents 10000 --processes 4 --workers 44 --model openai --stop-file FLEET/stop
+```
+
+The summary records the nodes (`nodes`, and `node` on each of `hosts`).
+
 Cluster names, paths and logs stay out of this repository: they belong in `jobs/local.env` and in
 the run directories.
 

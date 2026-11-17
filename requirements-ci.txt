@@ -6,7 +6,7 @@ langchain-core==1.7.0
 langchain-openai==1.7.3
 mcp==2.3.0
 mcp-types==2.3.0
-# RHAPSODY at rhapsody#121's head: the native Dragon backend, with its shutdown and watcher fixes
+# RHAPSODY: rhapsody#121 with hosts= for the native backend (MTU-119)
 rhapsody-py @ git+https://github.com/radical-cybertools/rhapsody@2523ead4a182987b7094b4c6584b57f80d7de6fc
 # Flowgentic's agents-at-scale layer: main by commit, until 0.5.0 is tagged
 flowgentic[langgraph,rhapsody,mcp] @ git+https://github.com/stride-research/flowgentic@bc90bf9e8e8b5086b9dbb94a8dc32360d698a779

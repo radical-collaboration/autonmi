@@ -4,6 +4,11 @@ Order: the store (RaDEX on a Dragon dictionary), the MCP reference-data servers,
 the model fleet (checked, not started: vLLM runs as a separate GPU job reached over HTTP), then the
 agent processes. Each component reports ready before the next starts. The agents start together on
 one signal; the campaign's wall time runs from that signal to the last agent process's report.
+
+Placement, when the runtime spans several nodes: the MCP servers, the tool services and the shared
+queues stay on the launcher's node (the services reach the servers on 127.0.0.1); the agent
+processes are spread over the nodes in contiguous blocks (`assign_hosts`), each with its reply queue
+on its node, and each runs its simulations on its own node's workers.
 """
 
 from __future__ import annotations
@@ -21,7 +26,7 @@ from pathlib import Path
 from rascal.config import Benchmark, HostConfig, ModelConfig
 from rascal.host.agent_host import host_main
 from rascal.launch import characterize as ch
-from rascal.launch.runtime import DragonRuntime, LocalRuntime
+from rascal.launch.runtime import DragonRuntime, LocalRuntime, assign_hosts
 from rascal.launch.verify import rank, read_reports, verify
 from rascal.store import open_store
 from rascal.telemetry import CATEGORY, STATE_NAMES, percentiles
@@ -294,10 +299,12 @@ async def run(cfg: LaunchConfig) -> dict:
 
         # 3. the tool services, each for a share of the agent processes, each with clients on every server
         services = max(1, min(cfg.toolservices, p))
-        req_qs = [runtime.queue(8192) for _ in range(services)]
-        reply_qs = [runtime.queue(4096) for _ in range(p)]
-        ctrl_q = runtime.queue(256)
-        go_q = runtime.queue(p + 1)
+        head = runtime.head
+        placed = assign_hosts(p, runtime.nodes)  # each agent process's node
+        req_qs = [runtime.queue(8192, host=head) for _ in range(services)]
+        reply_qs = [runtime.queue(4096, host=placed[i]) for i in range(p)]
+        ctrl_q = runtime.queue(256, host=head)
+        go_q = runtime.queue(p + 1, host=head)
         control = Control(ctrl_q)
         for k in range(services):
             turn = k % len(mcp_urls)
@@ -308,7 +315,7 @@ async def run(cfg: LaunchConfig) -> dict:
                 "per_client": cfg.mcp_per_client,
                 "times_path": str(raw_dir / f"toolservice-{k}-times.npy"),
             }
-            runtime.start(service_main, (svc_cfg, req_qs[k], reply_qs, ctrl_q), f"toolservice-{k}")
+            runtime.start(service_main, (svc_cfg, req_qs[k], reply_qs, ctrl_q), f"toolservice-{k}", host=head)
         await control.expect("service-ready", services, 120.0)
         timeline["service_ready"] = time.time()
         print(f"[launch] {services} tool service(s) ready", flush=True)
@@ -335,10 +342,14 @@ async def run(cfg: LaunchConfig) -> dict:
             first += count
         for h in hosts:
             req_q = req_qs[h.index % services]
-            runtime.start(host_main, (h, req_q, reply_qs[h.index], ctrl_q, go_q), f"agent-host-{h.index}")
+            runtime.start(
+                host_main, (h, req_q, reply_qs[h.index], ctrl_q, go_q), f"agent-host-{h.index}", host=placed[h.index]
+            )
         ready = await control.expect("host-ready", p, 900.0)
         timeline["hosts_ready"] = time.time()
-        print(f"[launch] {p} agent processes ready: {[m[2] for m in ready]}", flush=True)
+        per_node = {node: placed.count(node) for node in runtime.nodes}
+        print(f"[launch] {p} agent processes ready on {len(runtime.nodes)} node(s) {per_node}: "
+              f"{[m[2] for m in ready]}", flush=True)  # fmt: skip
 
         # 6. the campaign, with the model servers' counters sampled throughout
         if model.kind == "openai":
@@ -351,6 +362,8 @@ async def run(cfg: LaunchConfig) -> dict:
         done = await control.expect("host-done", p, cfg.timeout_s)
         t_done = time.time()
         host_metrics = sorted((m[2] for m in done), key=lambda m: m["index"])
+        for m in host_metrics:
+            m["node"] = placed[m["index"]]
         print(f"[launch] all agents done in {t_done - t_go:.1f} s", flush=True)
 
         # 7. stop the tool service, read the counters, verify and rank
@@ -695,5 +708,6 @@ def summarize(cfg, runtime, timeline, t_go, t_done, hosts, service, verification
         "dictionary": dict_stats,
         "hosts": hosts,
         "versions": versions(),
-        "node": socket.gethostname(),
+        "node": socket.gethostname(),  # the launcher's
+        "nodes": runtime.nodes,
     }
