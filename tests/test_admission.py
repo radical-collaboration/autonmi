@@ -205,3 +205,62 @@ def test_bad_settings_are_refused(bad):
     kw = {"tokens": None, "requests": 1, "resident_tokens": 1_000, "keep_s": 30.0} | bad
     with pytest.raises(ValueError):
         CacheGate(**kw)
+
+
+def test_residents_that_outgrow_the_budget_demote_the_newest():
+    """At a campaign's start every first call is small, so many agents become resident; as their
+    contexts grow, the newest residents not in flight are demoted until the rest fit."""
+
+    async def go():
+        gate = CacheGate(tokens=None, requests=8, resident_tokens=1_000, keep_s=30.0, clock=Clock())
+        log: list[str] = []
+        for a in "ABC":
+            await ask(gate, a, 300, log)  # 900: all three fit
+            release(gate, a, 300)
+        await ask(gate, "A", 500, log)  # 1,100: C, the newest, is demoted
+        s = gate.stats()
+        assert s["demoted"] == 1 and s["residents"] == 2 and s["resident_tokens"] == 800
+        c = asyncio.create_task(ask(gate, "C", 300, log))  # C is a newcomer again: no room
+        await settle()
+        assert log == ["A", "B", "C", "A"]
+        await ask(gate, "B", 400, log)  # B is still resident: 900 fits
+        assert log == ["A", "B", "C", "A", "B"]
+        release(gate, "B", 400)
+        gate.forget("B")
+        await settle()
+        assert log == ["A", "B", "C", "A", "B", "C"]  # 500 + 300 fits
+        release(gate, "A", 500)
+        release(gate, "C", 300)
+        await c
+
+    asyncio.run(go())
+
+
+def test_a_demoted_residents_waiting_call_goes_first_among_newcomers():
+    async def go():
+        gate = CacheGate(tokens=None, requests=1, resident_tokens=1_000, keep_s=30.0, clock=Clock())
+        log: list[str] = []
+        for a in "AB":
+            await ask(gate, a, 300, log)
+            release(gate, a, 300)
+        await ask(gate, "C", 300, log)  # in flight
+        b = asyncio.create_task(ask(gate, "B", 300, log))  # waits among the residents
+        d = asyncio.create_task(ask(gate, "D", 100, log))  # a newcomer, held: 1,000 is full
+        await settle()
+        a = asyncio.create_task(ask(gate, "A", 500, log))  # 1,100: B, newest not in flight, is demoted
+        await settle()
+        assert gate.stats()["demoted"] == 1
+        release(gate, "C", 300)  # A goes first: a resident
+        await settle()
+        assert log == ["A", "B", "C", "A"]
+        release(gate, "A", 500)
+        gate.forget("C")
+        await settle()
+        assert log == ["A", "B", "C", "A", "B"]  # B ahead of D, which asked first
+        release(gate, "B", 300)
+        await settle()
+        assert log == ["A", "B", "C", "A", "B", "D"]
+        release(gate, "D", 100)
+        await asyncio.gather(a, b, d)
+
+    asyncio.run(go())

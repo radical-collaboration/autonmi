@@ -16,6 +16,10 @@ recomputes it. With long contexts that recompute is most of the GPU's work.
   contexts and its own fit `resident_tokens`, a budget below the server's KV cache. A resident
   that has been away (no call waiting or in flight) for `keep_s` seconds gives up its place to
   make room; so does an agent that ended (`forget`).
+- **Growth.** Contexts grow with every call, so the residents can outgrow the budget (at a
+  campaign's start, every agent's first call is small). Then the newest residents not in flight
+  are demoted, last in first out, until the rest fit: a demoted agent's waiting call goes to the
+  front of the newcomers' queue.
 - **The shared prefix.** With `shared_tokens` S known (the system prompt and tools, which the
   server caches once for all agents), each request counts its tokens less S against the token cap
   and the budget. A request releases what it took, so S can be learned during a run.
@@ -69,13 +73,19 @@ def current_call() -> Call | None:
 
 
 class _Resident:
-    __slots__ = ("busy", "done", "last", "size")
+    __slots__ = ("done", "entry", "flying", "last", "seq", "size")
 
-    def __init__(self, size: int, now: float) -> None:
+    def __init__(self, size: int, now: float, seq: int) -> None:
         self.size = size
         self.last = now
-        self.busy = 0  # calls waiting or in flight
+        self.seq = seq  # order of admission into the working set
+        self.flying = 0  # calls in flight
+        self.entry: tuple | None = None  # its call waiting in the residents' queue
         self.done = False  # the agent ended: drop when no call is left
+
+    @property
+    def busy(self) -> bool:
+        return bool(self.flying) or self.entry is not None
 
 
 class CacheGate:
@@ -107,6 +117,7 @@ class CacheGate:
         self._new: deque[tuple[int, asyncio.Future, Call | None]] = deque()  # the others'
         self._res: OrderedDict[str, _Resident] = OrderedDict()  # least recently active first
         self.res_tokens = 0
+        self._seq = 0
         self._timer: asyncio.TimerHandle | None = None
         # counters
         self.admitted = 0
@@ -119,6 +130,7 @@ class CacheGate:
         self.res_tokens_max = 0
         self.dropped_away = 0
         self.dropped_done = 0
+        self.demoted = 0
         self.blocked_s = 0.0  # some call waited
         self.held_s = 0.0  # a newcomer waited for room in the budget
         self._blocked_since: float | None = None
@@ -150,9 +162,23 @@ class CacheGate:
         r.size = n
         self.res_tokens_max = max(self.res_tokens_max, self.res_tokens)
 
-    def _drop(self, agent: str) -> None:
+    def _drop(self, agent: str) -> _Resident:
         r = self._res.pop(agent)
         self.res_tokens -= r.size
+        return r
+
+    def _shrink(self) -> None:
+        """Demote the newest residents not in flight while the residents outgrow the budget."""
+        while self.res_tokens > self.resident_budget:
+            idle = [(r.seq, a) for a, r in self._res.items() if not r.flying]
+            if not idle:
+                return
+            r = self._drop(max(idle)[1])
+            self.demoted += 1
+            if r.entry is not None:  # its waiting call goes first among the newcomers
+                with contextlib.suppress(ValueError):
+                    self._hot.remove(r.entry)
+                    self._new.appendleft(r.entry)
 
     def _room(self, n: int, now: float) -> bool:
         """Whether a newcomer of `n` tokens fits the budget, after dropping residents that left."""
@@ -175,13 +201,16 @@ class CacheGate:
     async def acquire(self, n: int) -> None:
         """Wait until a request of `n` tokens is admitted."""
         call = _CALL.get()
+        agent = call.agent if call is not None else None
         own = self._own(n)
-        r = self._res.get(call.agent) if call is not None and call.agent is not None else None
+        r = self._res.get(agent) if agent is not None else None
         now = self.clock()
         if r is not None:
-            r.busy += 1
-            self._res.move_to_end(call.agent)
+            self._res.move_to_end(agent)
             self._resize(r, own)
+            self._shrink()  # its context grew: it may be demoted itself
+            r = self._res.get(agent)
+        if r is not None:
             if not self._hot and self._fits(own):
                 self._admit(own, call, resident=True)
                 return
@@ -196,6 +225,8 @@ class CacheGate:
             self._blocked_since = now
         entry = (own, future, call)
         queue.append(entry)
+        if r is not None:
+            r.entry = entry
         self.queued += 1
         self._wake()  # a newcomer held by the budget sets the timer for the next resident to leave
         try:
@@ -204,26 +235,31 @@ class CacheGate:
             if future.done() and not future.cancelled():
                 self.release(n)  # admitted, then cancelled before it ran
             else:
-                with contextlib.suppress(ValueError):
-                    queue.remove(entry)
-                if r is not None:
-                    r.busy -= 1
+                for q in (self._hot, self._new):  # a demotion may have moved it
+                    with contextlib.suppress(ValueError):
+                        q.remove(entry)
+                r = self._res.get(agent) if agent is not None else None
+                if r is not None and r.entry is entry:
+                    r.entry = None
                 self._wake()
             raise
 
     def _admit(self, own: int, call: Call | None, resident: bool) -> None:
         self._take(own, call)
+        agent = call.agent if call is not None else None
         if resident:
             self.admitted_resident += 1
-            if call is not None:
-                call.resident = True
+            call.resident = True
+            r = self._res.get(agent)
+            if r is not None:
+                r.entry = None
+                r.flying += 1
             return
         self.admitted_new += 1
-        if call is not None and call.agent is not None:
-            r = self._res.get(call.agent)
-            if r is None:
-                r = self._res[call.agent] = _Resident(0, self.clock())
-            r.busy += 1
+        if agent is not None:
+            self._seq += 1
+            r = self._res[agent] = _Resident(0, self.clock(), self._seq)
+            r.flying = 1
             self._resize(r, own)
             self.residents_max = max(self.residents_max, len(self._res))
 
@@ -235,8 +271,8 @@ class CacheGate:
         self.requests -= 1
         if call is not None and call.agent is not None:
             r = self._res.get(call.agent)
-            if r is not None:
-                r.busy -= 1
+            if r is not None and r.flying:
+                r.flying -= 1
                 r.last = self.clock()
                 self._res.move_to_end(call.agent)
                 if r.done and not r.busy:
@@ -324,6 +360,7 @@ class CacheGate:
             "resident_tokens_max": self.res_tokens_max,
             "dropped_away": self.dropped_away,
             "dropped_done": self.dropped_done,
+            "demoted": self.demoted,
             "blocked_s": round(blocked, 3),
             "newcomers_held_s": round(held, 3),
         }
