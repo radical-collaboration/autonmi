@@ -87,6 +87,22 @@ def parse(argv: list[str] | None = None) -> LaunchConfig:
         "--cap", type=int, default=m.cap_per_replica,
         help="admission cap per model replica, in requests in flight, across all agent processes",
     )  # fmt: skip
+    p.add_argument(
+        "--admission", choices=["fcfs", "cache"], default=m.admission,
+        help="admission order per replica: first come first served, or residents first, keeping their contexts cached",
+    )  # fmt: skip
+    p.add_argument(
+        "--resident-tokens", type=int, default=m.resident_tokens_per_replica,
+        help="with --admission cache: the budget of the residents' contexts per replica, below the KV cache (tokens)",
+    )  # fmt: skip
+    p.add_argument(
+        "--keep-s", type=float, default=m.keep_s,
+        help="with --admission cache: seconds a resident may be away before it gives up its place",
+    )  # fmt: skip
+    p.add_argument(
+        "--own-tokens", action="store_true",
+        help="with --admission cache: learn the prefix all agents share and count only each request's own tokens",
+    )  # fmt: skip
     p.add_argument("--reply-reserve", type=int, default=m.reply_reserve_tokens, help="tokens counted for each reply")
     p.add_argument(
         "--replica-rate",
@@ -164,6 +180,7 @@ def parse(argv: list[str] | None = None) -> LaunchConfig:
     model = ModelConfig(
         kind=a.model, endpoints=[u for u in a.endpoints.split(",") if u], name=a.model_name,
         cap_tokens_per_replica=a.cap_tokens, cap_per_replica=a.cap, reply_reserve_tokens=a.reply_reserve,
+        admission=a.admission, resident_tokens_per_replica=a.resident_tokens, keep_s=a.keep_s, own_tokens=a.own_tokens,
         max_tokens=a.max_tokens, stub_replicas=a.stub_replicas, stub_latency_s=a.stub_latency,
         stub_kv_tokens=a.stub_kv_tokens, stub_tool_retries=a.stub_tool_retries, stub_decode_tps=a.stub_decode_rate,
         stub_think_median=a.stub_think_median, stub_think_sigma=a.stub_think_sigma,

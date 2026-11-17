@@ -261,7 +261,7 @@ def prefix_cache(calls: dict, cache_reported: int, slack: int = 2 * BLOCK) -> di
                     "context_kept_share": round(kept / len(idx), 4),
                 }
             )
-    return {
+    out = {
         "reported": True,
         "calls": n,
         "cached_share": round(sum(calls["cached"]) / p, 4) if p else None,
@@ -270,6 +270,15 @@ def prefix_cache(calls: dict, cache_reported: int, slack: int = 2 * BLOCK) -> di
         "after_other_tool": _group(calls, other, slack),
         "after_simulation_by_gap": by_gap,
     }
+    if len(calls.get("resident", ())) == n:  # the cache admission: residents' calls and newcomers'
+        res = [i for i in range(n) if calls["resident"][i]]
+        new = [i for i in range(n) if not calls["resident"][i]]
+        out["by_admission"] = {
+            name: (_group(calls, idx, slack) or {}) | {"wait_s_p50": _p50([calls["wait"][i] for i in idx])}
+            for name, idx in (("resident", res), ("newcomer", new))
+            if idx
+        }
+    return out
 
 
 def working_set(agents: int, replicas: int, calls: dict, kv_tokens: int | None, vllm: dict | None, wall: float) -> dict:

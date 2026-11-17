@@ -147,6 +147,7 @@ class AgentHost:
             print(f"host {self.cfg.index}: session close: {type(exc).__name__}: {exc}", flush=True)
 
     def _done(self, result, output) -> None:
+        self.fleet.agent_done(result.id)
         rec = self.records[result.id]
         rec.t_start, rec.t_end = result.t_start, result.t_end
         if result.status == "failed":

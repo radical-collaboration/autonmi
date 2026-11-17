@@ -6,6 +6,14 @@ requests in flight under a second cap (spike part 2, G2). Each agent process get
 each replica's caps (`share`). Flowgentic counts agents queued for admission and in flight at a
 server in its agent states.
 
+Admission order. By default Flowgentic's gates admit first come, first served. With
+`admission="cache"` (`ModelConfig.admission`) they keep a working set of agents per replica whose
+contexts stay in the server's prefix cache (`rascal.fleet.admission`): a resident agent's call goes
+first, and others become resident as the budget allows. The fleet tells the gate whose call it is,
+records per call whether it was a resident's, forgets an agent that ended (`agent_done`), and,
+with `own_tokens`, learns the prefix all agents share from the first calls' cached tokens, so that
+each request counts only its own tokens.
+
 A model server that goes away (it crashed and is restarting, or its job was preempted and
 requeued) is waited out by Flowgentic's `Recovery`: one watch per replica, while the calls wait for
 admission again. This module's `Recovery` is the check that watch runs: it rereads the model job's
@@ -53,6 +61,7 @@ from flowgentic.fleet import Recovery as FlowgenticRecovery
 from langchain_core.messages import AIMessage, BaseMessage
 
 from rascal.config import ModelConfig
+from rascal.fleet.admission import CacheAdmission, calling, current_call
 from rascal.telemetry import AgentStates, percentiles
 
 
@@ -81,11 +90,16 @@ CALL_FIELDS = (
     "t_end", "replica", "wait", "service", "prompt", "cached", "completion", "gap", "after_sim", "estimate", "prev_prompt",
 )  # fmt: skip
 THINK_FIELDS = ("budget", "thinking")
-_TYPES = {"replica": "h", "prompt": "l", "cached": "l", "completion": "l", "after_sim": "b", "estimate": "l", "prev_prompt": "l", "budget": "l", "thinking": "l"}  # fmt: skip
+# With the cache admission, also whether the call was admitted as a resident's.
+CACHE_FIELDS = ("resident",)
+SHARED_SAMPLES = 16  # first calls whose cached tokens give the shared prefix
+_TYPES = {"resident": "b", "replica": "h", "prompt": "l", "cached": "l", "completion": "l", "after_sim": "b", "estimate": "l", "prev_prompt": "l", "budget": "l", "thinking": "l"}  # fmt: skip
 
 
 class Fleet:
-    """`cap` and `cap_tokens` are this process's caps per replica (already its share)."""
+    """`cap` and `cap_tokens` are this process's caps per replica (already its share). `admission`
+    replaces them with another Flowgentic `Admission`, such as `CacheAdmission`; with
+    `learn_shared`, a `CacheAdmission` gets the shared prefix from the first calls."""
 
     def __init__(
         self,
@@ -97,10 +111,17 @@ class Fleet:
         reply_reserve: int = 64,
         think_kwargs=None,
         recovery: Recovery | None = None,
+        admission=None,
+        learn_shared: bool = False,
     ) -> None:
         if cap < 1:
             raise ValueError("the admission cap must be at least 1")
-        admission = TokenAdmission(cap_tokens, cap) if cap_tokens else RequestAdmission(cap)
+        if admission is None:
+            admission = TokenAdmission(cap_tokens, cap) if cap_tokens else RequestAdmission(cap)
+        self.admission = admission
+        self.cache = isinstance(admission, CacheAdmission)
+        self.learn_shared = learn_shared and self.cache
+        self._first_cached: list[int] = []
         self.recovery = recovery
         if recovery is not None:
             recovery.models = list(models)
@@ -122,7 +143,7 @@ class Fleet:
         self.services = array("d")
         self.deviations: Counter[str] = Counter()
         self.per_agent: dict[str, list] = {}  # thread id -> [calls, admission wait s, service s, thinking tokens]
-        self.rec = {f: array(_TYPES.get(f, "d")) for f in CALL_FIELDS}
+        self.rec = {f: array(_TYPES.get(f, "d")) for f in CALL_FIELDS + (CACHE_FIELDS if self.cache else ())}
         # the reasoning knob: what a call with a thinking budget sends (`budget -> kwargs`), and its record
         self.think_kwargs = think_kwargs or (lambda b: {"think_budget": b})
         self.think_on = False  # set by the first call that carries a budget
@@ -156,7 +177,13 @@ class Fleet:
         budget above 0 makes the call think within it: its settings go to the replica for this call
         only, and the budget is added to the call's admission estimate."""
         kwargs = self.think_kwargs(think_budget) if think_budget else {}
-        return await self.bound.ainvoke(thread_id, messages, reserve=think_budget or 0, meta=think_budget, **kwargs)
+        with calling(thread_id):  # whose call it is, for the cache admission's gate
+            return await self.bound.ainvoke(thread_id, messages, reserve=think_budget or 0, meta=think_budget, **kwargs)
+
+    def agent_done(self, thread_id: str) -> None:
+        """The agent ended: the cache admission gives its place to others."""
+        if self.cache:
+            self.admission.forget(thread_id)
 
     def _record(self, c: CallRecord, reply: AIMessage) -> None:
         rec = self.per_agent.get(c.agent_id)
@@ -179,6 +206,11 @@ class Fleet:
         r["after_sim"].append(c.after_tool == "simulate")
         r["estimate"].append(c.estimate)
         r["prev_prompt"].append(c.prev_prompt_tokens if c.prev_prompt_tokens is not None else -1)
+        if self.cache:
+            call = current_call()
+            r["resident"].append(bool(call is not None and call.resident))
+            if self.learn_shared and c.gap_s is None and c.cached_tokens:
+                self._learn_shared(c.cached_tokens)
         if getattr(reply, "invalid_tool_calls", None):
             self.deviations["invalid_tool_call"] += 1
         content = reply.content if isinstance(reply.content, str) else str(reply.content)
@@ -188,6 +220,15 @@ class Fleet:
             self.deviations["several_tool_calls"] += 1
         if c.meta is not None or self.think_on:  # `meta` is the call's thinking budget
             rec[3] += self._think(c.meta or 0, reply, c.reasoning_tokens or 0)
+
+    def _learn_shared(self, cached: int) -> None:
+        """The prefix every agent shares (the system prompt and the tools): the median of the cached
+        tokens of the first calls that found some, once `SHARED_SAMPLES` have."""
+        if len(self._first_cached) >= SHARED_SAMPLES:
+            return
+        self._first_cached.append(cached)
+        if len(self._first_cached) == SHARED_SAMPLES:
+            self.admission.set_shared(sorted(self._first_cached)[SHARED_SAMPLES // 2])
 
     def _think(self, budget: int, reply: AIMessage, thinking: int) -> int:
         """Record a knob call's budget and thinking tokens; returns the thinking tokens."""
@@ -224,6 +265,7 @@ class Fleet:
             "replicas": s["replicas"],
             "cap_per_replica": self.cap,
             "cap_tokens_per_replica": self.cap_tokens,
+            "admission": "cache" if self.cache else "fcfs",
             "reply_reserve_tokens": self.reply_reserve,
             "calls": s["calls"],
             "calls_per_replica": s["calls_per_replica"],
@@ -497,6 +539,16 @@ def make_fleet(cfg: ModelConfig, states: AgentStates | None, bench: Any = None, 
     else:
         raise ValueError(f"unknown model kind {cfg.kind!r}")
     cap_tokens = share_of(cfg.cap_tokens_per_replica, share) if cfg.cap_tokens_per_replica else None
+    admission = None
+    if cfg.admission == "cache":
+        admission = CacheAdmission(
+            cap_tokens,
+            share_of(cfg.cap_per_replica, share),
+            share_of(cfg.resident_tokens_per_replica, share),
+            keep_s=cfg.keep_s,
+        )
+    elif cfg.admission != "fcfs":
+        raise ValueError(f"unknown admission {cfg.admission!r}")
     fleet = Fleet(
         models,
         share_of(cfg.cap_per_replica, share),
@@ -506,6 +558,8 @@ def make_fleet(cfg: ModelConfig, states: AgentStates | None, bench: Any = None, 
         reply_reserve=cfg.reply_reserve_tokens,
         think_kwargs=think,
         recovery=recovery,
+        admission=admission,
+        learn_shared=cfg.own_tokens,
     )
     fleet.thinking_counted = counted
     return fleet

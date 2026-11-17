@@ -454,9 +454,9 @@ def lookup_record(raw_dir: Path, services: int, t_go: float, step: float) -> dic
 
 
 def load_calls(raw_dir: Path, processes: int) -> dict:
-    """Every model call's record (`rascal.fleet.CALL_FIELDS`, and `THINK_FIELDS` with the reasoning
-    knob), over the agent processes."""
-    from rascal.fleet import CALL_FIELDS, THINK_FIELDS
+    """Every model call's record (`rascal.fleet.CALL_FIELDS`, `THINK_FIELDS` with the reasoning
+    knob, `CACHE_FIELDS` with the cache admission), over the agent processes."""
+    from rascal.fleet import CACHE_FIELDS, CALL_FIELDS, THINK_FIELDS
 
     calls: dict[str, list] = {f: [] for f in CALL_FIELDS}
     for i in range(processes):
@@ -465,7 +465,7 @@ def load_calls(raw_dir: Path, processes: int) -> dict:
             d = json.loads(f.read_text())
             for k in CALL_FIELDS:
                 calls[k] += d.get(k, [])
-            for k in THINK_FIELDS:
+            for k in THINK_FIELDS + CACHE_FIELDS:
                 if k in d:
                     calls.setdefault(k, []).extend(d[k])
     return calls

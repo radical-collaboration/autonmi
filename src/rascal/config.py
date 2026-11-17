@@ -155,6 +155,16 @@ class ModelConfig:
     #   since decoding slows with the number of sequences (35 ms per token at 64, 191 ms at 250).
     cap_tokens_per_replica: int = 235_000
     cap_per_replica: int = 96
+    # The order of admission (`rascal.fleet.admission`): "fcfs", first come first served; "cache",
+    # a working set of agents per replica whose contexts stay in the prefix cache goes first. Its
+    # budget, in tokens of the residents' contexts per replica, stays below the server's KV cache
+    # (Qwen3-8B on a 96 GB GPU: 493,520 tokens); a resident away `keep_s` seconds gives up its
+    # place. With `own_tokens`, the prefix all agents share is learned from the first calls and
+    # counted once: each request counts only its own tokens against the token cap and the budget.
+    admission: str = "fcfs"
+    resident_tokens_per_replica: int = 400_000
+    keep_s: float = 30.0
+    own_tokens: bool = False
     reply_reserve_tokens: int = 64  # counted with each request's context, for its reply
     max_tokens: int = 512
     timeout_s: float = 600.0
