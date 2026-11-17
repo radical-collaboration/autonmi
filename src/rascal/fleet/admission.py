@@ -249,7 +249,8 @@ class CacheGate:
         agent = call.agent if call is not None else None
         if resident:
             self.admitted_resident += 1
-            call.resident = True
+            if call is not None:
+                call.resident = True
             r = self._res.get(agent)
             if r is not None:
                 r.entry = None
@@ -257,6 +258,8 @@ class CacheGate:
             return
         self.admitted_new += 1
         if agent is not None:
+            if agent in self._res:  # not expected: an agent makes one call at a time
+                self._drop(agent)
             self._seq += 1
             r = self._res[agent] = _Resident(0, self.clock(), self._seq)
             r.flying = 1
