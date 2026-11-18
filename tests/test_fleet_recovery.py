@@ -9,10 +9,12 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import openai
 import pytest
 from flowgentic import _agents
+from flowgentic.fleet import Fleet as FlowgenticFleet
+from flowgentic.fleet import Recovery as FlowgenticRecovery
 from langchain_core.messages import AIMessage, HumanMessage
 
 from rascal.config import ModelConfig
-from rascal.fleet import TRANSIENT, Fleet, Recovery, make_fleet
+from rascal.fleet import Fleet, Recovery, make_fleet
 from rascal.telemetry import HOST, AgentStates
 
 
@@ -46,21 +48,47 @@ def cfg_for(tmp_path=None, outage_s=5.0, url="http://a:1", key="k1") -> ModelCon
     return cfg
 
 
-def test_transient_names_are_the_openai_clients():
-    for name in TRANSIENT:
-        assert issubclass(getattr(openai, name), openai.OpenAIError)
+def waited_out(exc_cls: type) -> bool:
+    """Whether Flowgentic's fleet waits out a call that failed once with `exc_cls`."""
+    exc = exc_cls.__new__(exc_cls)  # the class's own __init__ wants a request or a response
+    exc.args = ("failed",)
+
+    class FailsOnce:
+        calls = 0
+
+        async def ainvoke(self, messages):
+            self.calls += 1
+            if self.calls == 1:
+                raise exc
+            return AIMessage("DONE")
+
+    model = FailsOnce()
+
+    async def back(i):
+        return model
+
+    fleet = FlowgenticFleet([model], recovery=FlowgenticRecovery(back, outage_s=5, poll_s=0.01))
+    try:
+        asyncio.run(fleet.ainvoke("mat-000001", [HumanMessage("hi")]))
+    except exc_cls:
+        return False
+    return True
 
 
-def test_which_errors_of_langchain_openai_are_transient():
+def test_the_openai_clients_server_errors_are_waited_out():
+    for name in ("APIConnectionError", "APITimeoutError", "InternalServerError", "AuthenticationError"):
+        assert waited_out(getattr(openai, name)), name
+    for name in ("BadRequestError", "NotFoundError"):
+        assert not waited_out(getattr(openai, name)), name
+
+
+def test_which_errors_of_langchain_openai_are_waited_out():
     from langchain_openai.chat_models import base
 
-    def matches(cls):
-        return any(c.__name__ in TRANSIENT for c in cls.__mro__)
-
     for name in ("OpenAIConnectionError", "OpenAITimeoutError", "OpenAIAPIError", "OpenAIAuthenticationError"):
-        assert matches(getattr(base, name)), name
+        assert waited_out(getattr(base, name)), name
     for name in ("OpenAIInvalidRequestError", "OpenAIContextOverflowError", "OpenAIModelNotFoundError"):
-        assert not matches(getattr(base, name)), name
+        assert not waited_out(getattr(base, name)), name
 
 
 def test_calls_wait_for_a_server_restarted_in_place():

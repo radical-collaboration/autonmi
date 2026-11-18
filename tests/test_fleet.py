@@ -6,7 +6,7 @@ import subprocess
 import sys
 
 from flowgentic import _agents
-from flowgentic.fleet import AgentAffinity, ReplicaLoad, stable_hash
+from flowgentic.fleet import AgentAffinity, ReplicaLoad
 from langchain_core.messages import AIMessage, HumanMessage
 
 from rascal.fleet import Fleet
@@ -25,7 +25,6 @@ def test_routing_is_stable_across_processes():
     )
     there = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True).stdout
     assert str(here) == there.strip()
-    assert stable_hash("x") == stable_hash("x")
 
 
 def test_routing_spreads_agents_over_replicas():
