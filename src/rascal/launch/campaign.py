@@ -57,6 +57,7 @@ class LaunchConfig:
     model_wait_s: float = 1800.0
     timeout_s: float = 7200.0
     label: str = ""
+    setting: str = ""  # the named setting the benchmark's parameters came from (rascal.config.SETTINGS)
     replica_rate: float | None = None  # model calls/s one replica serves (G2), for the model's lower bound
     vllm_interval_s: float = 2.0  # how often the model servers' counters are read
     step_s: float = 5.0  # bins of the time series in the summary
@@ -629,6 +630,7 @@ def summarize(cfg, runtime, timeline, t_go, t_done, hosts, service, verification
     return {
         "run_id": cfg.run_id,
         "label": cfg.label,
+        "setting": cfg.setting,
         "ok": all(checks.values()),
         "checks": checks,
         "verification": verification,

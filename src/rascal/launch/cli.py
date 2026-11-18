@@ -9,6 +9,10 @@ Under one Dragon runtime, with vLLM servers from a separate GPU job:
     dragon -s <path to this file> --runtime dragon --agents 1000 --processes 2 \\
         --model openai --endpoints-file RUN/endpoints --api-key-file RUN/api-key --stop-file RUN/stop
 
+A named setting gives several flags at once, and flags given with it override it
+(`rascal.config.SETTINGS`): `--setting fusion` is a placeholder for a fusion workflow, with fewer
+agents, simulations of 30 s to 5 min and the reasoning knob on.
+
 Writes `<runs>/<run id>/summary.json` and raw data under `<runs>/<run id>/raw/`. `<runs>` is
 `--runs-dir`, or `$RASCAL_RUNS`, or `./runs`. Exit status 0 when every check passes.
 """
@@ -23,13 +27,20 @@ import sys
 import time
 from pathlib import Path
 
-from rascal.config import Benchmark, ModelConfig
+from rascal.config import SETTINGS, Benchmark, ModelConfig
 from rascal.launch.campaign import LaunchConfig, run
+
+# The flags of the benchmark's parameters whose names differ from the parameters'.
+_FLAG_OF = {"sim_median_s": "sim_median", "sim_range_s": "sim_range", "sim_burn": "burn"}
 
 
 def parse(argv: list[str] | None = None) -> LaunchConfig:
     d = Benchmark()
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument(
+        "--setting", choices=sorted(SETTINGS), default=None,
+        help="a named setting of the benchmark's parameters (rascal.config.SETTINGS); flags given with it override it",
+    )  # fmt: skip
     p.add_argument("--runtime", choices=["local", "dragon"], default="local")
     p.add_argument("--agents", type=int, default=d.agents)
     p.add_argument("--processes", type=int, default=2)
@@ -152,6 +163,11 @@ def parse(argv: list[str] | None = None) -> LaunchConfig:
     p.add_argument("--runs-dir", default=None)
     p.add_argument("--run-id", default=None)
     p.add_argument("--label", default="")
+    setting = p.parse_known_args(argv)[0].setting
+    if setting is not None:
+        p.set_defaults(
+            **{_FLAG_OF.get(k, k): list(v) if isinstance(v, tuple) else v for k, v in SETTINGS[setting].items()}
+        )
     a = p.parse_args(argv)
     bench = Benchmark(
         agents=a.agents, seed=a.seed, max_sims=a.max_sims, sims_per_agent=a.sims_per_agent, lookup_calls=a.lookup_calls,
@@ -179,6 +195,7 @@ def parse(argv: list[str] | None = None) -> LaunchConfig:
         mcp_per_client=a.mcp_per_client, start_batch=a.start_batch,
         start_interval_s=a.start_interval, endpoints_file=a.endpoints_file, api_key_file=a.api_key_file,
         stop_file=a.stop_file, gpu_log=a.gpu_log, model_wait_s=a.model_wait, timeout_s=a.timeout, label=a.label,
+        setting=a.setting or "",
         replica_rate=a.replica_rate, vllm_interval_s=a.vllm_interval, step_s=a.step,
     )  # fmt: skip
 

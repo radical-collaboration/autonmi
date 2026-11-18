@@ -105,6 +105,57 @@ thinks min(budget, a natural length), a seeded lognormal like Qwen3-8B's on this
 at `--stub-decode-rate` tokens per second. The summary's
 `results.thinking` has the decision calls, the thinking tokens and whether the budget held.
 
+### A fusion-shaped setting (a placeholder)
+
+`--setting fusion` stands in for a fusion workflow until that workflow is described: its codes,
+how long they run, what an agent decides, and what counts as success. It is the default workflow
+with another shape (`rascal.config.SETTINGS`):
+
+| Parameter | Fusion setting | Default |
+|---|---|---|
+| Agents | 1,000 | 100 here; 1K to 100K in the campaigns so far |
+| Simulation durations | uniform, 30 s to 5 min (mean 165 s) | lognormal, median 10 s |
+| The reasoning knob | on: budget 512 tokens per decision call, `fixed`, gain 1 | off |
+
+Flags given with it override it: `--setting fusion --agents 5000`. The run's summary records the
+setting's name (`setting`) beside every parameter. The model job needs its reasoning parser
+(`RASCAL_REASONING=qwen3`); with the stub model nothing else is needed. The vocabulary stays the
+materials one: only the workload's shape changes.
+
+What to expect. With the gain, an agent converges in about 2 simulations, so 1,000 agents ask for
+about 330,000 core-seconds of simulation: about 25 minutes on 220 workers, plus a tail of up to one
+simulation. Their 7,000 model calls come at a few per second, well within one GPU, so the
+simulations bound the run. More agents need more workers, and so more nodes.
+
+**How real codes replace the synthetic simulation.** The simulation is one function,
+`rascal.workflow.sim.run_simulation`, which Flowgentic's task tool (`rascal.host.compute`) runs as a
+RHAPSODY task in the agent process's session, one per `simulate` call. The agent suspends while it
+runs, with its checkpoint in RaDEX, and resumes when it ends. A real code takes its place in five
+steps:
+
+1. **The tool's arguments.** `SimulateArgs` becomes the inputs an agent chooses (a scenario's
+   parameters, say). The model sees only these; `prepare` adds what it must not see, such as where
+   the result goes.
+2. **The task.** A code that runs in one process on the worker's core can run inside the function:
+   write its input, run it with `subprocess`, read its output, put the result in RaDEX. That works
+   with Flowgentic's task tools as they are. An MPI or GPU code runs as a RHAPSODY executable task
+   (`ComputeTask(executable=..., arguments=...)`), placed through `task_backend_specific_kwargs`:
+   `process_templates` start an MPI process group with its PMI on RHAPSODY's native Dragon
+   backend. Flowgentic's task tools submit function tasks only, so that needs an executable variant
+   there, or a function task that submits one.
+3. **The analysis.** `analyze` reads the code's result from RaDEX and scores it with the
+   application's own figure of merit, in place of `rascal.workflow.physics`. The next conditions
+   come from the model's reasoning, not from a seeded contraction.
+4. **Durations and workers.** The code's own durations replace the drawn ones
+   (`--sim-distribution` and the cost scale no longer apply). One RHAPSODY worker runs one task at a
+   time; a task that needs several cores or a GPU needs a placement policy and fewer, larger
+   workers.
+5. **Verification.** Real results have no best known in advance. "Every agent verifies" becomes
+   "every agent reports" plus the application's acceptance test; the other four checks (tool calls
+   parse, suspensions resume from the store, MCP calls return through the tool service, tensors go
+   to the store and back) hold as they are. The reasoning knob's cost stays what it is, thinking
+   tokens; its gain becomes measured (fewer simulations to reach the target) instead of modeled.
+
 ## The system
 
 | Package | What |

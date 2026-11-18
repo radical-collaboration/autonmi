@@ -139,6 +139,25 @@ class Benchmark:
         return cls(**clean)
 
 
+# Named settings of the benchmark: values for some of its parameters, which a run's own flags override
+# (`rascal-launch --setting NAME`). A run records the setting's name beside the parameters it used.
+SETTINGS: dict[str, dict] = {
+    # A placeholder for a fusion workflow, until its codes, durations and decisions are known (README,
+    # "A fusion-shaped setting"): fewer agents, simulations of 30 s to 5 min, the reasoning knob on.
+    # The budget: for 30-second simulations the knob's sweep found the best budget at 256 to 512
+    # tokens, and Qwen3-8B thinks about 320 tokens per decision call, so with the gain on the tokens
+    # used a larger budget neither costs nor buys more. Gain 1 is the sweep's modeled gain.
+    "fusion": {
+        "agents": 1000,
+        "sim_distribution": "uniform",
+        "sim_range_s": (30.0, 300.0),
+        "think_budget": 512,
+        "think_policy": "fixed",
+        "think_gain": 1.0,
+    },
+}
+
+
 @dataclass
 class ModelConfig:
     """The model fleet: `endpoints` are vLLM servers (base URLs without `/v1`), or `stub`."""
