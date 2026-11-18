@@ -10,6 +10,21 @@ def read_reports(store, n: int) -> dict[str, dict | None]:
     return {physics.cid_of(i): store.get(f"report/{physics.cid_of(i)}", None) for i in range(n)}
 
 
+def reports_from_rows(rows: list[dict], n: int) -> dict[str, dict | None]:
+    """Each agent's report as the agent recorded it, for when the store can't be read back."""
+    reports: dict[str, dict | None] = {physics.cid_of(i): None for i in range(n)}
+    for r in rows:
+        if r["cid"] in reports:
+            reports[r["cid"]] = r.get("report")
+    return reports
+
+
+def differing_reports(reports: dict[str, dict | None], rows: list[dict]) -> int:
+    """How many reports read back from the store differ from the agents' own records of them."""
+    recorded = {r["cid"]: r.get("report") for r in rows}
+    return sum(1 for cid, rep in reports.items() if rep is not None and rep != recorded.get(cid))
+
+
 def verify(bench: Benchmark, reports: dict[str, dict | None], rows: list[dict]) -> dict:
     """Every agent finished, its report is in the store and lies within tolerance of its candidate's
     best, and it ran 1 to `max_sims` simulations."""

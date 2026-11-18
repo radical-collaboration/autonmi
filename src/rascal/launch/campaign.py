@@ -18,6 +18,7 @@ import json
 import os
 import platform
 import socket
+import threading
 import time
 import urllib.request
 from dataclasses import dataclass, field
@@ -27,8 +28,8 @@ from rascal.config import Benchmark, HostConfig, ModelConfig
 from rascal.host.agent_host import host_main
 from rascal.launch import characterize as ch
 from rascal.launch.runtime import DragonRuntime, LocalRuntime, assign_hosts
-from rascal.launch.verify import rank, read_reports, verify
-from rascal.store import open_store
+from rascal.launch.verify import differing_reports, rank, read_reports, reports_from_rows, verify
+from rascal.store import forget_store, open_store
 from rascal.telemetry import CATEGORY, STATE_NAMES, percentiles
 from rascal.telemetry.vllm import VllmSampler, kv_capacity
 from rascal.toolservice.mcp_server import cpu_s, start_servers, stop_servers
@@ -271,6 +272,53 @@ def _sum(dicts: list[dict], key: str) -> float:
     return sum(d.get(key) or 0 for d in dicts)
 
 
+def with_deadline(fn, timeout_s: float):
+    """`fn()` in a daemon thread: its result, or TimeoutError after `timeout_s`. A call stuck in Dragon
+    is left behind in its thread, and can't keep the process from exiting."""
+    box: dict = {}
+
+    def target():
+        try:
+            box["value"] = fn()
+        except BaseException as exc:  # noqa: BLE001 - handed to the caller
+            box["error"] = exc
+
+    t = threading.Thread(target=target, daemon=True)
+    t.start()
+    t.join(timeout_s)
+    if t.is_alive():
+        raise TimeoutError(f"no answer after {timeout_s:.0f} s")
+    if "error" in box:
+        raise box["error"]
+    return box["value"]
+
+
+def read_back_timeout(n: int) -> float:
+    """At least 5 times N2a's rate (10K reports in about 18 s on 2 nodes)."""
+    return max(300.0, n / 200)
+
+
+def read_back(spec: str, store, n: int, timeout_s: float) -> tuple[dict | None, str, list[str]]:
+    """Every report, read back from the store: first with a fresh client (on RaDEX), then with the
+    launcher's own. N2b's and N3a's launchers timed out on their first read with the client attached
+    at start-up. Returns (reports or None, where they came from, the errors seen)."""
+    errors: list[str] = []
+
+    def fresh():
+        forget_store(spec)
+        return read_reports(open_store(spec), n)
+
+    tries = [("store_original_client", lambda: read_reports(store, n))]
+    if spec.startswith("radex:"):  # a memory store lives in this process: a fresh one would be empty
+        tries.insert(0, ("store_fresh_client", fresh))
+    for source, fn in tries:
+        try:
+            return with_deadline(fn, timeout_s), source, errors
+        except Exception as exc:  # noqa: BLE001 - recorded, then the next way
+            errors.append(f"{source}: {type(exc).__name__}: {exc}"[:300])
+    return None, "agents_records", errors
+
+
 async def run(cfg: LaunchConfig) -> dict:
     bench, model = cfg.bench, cfg.model
     n, p = bench.agents, cfg.processes
@@ -380,19 +428,38 @@ async def run(cfg: LaunchConfig) -> dict:
         service_metrics["mcp_servers_cpu_s"] = [None if c is None else round(c, 1) for c in mcp_cpu]
         service_metrics["lookups"] = lookup_record(raw_dir, services, t_go, cfg.step_s)
         vllm_after = {u: vllm_counters(u, model.api_key) for u in model.endpoints} if model.kind == "openai" else {}
-        reports = await asyncio.to_thread(read_reports, store, n)
         rows = []
         for i in range(p):
             with open(raw_dir / f"agents-{i}.jsonl") as f:
                 rows += [json.loads(line) for line in f]
+        t_read = time.time()
+        reports, source, read_errors = await asyncio.to_thread(read_back, store_spec, store, n, read_back_timeout(n))
+        read_s = round(time.time() - t_read, 1)
+        if reports is None:
+            reports = reports_from_rows(rows, n)
+        print(f"[launch] reports from {source} in {read_s} s" + (f"; {read_errors}" if read_errors else ""), flush=True)
         verification = verify(bench, reports, rows)
         ranking = rank(reports)
         timeline["verified"] = time.time()
-        dict_stats = runtime.dictionary_stats() if isinstance(runtime, DragonRuntime) else None
+        dict_stats = None
+        if isinstance(runtime, DragonRuntime):
+            try:
+                dict_stats = await asyncio.to_thread(with_deadline, runtime.dictionary_stats, 120)
+            except Exception as exc:  # noqa: BLE001 - recorded as missing
+                print(f"[launch] dictionary stats: {type(exc).__name__}: {exc}", flush=True)
         summary = summarize(
             cfg, runtime, timeline, t_go, t_done, host_metrics, service_metrics, verification, ranking, rows,
             fleet_info, vllm_before, vllm_after, dict_stats, merged_states(raw_dir, p, t_go, cfg.step_s), vllm_raw,
         )  # fmt: skip
+        from_store = source != "agents_records"
+        summary["read_back"] = {
+            "reports_source": source,
+            "read_s": read_s,
+            "errors": read_errors,
+            "reports_differing_from_agents_records": differing_reports(reports, rows) if from_store else None,
+        }
+        summary["checks"]["reports_read_back_from_store"] = from_store
+        summary["ok"] = all(summary["checks"].values())
         (run_dir / "summary.json").write_text(json.dumps(summary, indent=1) + "\n")
         print(f"[launch] summary: {run_dir / 'summary.json'}; ok={summary['ok']}", flush=True)
         return summary
