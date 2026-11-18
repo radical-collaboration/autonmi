@@ -9,6 +9,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import openai
 import pytest
 from flowgentic import _agents
+from flowgentic.fleet import AgentAffinity, ReplicaLoad
 from flowgentic.fleet import Fleet as FlowgenticFleet
 from flowgentic.fleet import Recovery as FlowgenticRecovery
 from langchain_core.messages import AIMessage, HumanMessage
@@ -187,6 +188,54 @@ def test_a_requeued_model_job_comes_back_on_a_new_port_with_a_new_key(tmp_path):
     assert built == [("http://a:2", "k2")]  # one new model, however many calls waited
     assert recovery.metrics()["endpoint_changes"] == [1]
     assert fleet.models[0].url == "http://a:2" and fleet.metrics()["retried_calls"] >= 1
+
+
+def test_a_requeue_that_moves_every_server_rebuilds_each_replica(tmp_path):
+    """One model job serves two replicas; requeued, both come back on new ports with a new key.
+    Each replica's watch must get a model on its own new URL, not only the first replica's."""
+    old = ["http://a:1", "http://b:1"]
+    new = ["http://a:2", "http://b:2"]
+    servers = [{"up": True, "at": (old[0], "k1")}, {"up": True, "at": (old[1], "k1")}]
+    built = []
+
+    def build(url, key):
+        built.append((url, key))
+        return Down(servers[0 if url.startswith("http://a") else 1], url, key)
+
+    cfg = ModelConfig(kind="openai", endpoints=list(old), api_key="k1", outage_s=5.0)
+    cfg.endpoints_file, cfg.api_key_file = str(tmp_path / "endpoints"), str(tmp_path / "api-key")
+    (tmp_path / "endpoints").write_text("\n".join(old) + "\n")
+    (tmp_path / "api-key").write_text("k1\n")
+    up = set()
+    recovery = Recovery(cfg, build=build, health=lambda url: url in up, poll_s=0.02)
+    fleet = Fleet([Down(servers[0], old[0]), Down(servers[1], old[1])], cap=4, recovery=recovery)
+    by_replica = {0: [], 1: []}
+    for i in range(20):
+        a = f"mat-{i:06d}"
+        by_replica[AgentAffinity().choose(a, [ReplicaLoad(0, 0, 0)] * 2)].append(a)
+    first = [by_replica[0][0], by_replica[1][0]]
+
+    async def go():
+        for s in servers:
+            s["up"] = False
+        # replica 0's call fails first; its check finds both servers moved
+        call0 = asyncio.create_task(fleet.ainvoke(first[0], [HumanMessage("hi")]))
+        await asyncio.sleep(0.1)
+        for s, url in zip(servers, new):
+            s.update(up=True, at=(url, "k2"))
+        up.update(new)
+        (tmp_path / "api-key").write_text("k2\n")
+        (tmp_path / "endpoints").write_text("\n".join(new) + "\n")
+        await asyncio.wait_for(call0, 2)
+        # replica 1's first call after the requeue fails on its old URL, then gets its new model
+        t0 = time.monotonic()
+        await asyncio.wait_for(fleet.ainvoke(first[1], [HumanMessage("hi")]), 2)
+        return time.monotonic() - t0
+
+    assert asyncio.run(go()) < 1  # not outage_s: replica 1 did not retry its old URL
+    assert sorted(built) == [(new[0], "k2"), (new[1], "k2")]
+    assert recovery.metrics()["endpoint_changes"] == [1, 1]
+    assert [m.url for m in fleet.models] == new
 
 
 # --- the real client against a stand-in for vLLM's server -------------------------------------
