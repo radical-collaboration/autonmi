@@ -25,7 +25,8 @@
 #
 # NVIDIA or AMD GPUs: jobs/gpu.sh finds the vendor's tools (nvidia-smi, or amd-smi or rocm-smi with
 # vLLM's ROCm build), the job's GPUs and how to give each server its own; RASCAL_GPU_VENDOR (nvidia
-# or amd) overrides what it finds.
+# or amd) overrides what it finds. RASCAL_VLLM is the vLLM command, `vllm` by default; for vLLM in a
+# container, the command that runs it there, such as `apptainer exec --rocm IMAGE vllm`.
 set -u
 run=${1:?fleet directory}
 # shellcheck source=/dev/null
@@ -42,6 +43,7 @@ export VLLM_API_KEY
 rm -f "$run/stop" "$run/endpoints" "$run/endpoints.tmp"
 gpu_sampler >> "$run/gpu.csv" &
 smi=$!
+read -ra vllm <<< "${RASCAL_VLLM:-vllm}" # the vLLM command: the environment's, or one in a container
 reasoning=()
 if [ -n "${RASCAL_REASONING:-}" ]; then
 	reasoning=(--reasoning-parser "$RASCAL_REASONING" --reasoning-config
@@ -62,7 +64,7 @@ start_server() { # index
 	echo "=== start $(date -Is), job $SLURM_JOB_ID, start ${SLURM_RESTART_COUNT:-0}" >> "$run/vllm-$i.log"
 	local visible
 	read -ra visible <<< "$(gpu_visible "${devices[$i]}")"
-	env "${visible[@]}" vllm serve "$RASCAL_MODEL" --served-model-name "${RASCAL_MODEL_NAME:-Qwen3-8B}" \
+	env "${visible[@]}" "${vllm[@]}" serve "$RASCAL_MODEL" --served-model-name "${RASCAL_MODEL_NAME:-Qwen3-8B}" \
 		--host 0.0.0.0 --port "${ports[$i]}" --enable-prefix-caching --enable-auto-tool-choice \
 		--tool-call-parser "${RASCAL_TOOL_PARSER:-hermes}" --enable-prompt-tokens-details \
 		--gpu-memory-utilization 0.9 --max-model-len 32768 "${reasoning[@]}" ${RASCAL_VLLM_ARGS:-} >> "$run/vllm-$i.log" 2>&1 &
