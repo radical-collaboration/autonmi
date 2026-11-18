@@ -287,3 +287,44 @@ def test_the_amd_sampler_stamps_amd_smis_watch_output_and_the_summary_reads_it(t
         "memory_used_max_mib": 284.0,
     }  # fmt: skip
     assert gpu_summary(str(log), 1763445601, 1763445601)["0"]["samples"] == 1  # the window, by amd-smi's time
+
+
+def submit(tmp_path: Path, local_env: str, *args: str) -> list[str]:
+    """`jobs/submit ARGS` with a stand-in sbatch that prints its arguments, one per line."""
+    jobs = tmp_path / "repo" / "jobs"
+    shutil.copytree(REPO / "jobs", jobs)
+    (jobs / "local.env").write_text(local_env)
+    b = tmp_path / "sbin"
+    b.mkdir()
+    (b / "sbatch").write_text('#!/bin/sh\nfor a in "$@"; do echo "$a"; done\n')
+    (b / "sbatch").chmod(0o755)
+    # GNU realpath's -m, which the clusters have and macOS lacks; the paths given here are absolute
+    (b / "realpath").write_text('#!/bin/sh\n[ "$1" = -m ] && shift\necho "$1"\n')
+    (b / "realpath").chmod(0o755)
+    env = {**os.environ, "PATH": f"{b}:{os.environ['PATH']}"}
+    out = subprocess.run([BASH, str(jobs / "submit"), *args], env=env, capture_output=True, text=True, check=True)
+    return out.stdout.splitlines()
+
+
+LOCAL_ENV = "SLURM_ACCOUNT=acct\nSLURM_CPU_PARTITION=cpu\nSLURM_GPU_PARTITION=gpu\nSLURM_GPU_GRES=gpu:1\n"
+
+
+@needs_bash
+def test_submit_node_runs_the_servers_and_a_campaign_in_one_gpu_job(tmp_path):
+    a = submit(
+        tmp_path, LOCAL_ENV, "node", str(tmp_path / "run"), str(tmp_path / "fleet"), "-c", "64", "--", "--agents", "9"
+    )
+    assert a[:4] == ["-A", "acct", "-p", "gpu"] and "--gres=gpu:1" in a and "-c" in a
+    i = next(k for k, v in enumerate(a) if v.endswith("jobs/node.sh"))
+    assert a[i + 1 :] == [str(tmp_path / "run"), str(tmp_path / "fleet"), "--agents", "9"]
+    assert (tmp_path / "run").is_dir() and (tmp_path / "fleet").is_dir()
+
+
+@needs_bash
+def test_submit_takes_gpus_in_place_of_the_default_gres_or_none_at_all(tmp_path):
+    a = submit(tmp_path, LOCAL_ENV, "model", str(tmp_path / "fleet"), "--gpus=8")
+    assert "--gpus=8" in a and not any(v.startswith("--gres") for v in a)
+    (tmp_path / "repo").rename(tmp_path / "repo-1")
+    (tmp_path / "sbin").rename(tmp_path / "sbin-1")
+    a = submit(tmp_path, LOCAL_ENV.replace("gpu:1", ""), "model", str(tmp_path / "fleet"))
+    assert not any(v.startswith("--gres") for v in a)

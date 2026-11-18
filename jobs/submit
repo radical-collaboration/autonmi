@@ -4,6 +4,8 @@
 #   jobs/submit model    FLEET_DIR [sbatch options]                                 the model servers' GPU job:
 #                                                                                   one vLLM server per GPU (--gres)
 #   jobs/submit campaign RUN_DIR FLEET_DIR [sbatch options] -- [rascal-launch options] a campaign, under Dragon
+#   jobs/submit node     RUN_DIR FLEET_DIR [sbatch options] -- [rascal-launch options] both in one GPU job:
+#                                                                                   the servers, then a campaign
 #   jobs/submit test     [sbatch options]                                           the end-to-end test under Dragon
 #   jobs/submit bench    RUN_DIR [sbatch options] -- [benchmark options]            the MCP lookup benchmark
 #
@@ -39,6 +41,19 @@ campaign)
 	[ $# -gt 0 ] && shift
 	sbatch -A "$SLURM_ACCOUNT" -p "$SLURM_CPU_PARTITION" -o "$run/campaign-%j.out" "${sb[@]}" \
 		"$RASCAL_REPO/jobs/campaign.sh" "$run" "$fleet" "$@"
+	;;
+node)
+	run=$(realpath -m "${1:?run directory}"); shift
+	fleet=$(realpath -m "${1:?fleet directory}"); shift
+	mkdir -p "$run" "$fleet"
+	sb=()
+	while [ $# -gt 0 ] && [ "$1" != "--" ]; do sb+=("$1"); shift; done
+	[ $# -gt 0 ] && shift
+	gres=()
+	[ -n "${SLURM_GPU_GRES:-}" ] && gres=(--gres="$SLURM_GPU_GRES")
+	for a in "${sb[@]}"; do case $a in --gres* | --gpus* | -G*) gres=() ;; esac; done
+	sbatch -A "$SLURM_ACCOUNT" -p "$SLURM_GPU_PARTITION" "${gres[@]}" -o "$run/node-%j.out" "${sb[@]}" \
+		"$RASCAL_REPO/jobs/node.sh" "$run" "$fleet" "$@"
 	;;
 bench)
 	run=$(realpath -m "${1:?run directory}"); shift

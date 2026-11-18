@@ -208,6 +208,26 @@ A campaign waits for the model job's endpoint. With `--stop-file FLEET/stop` it 
 when it is done; without, the model job serves the next campaign until its time limit. Results go
 to `RUN/summary.json`; per-agent records, state counts and logs to `RUN/raw/`.
 
+Or both in one job, which holds the GPUs and the cores together, so the servers don't idle while
+the campaign waits for its cores. That suits machines that give cores with GPUs:
+
+```bash
+jobs/submit node RUN FLEET --gres=gpu:1 --cpus-per-task=64 --mem=200G --time=01:00:00 -- \
+    --agents 1000 --processes 2 --workers 28 --model openai
+```
+
+**NVIDIA or AMD GPUs.** The model job finds the vendor's tools (`jobs/gpu.sh`): `nvidia-smi`, or
+`amd-smi` (else `rocm-smi`) with vLLM's ROCm build; `RASCAL_GPU_VENDOR=nvidia|amd` says which when
+both are installed. On AMD GPUs the job's GPUs come from `ROCR_VISIBLE_DEVICES`, as Slurm sets it;
+each server gets its own GPUs there and sees them from 0 in `CUDA_VISIBLE_DEVICES` and
+`HIP_VISIBLE_DEVICES`, which vLLM's ROCm build requires to agree. The GPU log (`FLEET/gpu.csv`) is
+`amd-smi monitor --gfx --vram-usage --csv --watch 1`, each line stamped with its time, and the
+summary reads it as it reads nvidia-smi's. vLLM's ROCm build comes as ROCm wheels or container
+images (see vLLM's installation guide); for an image, set `RASCAL_VLLM` to the command that runs
+vLLM in it, such as `apptainer exec --rocm IMAGE vllm`. The rest of the demo doesn't use the GPUs:
+it reaches vLLM over HTTP. The AMD path has been tested against AMD's documented output, not yet on
+an AMD GPU.
+
 A model server that goes away during a campaign is waited for, up to `--model-outage` seconds
 (default 1,800), and the calls go again once it is back. The model job restarts a server that
 dies, on its own port; a model job that is preempted and requeued comes back on new ports, which
