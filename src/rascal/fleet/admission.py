@@ -15,7 +15,7 @@ recomputes it. With long contexts that recompute is most of the GPU's work.
   admitted, first come first served, only when no resident's call waits and the residents'
   contexts and its own fit `resident_tokens`, a budget below the server's KV cache. A resident
   that has been away (no call waiting or in flight) for `keep_s` seconds gives up its place to
-  make room; so does an agent that ended (`forget`).
+  make room; so does an agent that ended (`agent_done`).
 - **Growth.** Contexts grow with every call, so the residents can outgrow the budget (at a
   campaign's start, every agent's first call is small). Then the newest residents not in flight
   are demoted, last in first out, until the rest fit: a demoted agent's waiting call goes to the
@@ -28,8 +28,11 @@ So the working set's contexts stay in the cache between their calls, newcomers w
 they waited before, and the caps keep the server below the point where it preempts. The agents
 outside wait longer; the time to solution is the work over a higher rate.
 
-The gate learns whose call it is from `calling(agent)`, a context variable the fleet sets around
-each call: Flowgentic's `Admission` hands a gate the request's tokens only.
+`CacheGate` is a Flowgentic `Gate`: the fleet passes each call's agent to `acquire(n, agent_id)` and
+`release(n, agent_id)`, and tells every gate that an agent ended (`Fleet.agent_done` calls each
+gate's `agent_done`). An agent makes one call at a time, so what the gate decides for a call is
+kept per agent: the tokens it took, released with it, and whether it was admitted as a resident's
+(`admitted_as_resident`, for the call's record).
 """
 
 from __future__ import annotations
@@ -38,38 +41,9 @@ import asyncio
 import contextlib
 import time
 from collections import OrderedDict, deque
-from collections.abc import Callable, Iterator
-from contextvars import ContextVar
-from dataclasses import dataclass
+from collections.abc import Callable
 
 from flowgentic.fleet import ReplicaLoad
-
-
-@dataclass(slots=True)
-class Call:
-    """The call being admitted: its agent, and what the gate decided (for the call's record)."""
-
-    agent: str | None
-    resident: bool = False  # admitted as a resident's call
-    taken: int = 0  # tokens it took
-
-
-_CALL: ContextVar[Call | None] = ContextVar("rascal_fleet_call", default=None)
-
-
-@contextlib.contextmanager
-def calling(agent: str | None) -> Iterator[Call]:
-    """Around one model call: the gate reads whose it is."""
-    call = Call(agent)
-    token = _CALL.set(call)
-    try:
-        yield call
-    finally:
-        _CALL.reset(token)
-
-
-def current_call() -> Call | None:
-    return _CALL.get()
 
 
 class _Resident:
@@ -89,8 +63,8 @@ class _Resident:
 
 
 class CacheGate:
-    """One replica's gate; see the module's docstring. Also a Flowgentic gate: `acquire`,
-    `release`, `load`, `stats`."""
+    """One replica's gate; see the module's docstring. A Flowgentic `Gate`: `acquire`, `release`,
+    `agent_done`, `load`, `stats`."""
 
     def __init__(
         self,
@@ -113,9 +87,11 @@ class CacheGate:
         self.clock = clock
         self.tokens = 0
         self.requests = 0
-        self._hot: deque[tuple[int, asyncio.Future, Call | None]] = deque()  # residents' calls
-        self._new: deque[tuple[int, asyncio.Future, Call | None]] = deque()  # the others'
+        self._hot: deque[tuple[int, asyncio.Future, str]] = deque()  # residents' calls
+        self._new: deque[tuple[int, asyncio.Future, str]] = deque()  # the others'
         self._res: OrderedDict[str, _Resident] = OrderedDict()  # least recently active first
+        self._taken: dict[str, list[int]] = {}  # per agent: tokens its admitted calls took
+        self._as_resident: dict[str, bool] = {}  # per agent: its last admitted call was a resident's
         self.res_tokens = 0
         self._seq = 0
         self._timer: asyncio.TimerHandle | None = None
@@ -148,14 +124,13 @@ class CacheGate:
             return False
         return self.cap_tokens is None or self.tokens + n <= self.cap_tokens
 
-    def _take(self, n: int, call: Call | None) -> None:
+    def _take(self, n: int, agent: str) -> None:
         self.tokens += n
         self.requests += 1
         self.admitted += 1
         self.tokens_max = max(self.tokens_max, self.tokens)
         self.requests_max = max(self.requests_max, self.requests)
-        if call is not None:
-            call.taken = n
+        self._taken.setdefault(agent, []).append(n)
 
     def _resize(self, r: _Resident, n: int) -> None:
         self.res_tokens += n - r.size
@@ -198,12 +173,11 @@ class CacheGate:
 
     # --- the gate ---
 
-    async def acquire(self, n: int) -> None:
-        """Wait until a request of `n` tokens is admitted."""
-        call = _CALL.get()
-        agent = call.agent if call is not None else None
+    async def acquire(self, n: int, agent_id: str) -> None:
+        """Wait until a request of `n` tokens of agent `agent_id` is admitted."""
+        agent = agent_id
         own = self._own(n)
-        r = self._res.get(agent) if agent is not None else None
+        r = self._res.get(agent)
         now = self.clock()
         if r is not None:
             self._res.move_to_end(agent)
@@ -212,18 +186,18 @@ class CacheGate:
             r = self._res.get(agent)
         if r is not None:
             if not self._hot and self._fits(own):
-                self._admit(own, call, resident=True)
+                self._admit(own, agent, resident=True)
                 return
             queue = self._hot
         else:
             if not self._hot and not self._new and self._fits(own) and self._room(own, now):
-                self._admit(own, call, resident=False)
+                self._admit(own, agent, resident=False)
                 return
             queue = self._new
         future = asyncio.get_running_loop().create_future()
         if self._blocked_since is None:
             self._blocked_since = now
-        entry = (own, future, call)
+        entry = (own, future, agent)
         queue.append(entry)
         if r is not None:
             r.entry = entry
@@ -233,58 +207,66 @@ class CacheGate:
             await future
         except asyncio.CancelledError:
             if future.done() and not future.cancelled():
-                self.release(n)  # admitted, then cancelled before it ran
+                self.release(n, agent)  # admitted, then cancelled before it ran
             else:
                 for q in (self._hot, self._new):  # a demotion may have moved it
                     with contextlib.suppress(ValueError):
                         q.remove(entry)
-                r = self._res.get(agent) if agent is not None else None
+                r = self._res.get(agent)
                 if r is not None and r.entry is entry:
                     r.entry = None
                 self._wake()
             raise
 
-    def _admit(self, own: int, call: Call | None, resident: bool) -> None:
-        self._take(own, call)
-        agent = call.agent if call is not None else None
+    def _admit(self, own: int, agent: str, resident: bool) -> None:
+        self._take(own, agent)
+        self._as_resident[agent] = resident
         if resident:
             self.admitted_resident += 1
-            if call is not None:
-                call.resident = True
             r = self._res.get(agent)
             if r is not None:
                 r.entry = None
                 r.flying += 1
             return
         self.admitted_new += 1
-        if agent is not None:
-            if agent in self._res:  # not expected: an agent makes one call at a time
-                self._drop(agent)
-            self._seq += 1
-            r = self._res[agent] = _Resident(0, self.clock(), self._seq)
-            r.flying = 1
-            self._resize(r, own)
-            self.residents_max = max(self.residents_max, len(self._res))
+        if agent in self._res:  # not expected: an agent makes one call at a time
+            self._drop(agent)
+        self._seq += 1
+        r = self._res[agent] = _Resident(0, self.clock(), self._seq)
+        r.flying = 1
+        self._resize(r, own)
+        self.residents_max = max(self.residents_max, len(self._res))
 
-    def release(self, n: int) -> None:
-        """Release an admitted request of `n` tokens."""
-        call = _CALL.get()
-        taken = call.taken if call is not None and call.taken else self._own(n)
-        self.tokens -= taken
+    def release(self, n: int, agent_id: str) -> None:
+        """Release an admitted request of `n` tokens of agent `agent_id`: the tokens it took, which
+        differ from `n`'s own when the shared prefix was learned while it ran."""
+        agent = agent_id
+        taken = self._taken.get(agent)
+        if taken:
+            self.tokens -= taken.pop()
+            if not taken:
+                del self._taken[agent]
+        else:
+            self.tokens -= self._own(n)
         self.requests -= 1
-        if call is not None and call.agent is not None:
-            r = self._res.get(call.agent)
-            if r is not None and r.flying:
-                r.flying -= 1
-                r.last = self.clock()
-                self._res.move_to_end(call.agent)
-                if r.done and not r.busy:
-                    self._drop(call.agent)
-                    self.dropped_done += 1
+        r = self._res.get(agent)
+        if r is not None and r.flying:
+            r.flying -= 1
+            r.last = self.clock()
+            self._res.move_to_end(agent)
+            if r.done and not r.busy:
+                self._drop(agent)
+                self.dropped_done += 1
         self._wake()
 
-    def forget(self, agent: str) -> None:
+    def admitted_as_resident(self, agent_id: str) -> bool:
+        """Whether the agent's last admitted call was admitted as a resident's."""
+        return self._as_resident.get(agent_id, False)
+
+    def agent_done(self, agent_id: str) -> None:
         """The agent ended: its place goes to others once its last call is done."""
+        agent = agent_id
+        self._as_resident.pop(agent, None)
         r = self._res.get(agent)
         if r is None:
             return
@@ -298,14 +280,14 @@ class CacheGate:
     def _wake(self) -> None:
         now = self.clock()
         while self._hot and self._fits(self._hot[0][0]):
-            own, future, call = self._hot.popleft()
+            own, future, agent = self._hot.popleft()
             if not future.done():
-                self._admit(own, call, resident=True)
+                self._admit(own, agent, resident=True)
                 future.set_result(None)
         held = False
         if not self._hot:
             while self._new and self._fits(self._new[0][0]):
-                own, future, call = self._new[0]
+                own, future, agent = self._new[0]
                 if future.done():
                     self._new.popleft()
                     continue
@@ -313,7 +295,7 @@ class CacheGate:
                     held = True
                     break
                 self._new.popleft()
-                self._admit(own, call, resident=False)
+                self._admit(own, agent, resident=False)
                 future.set_result(None)
         self._mark(now, held)
 
@@ -371,7 +353,8 @@ class CacheGate:
 
 class CacheAdmission:
     """Flowgentic's `Admission` for `CacheGate`: caps per replica across all agent processes (each
-    process gets `share`), and the gates it made, so the shared prefix can be set once learned."""
+    process gets `share`), and the gates it made, in replica order, so the shared prefix can be set
+    once learned and a call's record can ask its replica's gate how it was admitted."""
 
     counts_tokens = True
 
@@ -408,7 +391,3 @@ class CacheAdmission:
         self.shared_tokens = tokens
         for g in self.gates:
             g.shared_tokens = tokens
-
-    def forget(self, agent: str) -> None:
-        for g in self.gates:
-            g.forget(agent)

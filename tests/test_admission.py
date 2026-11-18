@@ -5,11 +5,11 @@ contexts fit the budget."""
 import asyncio
 
 import pytest
+from flowgentic.fleet import Gate
 from langchain_core.messages import AIMessage, HumanMessage
 
 from rascal.fleet import Fleet
-from rascal.fleet import admission as adm
-from rascal.fleet.admission import CacheAdmission, CacheGate, calling
+from rascal.fleet.admission import CacheAdmission, CacheGate
 
 
 class Clock:
@@ -20,15 +20,10 @@ class Clock:
         return self.t
 
 
-CALLS: dict[str, adm.Call] = {}
-
-
 async def ask(gate: CacheGate, agent: str, n: int, log: list) -> None:
     """One request of `agent`, `n` tokens: admitted, logged, held until released by the test."""
-    with calling(agent) as call:
-        CALLS[agent] = call
-        await gate.acquire(n)
-        log.append(agent)
+    await gate.acquire(n, agent)
+    log.append(agent)
 
 
 async def settle() -> None:
@@ -37,12 +32,8 @@ async def settle() -> None:
 
 
 def release(gate: CacheGate, agent: str, n: int) -> None:
-    """Release the request in the context of its call, as the fleet does."""
-    token = adm._CALL.set(CALLS[agent])
-    try:
-        gate.release(n)
-    finally:
-        adm._CALL.reset(token)
+    """Release the request with the arguments it was admitted with, as Flowgentic's fleet does."""
+    gate.release(n, agent)
 
 
 def test_a_resident_agent_goes_ahead_of_a_newcomer():
@@ -62,7 +53,7 @@ def test_a_resident_agent_goes_ahead_of_a_newcomer():
         await settle()
         assert log == ["A", "A"]
         release(gate, "A", 700)
-        gate.forget("A")  # A's agent ended
+        gate.agent_done("A")  # A's agent ended
         await settle()
         assert log == ["A", "A", "B"]
         release(gate, "B", 600)
@@ -195,6 +186,43 @@ def test_the_fleet_routes_calls_through_the_cache_gate():
     asyncio.run(go())
 
 
+def test_the_gate_is_a_flowgentic_gate_and_sees_whose_call_it_admits():
+    """Flowgentic's fleet passes each call's agent to the gate: no context variable is needed, so
+    calls made through Flowgentic's own chat model are admitted as their agent's too."""
+
+    async def go():
+        gate = CacheGate(tokens=None, requests=4, resident_tokens=10_000, keep_s=30.0, clock=Clock())
+        assert isinstance(gate, Gate)
+        await gate.acquire(100, "A")
+        assert not gate.admitted_as_resident("A")  # its first call: a newcomer
+        gate.release(100, "A")
+        await gate.acquire(120, "A")
+        assert gate.admitted_as_resident("A")
+        gate.release(120, "A")
+        gate.agent_done("A")
+        assert not gate.admitted_as_resident("A") and gate.stats()["residents"] == 0
+        assert gate.load().tokens == 0 and gate.load().requests == 0
+
+    asyncio.run(go())
+
+
+def test_a_call_cancelled_after_admission_releases_what_it_took():
+    async def go():
+        gate = CacheGate(tokens=None, requests=1, resident_tokens=10_000, keep_s=30.0, clock=Clock())
+        log: list[str] = []
+        await ask(gate, "A", 300, log)
+        b = asyncio.create_task(ask(gate, "B", 200, log))
+        await settle()
+        gate.shared_tokens = 100  # learned while B waited: B still releases what it took
+        release(gate, "A", 300)  # admits B; B is cancelled before it runs
+        b.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await b
+        assert gate.load().tokens == 0 and gate.load().requests == 0
+
+    asyncio.run(go())
+
+
 def test_the_cache_admission_is_off_by_default():
     fleet = Fleet([object()], cap=4)
     assert fleet.metrics()["gates"][0].get("policy") is None
@@ -226,7 +254,7 @@ def test_residents_that_outgrow_the_budget_demote_the_newest():
         await ask(gate, "B", 400, log)  # B is still resident: 900 fits
         assert log == ["A", "B", "C", "A", "B"]
         release(gate, "B", 400)
-        gate.forget("B")
+        gate.agent_done("B")
         await settle()
         assert log == ["A", "B", "C", "A", "B", "C"]  # 500 + 300 fits
         release(gate, "A", 500)
@@ -254,7 +282,7 @@ def test_a_demoted_residents_waiting_call_goes_first_among_newcomers():
         await settle()
         assert log == ["A", "B", "C", "A"]
         release(gate, "A", 500)
-        gate.forget("C")
+        gate.agent_done("C")
         await settle()
         assert log == ["A", "B", "C", "A", "B"]  # B ahead of D, which asked first
         release(gate, "B", 300)

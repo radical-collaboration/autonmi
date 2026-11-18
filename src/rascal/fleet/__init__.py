@@ -9,10 +9,10 @@ server in its agent states.
 Admission order. By default Flowgentic's gates admit first come, first served. With
 `admission="cache"` (`ModelConfig.admission`) they keep a working set of agents per replica whose
 contexts stay in the server's prefix cache (`rascal.fleet.admission`): a resident agent's call goes
-first, and others become resident as the budget allows. The fleet tells the gate whose call it is,
-records per call whether it was a resident's, forgets an agent that ended (`agent_done`), and,
-with `own_tokens`, learns the prefix all agents share from the first calls' cached tokens, so that
-each request counts only its own tokens.
+first, and others become resident as the budget allows. Flowgentic's fleet tells each gate whose
+call it admits and when an agent ended (`agent_done`); this fleet records per call whether it was
+a resident's and, with `own_tokens`, learns the prefix all agents share from the first calls'
+cached tokens, so that each request counts only its own tokens.
 
 A model server that goes away (it crashed and is restarting, or its job was preempted and
 requeued) is waited out by Flowgentic's `Recovery`: one watch per replica, while the calls wait for
@@ -56,7 +56,7 @@ from flowgentic.fleet import Recovery as FlowgenticRecovery
 from langchain_core.messages import AIMessage, BaseMessage
 
 from rascal.config import ModelConfig
-from rascal.fleet.admission import CacheAdmission, calling, current_call
+from rascal.fleet.admission import CacheAdmission
 from rascal.telemetry import AgentStates, percentiles
 
 
@@ -172,15 +172,12 @@ class Fleet:
         budget above 0 makes the call think within it: its settings go to the replica for this call
         only, and the budget is added to the call's admission estimate."""
         kwargs = self.think_kwargs(think_budget) if think_budget else {}
-        with calling(thread_id):  # whose call it is, for the cache admission's gate
-            return await self.bound.ainvoke(thread_id, messages, reserve=think_budget or 0, meta=think_budget, **kwargs)
+        return await self.bound.ainvoke(thread_id, messages, reserve=think_budget or 0, meta=think_budget, **kwargs)
 
     def agent_done(self, thread_id: str) -> None:
-        """An agent ended: Flowgentic's fleet forgets its size, and its gates hear it; the cache
-        admission gives its place to others."""
+        """An agent ended: Flowgentic's fleet forgets its size, and its gates hear it (the cache
+        admission gives its place to others)."""
         self.fleet.agent_done(thread_id)
-        if self.cache:
-            self.admission.forget(thread_id)
 
     def _record(self, c: CallRecord, reply: AIMessage) -> None:
         rec = self.per_agent.get(c.agent_id)
@@ -204,8 +201,7 @@ class Fleet:
         r["estimate"].append(c.estimate)
         r["prev_prompt"].append(c.prev_prompt_tokens if c.prev_prompt_tokens is not None else -1)
         if self.cache:
-            call = current_call()
-            r["resident"].append(bool(call is not None and call.resident))
+            r["resident"].append(self.admission.gates[c.replica].admitted_as_resident(c.agent_id))
             if self.learn_shared and c.gap_s is None and c.cached_tokens:
                 self._learn_shared(c.cached_tokens)
         if getattr(reply, "invalid_tool_calls", None):
