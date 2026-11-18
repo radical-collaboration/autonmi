@@ -24,8 +24,9 @@ case $what in
 model)
 	fleet=$(realpath -m "${1:?fleet directory}"); shift
 	mkdir -p "$fleet"
-	gres=(--gres="$SLURM_GPU_GRES")
-	for a in "$@"; do case $a in --gres*) gres=() ;; esac; done # a --gres among the options replaces the default
+	gres=()
+	[ -n "${SLURM_GPU_GRES:-}" ] && gres=(--gres="$SLURM_GPU_GRES") # empty where the partition gives the GPUs
+	for a in "$@"; do case $a in --gres* | --gpus* | -G*) gres=() ;; esac; done # GPUs among the options replace the default
 	sbatch -A "$SLURM_ACCOUNT" -p "$SLURM_GPU_PARTITION" "${gres[@]}" --requeue --open-mode=append \
 		-o "$fleet/model-%j.out" "$@" "$RASCAL_REPO/jobs/model.sh" "$fleet"
 	;;

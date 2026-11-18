@@ -25,6 +25,7 @@ from rascal.launch.runtime import DragonRuntime, LocalRuntime
 from rascal.launch.verify import rank, read_reports, verify
 from rascal.store import open_store
 from rascal.telemetry import CATEGORY, STATE_NAMES, percentiles
+from rascal.telemetry.gpu import read_gpu_log
 from rascal.telemetry.vllm import VllmSampler, kv_capacity
 from rascal.toolservice.mcp_server import cpu_s, start_servers, stop_servers
 from rascal.toolservice.service import pack, service_main
@@ -53,7 +54,7 @@ class LaunchConfig:
     endpoints_file: str | None = None  # written by the GPU job: one base URL per line
     api_key_file: str | None = None
     stop_file: str | None = None  # touched at the end, so the GPU job ends
-    gpu_log: str | None = None  # nvidia-smi samples written by the GPU job
+    gpu_log: str | None = None  # the GPUs' use, sampled by the GPU job (rascal.telemetry.gpu)
     model_wait_s: float = 1800.0
     timeout_s: float = 7200.0
     label: str = ""
@@ -180,22 +181,13 @@ async def wait_models(cfg: LaunchConfig) -> dict:
 
 
 def gpu_summary(path: str | None, t0: float, t1: float) -> dict | None:
-    """From `nvidia-smi --query-gpu=timestamp,index,utilization.gpu,memory.used --format=csv,noheader,nounits -l 1`."""
+    """Each GPU's use from `t0` to `t1`, from the model job's GPU log: nvidia-smi's, amd-smi's or
+    rocm-smi's samples (`rascal.telemetry.gpu`)."""
     if not path or not Path(path).exists():
         return None
-    from datetime import datetime
-
     util: dict[str, list[float]] = {}
     mem: dict[str, list[float]] = {}
-    for line in Path(path).read_text().splitlines():
-        parts = [p.strip() for p in line.split(",")]
-        if len(parts) < 4:
-            continue
-        try:
-            ts = datetime.strptime(parts[0], "%Y/%m/%d %H:%M:%S.%f").timestamp()
-            gpu, u, m = parts[1], float(parts[2]), float(parts[3])
-        except ValueError:
-            continue
+    for ts, gpu, u, m in read_gpu_log(path):
         if t0 <= ts <= t1:
             util.setdefault(gpu, []).append(u)
             mem.setdefault(gpu, []).append(m)
