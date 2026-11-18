@@ -50,12 +50,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from flowgentic.fleet import (
-    TRANSIENT,  # noqa: F401 - re-exported: the errors waited out
-    CallRecord,
-    RequestAdmission,
-    TokenAdmission,
-)
+from flowgentic.fleet import CallRecord, RequestAdmission, TokenAdmission
 from flowgentic.fleet import Fleet as FlowgenticFleet
 from flowgentic.fleet import Recovery as FlowgenticRecovery
 from langchain_core.messages import AIMessage, BaseMessage
@@ -181,7 +176,9 @@ class Fleet:
             return await self.bound.ainvoke(thread_id, messages, reserve=think_budget or 0, meta=think_budget, **kwargs)
 
     def agent_done(self, thread_id: str) -> None:
-        """The agent ended: the cache admission gives its place to others."""
+        """An agent ended: Flowgentic's fleet forgets its size, and its gates hear it; the cache
+        admission gives its place to others."""
+        self.fleet.agent_done(thread_id)
         if self.cache:
             self.admission.forget(thread_id)
 
@@ -325,13 +322,16 @@ def http_health(url: str, timeout: float = 5.0) -> bool:
 class Recovery:
     """The check behind Flowgentic's recovery: is replica `i`'s server back, and on which URL and key?
 
-    Flowgentic waits out a replica whose calls failed with a transient error (`TRANSIENT`: a
-    connection error, a timeout, a 5xx, a 401 after a new key), for at most `cfg.outage_s`, with
-    one watch per replica that calls `check` every `poll_s`. The check rereads the model job's
-    endpoints and key files and asks the server's `/health`: a server restarted in place comes back
-    at the same URL, while a model job that was preempted and requeued comes back on new ports with
-    a new key. When the URL or the key changed, `generation` counts up and `build` makes a new
-    model for the replica.
+    Flowgentic waits out a replica whose calls failed with a transient error (a connection error,
+    a timeout, a 5xx, a 401 after a new key), for at most `cfg.outage_s`, with one watch per
+    replica that calls `check` every `poll_s`; a check that raises, or does not answer within
+    Flowgentic's `check_timeout_s` (30 s), counts as the replica still down. The check rereads the
+    model job's endpoints and key files and asks the server's `/health`: a server restarted in place
+    comes back at the same URL, while a model job that was preempted and requeued comes back on new
+    ports with a new key, for every replica at once. Each replica's model is rebuilt (`build`) the
+    first time its own check finds its URL or the key changed from those the model was built with,
+    and `generation` counts it: the other replicas' watches then get new models too, rather than
+    retrying their old URLs until `outage_s`.
     """
 
     def __init__(
@@ -350,6 +350,8 @@ class Recovery:
         self.health = health
         self.generation = [0] * len(self.endpoints)
         self.models: list = []  # each replica's model now; the fleet sets the first ones
+        # the URL and key each replica's model was built with
+        self.built = [(url, self.api_key) for url in self.endpoints]
         self.watch = FlowgenticRecovery(self.check, outage_s=cfg.outage_s, poll_s=poll_s)
 
     @property
@@ -380,9 +382,10 @@ class Recovery:
         if now is None or not await asyncio.to_thread(self.health, now[0][i]):
             return None
         endpoints, key = now
-        if endpoints[i] != self.endpoints[i] or key != self.api_key:
+        self.endpoints, self.api_key = endpoints, key
+        if (endpoints[i], key) != self.built[i]:
             self.generation[i] += 1
-            self.endpoints, self.api_key = endpoints, key
+            self.built[i] = (endpoints[i], key)
             self.models[i] = self.build(endpoints[i], key)
         return self.models[i]
 

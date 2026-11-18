@@ -67,7 +67,7 @@ def test_the_host_records_cancelled_agents_and_keeps_each_simulations_budget():
     host.fleet = SimpleNamespace(agent_done=ended.append)
     host._done(SimpleNamespace(id="a", status="cancelled", t_start=1.0, t_end=2.0, error=None), None)
     assert host.records["a"].error == "cancelled" and host.errors == {"Cancelled": 1}
-    assert ended == ["a"]  # the fleet is told, for the cache admission
+    assert ended == ["a"]  # the fleet hears that the agent ended
 
     host._on_budget("b", "call-1", 300)
     host._on_sim("b", "call-1", 900.0, 0.1, "res/b/call-1")
