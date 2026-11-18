@@ -13,6 +13,7 @@ from pathlib import Path
 import pytest
 
 from rascal.launch.campaign import gpu_summary
+from rascal.telemetry.gpu import parse_gpu_log as parse
 from rascal.telemetry.gpu import read_gpu_log
 
 REPO = Path(__file__).resolve().parents[1]
@@ -178,3 +179,111 @@ def test_nvidia_smis_log_reads_as_before(tmp_path):
         "memory_used_max_mib": 88677.0,
     }  # fmt: skip
     assert gpu_summary(str(tmp_path / "missing.csv"), t0, t1) is None and gpu_summary(None, t0, t1) is None
+
+
+# AMD. AMD's documentation shows `amd-smi monitor` only as a table. This one is verbatim from the
+# amd-smi changelog (ROCm 6.1.0, `amd-smi monitor -ptumv`, eight MI300X):
+# https://rocm.docs.amd.com/projects/amdsmi/en/latest/reference/changelog.html
+AMD_SMI_DOC_TABLE = """\
+GPU  POWER  GPU_TEMP  MEM_TEMP  GFX_UTIL  GFX_CLOCK  MEM_UTIL  MEM_CLOCK  VRAM_USED  VRAM_TOTAL
+  0  171 W     32 °C     33 °C       0 %    114 MHz       0 %    900 MHz     283 MB   196300 MB
+  1  175 W     33 °C     34 °C       0 %    113 MHz       0 %    900 MHz     283 MB   196300 MB
+  2  177 W     31 °C     33 °C       0 %    113 MHz       0 %    900 MHz     283 MB   196300 MB
+  3  172 W     33 °C     32 °C       0 %    113 MHz       0 %    900 MHz     283 MB   196300 MB
+  4  178 W     32 °C     32 °C       0 %    113 MHz       0 %    900 MHz     284 MB   196300 MB
+  5  176 W     33 °C     35 °C       0 %    113 MHz       0 %    900 MHz     283 MB   196300 MB
+  6  176 W     32 °C     32 °C       0 %    113 MHz       0 %    900 MHz     283 MB   196300 MB
+  7  175 W     34 °C     32 °C       0 %    113 MHz       0 %    900 MHz     283 MB   196300 MB
+"""
+# The job asks for CSV (`amd-smi monitor --gfx --vram-usage --csv --watch 1`), of which AMD's
+# documentation has no sample. These carry the table's values (GFX_UTIL, GFX_CLOCK, VRAM_USED,
+# VRAM_TOTAL) under the CSV keys in AMD's source (amdsmi_cli, amdsmi_commands.py and
+# amdsmi_logger.py): ROCm 6.2 writes `gpu,gfx,gfx_clock,vram_used,vram_total`; ROCm 7.2 in watch
+# mode writes `timestamp` (epoch seconds) first, an `xcp` column, `gfx_clk`, and with
+# `--vram-usage` also `vram_free` and `vram_percent`, its header again every second, CR LF line
+# ends, a blank line after each block, and a first line asking for Ctrl-C. Whether the CSV's values
+# carry units is not documented, so both forms are here.
+_ROWS = [(g, 114 if g == 0 else 113, 284 if g == 4 else 283) for g in range(8)]
+AMD_SMI_CSV_62 = "gpu,gfx,gfx_clock,vram_used,vram_total\n" + "".join(
+    f"{g},0,{clk},{used},196300\n" for g, clk, used in _ROWS
+)
+AMD_SMI_CSV_62_UNITS = "gpu,gfx,gfx_clock,vram_used,vram_total\n" + "".join(
+    f"{g},0 %,{clk} MHz,{used} MB,196300 MB\n" for g, clk, used in _ROWS
+)
+
+
+def amd_smi_watch_72(times: list[int]) -> str:
+    out = "'CTRL' + 'C' to stop watching output:\r\n"
+    for t in times:
+        out += "timestamp,gpu,xcp,gfx,gfx_clk,vram_used,vram_free,vram_total,vram_percent\r\n"
+        for g, clk, used in _ROWS:
+            out += f"{t},{g},0,0,{clk},{used},{196300 - used},196300,{round(used / 196300 * 100, 2)}\r\n"
+        out += "\r\n"
+    return out
+
+
+# rocm-smi --showuse --showmemuse --showmeminfo vram --csv: AMD documents no sample either. The
+# column labels are rocm_smi.py's (header `device,...`, rows `card<N>,...`, memory in bytes); the
+# values are the table's, in bytes.
+ROCM_SMI_CSV = (
+    "device,GPU use (%),GPU Memory Allocated (VRAM%),GPU Memory Read/Write Activity (%),"
+    "VRAM Total Memory (B),VRAM Total Used Memory (B)\n"
+    + "".join(f"card{g},0,0,0,{196300 * 2**20},{used * 2**20}\n" for g, _, used in _ROWS)
+)
+
+
+def stamped(text: str, when: str = "2026/11/18 06:00:00") -> str:
+    """What the job's sampler writes: each non-empty line stamped with the time it was read."""
+    return "".join(f"{when}, {line}\n" for line in text.replace("\r\n", "\n").splitlines() if line)
+
+
+def _expect_eight(samples):
+    assert [(g, u, m) for _, g, u, m in samples] == [(str(g), 0.0, float(used)) for g, _, used in _ROWS]
+
+
+def test_amd_smi_csv_reads_with_or_without_units():
+    _expect_eight(parse(stamped(AMD_SMI_CSV_62)))
+    _expect_eight(parse(stamped(AMD_SMI_CSV_62_UNITS)))
+
+
+def test_amd_smi_watch_mode_uses_its_own_time_and_its_repeated_headers():
+    samples = parse(stamped(amd_smi_watch_72([1763445600, 1763445601])))
+    assert len(samples) == 16
+    _expect_eight(samples[:8])
+    assert {t for t, *_ in samples[:8]} == {1763445600.0} and {t for t, *_ in samples[8:]} == {1763445601.0}
+
+
+def test_rocm_smis_csv_reads_in_mib():
+    _expect_eight(parse(stamped(ROCM_SMI_CSV)))
+
+
+def test_the_table_and_na_lines_are_skipped_not_misread():
+    assert parse(stamped(AMD_SMI_DOC_TABLE)) == []
+    # partitions without their own counters (CPX mode) show N/A, as in AMD's MI300X sample
+    na = "gpu,gfx,gfx_clock,vram_used,vram_total\n0,0,1427,307,196608\n1,N/A,N/A,512,49152\n"
+    assert [(g, u, m) for _, g, u, m in parse(stamped(na))] == [("0", 0.0, 307.0)]
+
+
+def test_units_in_the_value_or_the_header_are_converted_to_mib():
+    log = "gpu,gfx,vram_used\n0,50 %,1.5 GB\n1,25,2048 MiB\n"
+    assert [(g, u, m) for _, g, u, m in parse(stamped(log))] == [("0", 50.0, 1536.0), ("1", 25.0, 2048.0)]
+
+
+@needs_bash
+def test_the_amd_sampler_stamps_amd_smis_watch_output_and_the_summary_reads_it(tmp_path):
+    b = fake_tools(tmp_path, **{"amd-smi": amd_smi_watch_72([1763445600, 1763445601, 1763445602])})
+    log = tmp_path / "gpu.csv"
+    log.write_text(gpu_sh(b, "gpu_sampler"))
+    lines = log.read_text().splitlines()
+    assert all("\r" not in line for line in lines) and lines[1].endswith(
+        ", timestamp,gpu,xcp,gfx,gfx_clk,vram_used,vram_free,vram_total,vram_percent"
+    )
+    calls = (b / "calls").read_text()
+    assert "monitor --gfx --vram-usage --csv --watch 1" in calls
+    s = gpu_summary(str(log), 1763445600, 1763445602)
+    assert sorted(s) == [str(g) for g in range(8)]
+    assert s["4"] == {
+        "samples": 3, "utilization_mean_percent": 0.0, "utilization_p50_percent": 0.0, "busy_share": 0.0,
+        "memory_used_max_mib": 284.0,
+    }  # fmt: skip
+    assert gpu_summary(str(log), 1763445601, 1763445601)["0"]["samples"] == 1  # the window, by amd-smi's time

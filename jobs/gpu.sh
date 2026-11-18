@@ -15,10 +15,12 @@
 # nvidia-smi's CSV, with a timestamp per line.
 # AMD: Slurm gives the job its GPUs in ROCR_VISIBLE_DEVICES (else HIP_VISIBLE_DEVICES or
 # CUDA_VISIBLE_DEVICES, which HIP also reads). Each server gets its own GPUs in
-# ROCR_VISIBLE_DEVICES and sees them as 0 to k-1 in HIP_VISIBLE_DEVICES and CUDA_VISIBLE_DEVICES,
-# which vLLM's ROCm build reads, so the three never disagree. The log is amd-smi's (or rocm-smi's)
-# CSV, each line prefixed with the time it was read, since these tools write no timestamp of their
-# own.
+# ROCR_VISIBLE_DEVICES, which the ROCm runtime applies first, and sees them as 0 to k-1 in
+# CUDA_VISIBLE_DEVICES, which vLLM's ROCm build reads, and in HIP_VISIBLE_DEVICES: vLLM refuses to
+# start when HIP's and CUDA's differ, and Ray wants HIP's beside ROCR's. The log is amd-smi's CSV
+# (rocm-smi's where amd-smi is missing), each line stamped with the time it was read, as nvidia-smi
+# stamps its own. amd-smi's watch mode adds a timestamp of its own (epoch seconds) in some
+# versions, writes its header again every second and ends lines with CR LF; the reader copes.
 
 gpu_vendor() {
 	if [ -n "${RASCAL_GPU_VENDOR:-}" ]; then
@@ -75,6 +77,7 @@ gpu_visible() { # DEVS
 _gpu_stamp() {
 	local line
 	while IFS= read -r line; do
+		line=${line%$'\r'}
 		[ -n "$line" ] && printf '%(%Y/%m/%d %H:%M:%S)T, %s\n' -1 "$line"
 	done
 	return 0
@@ -87,7 +90,8 @@ gpu_sampler() {
 		;;
 	amd)
 		if [ "$RASCAL_GPU_SMI" = amd-smi ]; then
-			amd-smi monitor --gfx --vram-usage --csv --watch 1 | _gpu_stamp
+			# amd-smi is Python: unbuffered, so that its lines reach the stamp as they are written
+			PYTHONUNBUFFERED=1 amd-smi monitor --gfx --vram-usage --csv --watch 1 | _gpu_stamp
 		else
 			while :; do
 				rocm-smi --showuse --showmemuse --showmeminfo vram --csv | _gpu_stamp

@@ -6,11 +6,14 @@ same format.
 
 - **NVIDIA:** the rest is nvidia-smi's `index, utilization.gpu, memory.used`, in % and MiB, without
   a header or units.
-- **AMD:** the rest is a line of amd-smi's CSV (`amd-smi monitor --gfx --vram-usage --csv`), or of
-  rocm-smi's: a header naming the columns, then a line per GPU. The GPU, its utilization and its
-  memory used are found by their columns' names, which differ between the two tools and their
-  versions; memory is converted to MiB from the unit in the value or the header (none: MB, which
-  amd-smi counts in units of 2^20 bytes). A tool that repeats its header every second is fine.
+- **AMD:** the rest is a line of amd-smi's CSV (`amd-smi monitor --gfx --vram-usage --csv --watch 1`),
+  or of rocm-smi's: a header naming the columns, then a line per GPU. The GPU, its utilization and
+  its memory used are found by their columns' names, which differ between the two tools and their
+  versions (amd-smi: `gpu`, `gfx`, `vram_used`; rocm-smi: `device`, `GPU use (%)`, `VRAM Total
+  Used Memory (B)`). Memory is converted to MiB from the unit in the value or the header; without
+  one it is amd-smi's MB, which it computes as bytes // 2^20. Where amd-smi writes a `timestamp`
+  column (epoch seconds, in watch mode), that time is used. A tool that repeats its header every
+  second is fine, and a line whose utilization is N/A is skipped.
 
 Lines that fit neither are skipped, so a log cut short or a tool's warning costs only those lines.
 """
@@ -83,6 +86,10 @@ def parse_gpu_log(text: str) -> list[Sample]:
         g, u, m = (_column(header, names) for names in (GPU_COLUMNS, UTILIZATION_COLUMNS, MEMORY_COLUMNS))
         if g is None or u is None or m is None:
             continue
+        ts = _column(header, ("timestamp",))
+        own = _number(fields[ts]) if ts is not None else None
+        if own is not None and own[0] > 1e9:  # the tool's own time, epoch seconds
+            t = own[0]
         util, mem = _number(fields[u]), _number(fields[m])
         if util is None or mem is None:  # N/A
             continue
