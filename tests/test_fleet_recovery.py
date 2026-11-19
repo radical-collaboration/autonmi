@@ -238,6 +238,33 @@ def test_a_requeue_that_moves_every_server_rebuilds_each_replica(tmp_path):
     assert [m.url for m in fleet.models] == new
 
 
+def test_a_check_whose_build_fails_builds_again_at_the_next_check(tmp_path):
+    """Building the new model can fail (a client that cannot start yet): the check raises, which
+    Flowgentic counts as the replica still down, and the next check must build again, not return
+    the model for the old URL."""
+    calls = []
+
+    def build(url, key):
+        calls.append((url, key))
+        if len(calls) == 1:
+            raise RuntimeError("the client could not start")
+        return Down({"up": True}, url, key)
+
+    cfg = cfg_for(tmp_path)
+    recovery = Recovery(cfg, build=build, health=lambda url: True, poll_s=0.02)
+    old = Down({"up": True})
+    recovery.models = [old]
+    (tmp_path / "api-key").write_text("k2\n")
+    (tmp_path / "endpoints").write_text("http://a:2\n")
+
+    with pytest.raises(RuntimeError):
+        asyncio.run(recovery.check(0))
+    model = asyncio.run(recovery.check(0))
+    assert model is not old and (model.url, model.key) == ("http://a:2", "k2")
+    assert calls == [("http://a:2", "k2")] * 2
+    assert recovery.metrics()["endpoint_changes"] == [1]  # one new model, not two
+
+
 # --- the real client against a stand-in for vLLM's server -------------------------------------
 
 

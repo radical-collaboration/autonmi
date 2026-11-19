@@ -344,9 +344,9 @@ class Recovery:
         endpoints, key = now
         self.endpoints, self.api_key = endpoints, key
         if (endpoints[i], key) != self.built[i]:
+            model = self.build(endpoints[i], key)  # if it raises, the next check builds again
+            self.models[i], self.built[i] = model, (endpoints[i], key)
             self.generation[i] += 1
-            self.built[i] = (endpoints[i], key)
-            self.models[i] = self.build(endpoints[i], key)
         return self.models[i]
 
     def _per_replica(self, counts) -> list:
