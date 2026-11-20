@@ -119,7 +119,10 @@ def test_calls_wait_for_a_server_restarted_in_place():
     rec = m["recovery"]
     assert rec["outages"][0] >= 1 and rec["down_s"][0] >= 0.2 and rec["gave_up"] == [0]
     assert rec["endpoint_changes"] == [0] and fleet.models[0] is model  # same URL and key: same model
-    assert m["admission_wait_s"]["max"] >= 0.2  # the outage counts as waiting for the model
+    assert m["recovery_s"]["max"] >= 0.2  # the outage counts as recovery, not admission
+    assert m["admission_wait_s"]["max"] < m["recovery_s"]["max"]
+    assert max(v[1] for v in fleet.per_agent.values()) >= 0.2  # and as the agent's wait for the model
+    assert len(fleet.raw()["recovery"]) == len(fleet.raw()["wait"]) == 20
     assert states.counts()[HOST] == 20  # all back in the host
 
 

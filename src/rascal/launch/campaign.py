@@ -670,6 +670,8 @@ def summarize(cfg, runtime, timeline, t_go, t_done, hosts, service, verification
             "model_calls_scripted": sum(bench.model_calls_per_agent(len(r["sims"])) for r in rows),
             "model_admission_wait_s": percentiles(waits),
             "model_service_s": percentiles(services),
+            # the failed tries and the wait for a replica to come back, of calls that met an outage
+            "model_recovery_s": percentiles([x for x in calls["recovery"] if x > 0]),
             "prompt_tokens": int(_sum(fleets, "prompt_tokens")),
             "completion_tokens": int(_sum(fleets, "completion_tokens")),
             "thinking": thinking_summary(bench, fleets, calls, rows),

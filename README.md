@@ -135,12 +135,14 @@ uv pip install --python .venv/bin/python -r requirements-ci.txt -e '.[test]'
 .venv/bin/rascal-launch --runtime local --agents 200 --sim-median 0.05 --no-burn
 ```
 
-Flowgentic is pinned to its 0.5.0 release (the tag's commit), in `requirements-ci.txt`. In a cluster's
+Flowgentic is pinned to its 0.5.1 release (the tag's commit), in `requirements-ci.txt`. In a cluster's
 environment (`RASCAL_VENV`), add it alone: rascal's own requirements bring what it needs.
+0.5.1 keys tool calls and names RHAPSODY tasks differently from 0.5.0, so change a cluster's
+environment between campaigns, not during one.
 
 ```bash
 uv pip install --python "$RASCAL_VENV/bin/python" --no-deps \
-    "flowgentic @ git+https://github.com/stride-research/flowgentic@0911f4372ccc9a878bec2ed4862b1b7470b1069c"
+    "flowgentic @ git+https://github.com/stride-research/flowgentic@f9e82b8e52d964a0327875e7e2ff99da45d3efb7"
 ```
 
 On a Slurm cluster, copy `jobs/local.env.example` to `jobs/local.env` (not committed) and fill in
