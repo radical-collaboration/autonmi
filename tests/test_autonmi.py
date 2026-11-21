@@ -100,12 +100,18 @@ def test_examples_have_the_mini_app_shape(example):
     assert _contract_check().check_example(EXAMPLES / example / "miniapp.py") == []
 
 
-@pytest.mark.skipif(
-    "reuse_event_loop" not in __import__("inspect").signature(
-        __import__("rhapsody.backends", fromlist=["ConcurrentExecutionBackend"]).ConcurrentExecutionBackend.__init__
-    ).parameters,
-    reason="needs RHAPSODY with reuse_event_loop (rhapsody#163)",
-)
+def _rhapsody_reuses_event_loops() -> bool:
+    """Whether this RHAPSODY's Concurrent backend has rhapsody#163's reuse_event_loop."""
+    import inspect
+
+    try:
+        from rhapsody.backends import ConcurrentExecutionBackend
+    except ImportError:
+        return False
+    return "reuse_event_loop" in inspect.signature(ConcurrentExecutionBackend.__init__).parameters
+
+
+@pytest.mark.skipif(not _rhapsody_reuses_event_loops(), reason="needs RHAPSODY with reuse_event_loop (rhapsody#163)")
 def test_screening_with_one_event_loop_per_worker_thread(tmp_path):
     rc = _run(
         "screening", "--agents", "30", "--populations", "2", "--workers", "4", "--lookup-calls", "0",
