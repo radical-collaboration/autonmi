@@ -224,3 +224,10 @@ def percentiles(values, ps=(50, 90, 99), digits: int = 4) -> dict | None:
         out[f"p{p}"] = round(xs[min(int(p / 100 * len(xs)), len(xs) - 1)], digits)
     out["max"] = round(xs[-1], digits)
     return out
+
+
+def outage_percentiles(recoveries) -> dict | None:
+    """Percentiles of the calls' recovery times (the failed tries and the wait for a replica to come
+    back), over the calls that met an outage and then succeeded: a call that gave up leaves no
+    record. None when no call met one."""
+    return percentiles([x for x in recoveries if x > 0])

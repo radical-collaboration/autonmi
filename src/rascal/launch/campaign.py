@@ -24,7 +24,7 @@ from rascal.launch import characterize as ch
 from rascal.launch.runtime import DragonRuntime, LocalRuntime
 from rascal.launch.verify import rank, read_reports, verify
 from rascal.store import open_store
-from rascal.telemetry import CATEGORY, STATE_NAMES, percentiles
+from rascal.telemetry import CATEGORY, STATE_NAMES, outage_percentiles, percentiles
 from rascal.telemetry.vllm import VllmSampler, kv_capacity
 from rascal.toolservice.mcp_server import cpu_s, start_servers, stop_servers
 from rascal.toolservice.service import pack, service_main
@@ -241,7 +241,17 @@ def versions() -> dict:
     from importlib import metadata
 
     out = {"python": platform.python_version()}
-    for dist in ("langgraph", "langchain-core", "langchain-openai", "mcp", "rhapsody-py", "dragonhpc", "numpy"):
+    dists = (
+        "flowgentic",
+        "langgraph",
+        "langchain-core",
+        "langchain-openai",
+        "mcp",
+        "rhapsody-py",
+        "dragonhpc",
+        "numpy",
+    )
+    for dist in dists:
         try:
             out[dist] = metadata.version(dist)
         except metadata.PackageNotFoundError:
@@ -670,8 +680,9 @@ def summarize(cfg, runtime, timeline, t_go, t_done, hosts, service, verification
             "model_calls_scripted": sum(bench.model_calls_per_agent(len(r["sims"])) for r in rows),
             "model_admission_wait_s": percentiles(waits),
             "model_service_s": percentiles(services),
-            # the failed tries and the wait for a replica to come back, of calls that met an outage
-            "model_recovery_s": percentiles([x for x in calls["recovery"] if x > 0]),
+            # the failed tries and the wait for a replica to come back, of the calls that met an outage
+            # and then succeeded; since Flowgentic 0.5.1 model_admission_wait_s leaves this out
+            "model_recovery_s": outage_percentiles(calls["recovery"]),
             "prompt_tokens": int(_sum(fleets, "prompt_tokens")),
             "completion_tokens": int(_sum(fleets, "completion_tokens")),
             "thinking": thinking_summary(bench, fleets, calls, rows),

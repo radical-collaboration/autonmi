@@ -163,7 +163,9 @@ A model server that goes away during a campaign is waited for, up to `--model-ou
 (default 1,800), and the calls go again once it is back. The model job restarts a server that
 dies, on its own port; a model job that is preempted and requeued comes back on new ports, which
 the campaign rereads from `FLEET/endpoints`. The summary counts the calls sent again
-(`results.model_retried_calls`) and the time replicas were down (`results.model_down_s_max`). Give
+(`results.model_retried_calls`), the time replicas were down (`results.model_down_s_max`), and the
+time the calls that met an outage spent waiting it out (`results.model_recovery_s`). Since
+Flowgentic 0.5.1 the admission wait (`results.model_admission_wait_s`) leaves that time out. Give
 long campaigns a `--timeout` (default 7,200 s) beyond their expected time: past it the run fails
 without a summary.
 

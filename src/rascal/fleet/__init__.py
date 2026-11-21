@@ -13,7 +13,8 @@ endpoints and key files, asks the server's `/health`, and builds a new model whe
 came back on another port or with another key.
 
 This module keeps what the characterization needs from each call (Flowgentic hands it a
-`CallRecord`): the wait for admission, the time at the server, the tokens, how many prompt tokens
+`CallRecord`): the wait for admission, the time at the server, the time spent waiting out an outage
+(recovery, which Flowgentic 0.5.1 keeps out of the admission wait), the tokens, how many prompt tokens
 the server found in its prefix cache, the gap since the agent's previous call, and whether a
 simulation ran in between; and the deviations from a parsed tool call.
 
@@ -33,6 +34,7 @@ its usage, so `ReasoningChatOpenAI` counts them from the reasoning text, which i
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import functools
 import json
 import urllib.request
@@ -48,7 +50,12 @@ from flowgentic.fleet import Recovery as FlowgenticRecovery
 from langchain_core.messages import AIMessage, BaseMessage
 
 from rascal.config import ModelConfig
-from rascal.telemetry import AgentStates, percentiles
+from rascal.telemetry import AgentStates, outage_percentiles, percentiles
+
+# Flowgentic 0.5.0's CallRecord has no recovery_s: every call would then fail in `_record`, after
+# the campaign's whole start-up. Stop here instead.
+if "recovery_s" not in {f.name for f in dataclasses.fields(CallRecord)}:
+    raise ImportError("rascal needs Flowgentic 0.5.1 or later: its CallRecord has no recovery_s")
 
 
 def message_chars(messages: list[BaseMessage]) -> int:
@@ -234,7 +241,7 @@ class Fleet:
             "calls_per_replica": s["calls_per_replica"],
             "admission_wait_s": percentiles(self.waits),
             "service_s": percentiles(self.services),
-            "recovery_s": percentiles(self.recoveries),
+            "recovery_s": outage_percentiles(self.recoveries),  # the calls that met an outage, as the summary
             "prompt_tokens": s["prompt_tokens"],
             "completion_tokens": s["completion_tokens"],
             "cached_tokens": s["cached_tokens"],
