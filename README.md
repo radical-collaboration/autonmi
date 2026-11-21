@@ -135,12 +135,14 @@ uv pip install --python .venv/bin/python -r requirements-ci.txt -e '.[test]'
 .venv/bin/rascal-launch --runtime local --agents 200 --sim-median 0.05 --no-burn
 ```
 
-Flowgentic is pinned to its 0.5.0 release (the tag's commit), in `requirements-ci.txt`. In a cluster's
+Flowgentic is pinned to its 0.5.1 release (the tag's commit), in `requirements-ci.txt`. In a cluster's
 environment (`RASCAL_VENV`), add it alone: rascal's own requirements bring what it needs.
+0.5.1 keys tool calls and names RHAPSODY tasks differently from 0.5.0, so change a cluster's
+environment between campaigns, not during one.
 
 ```bash
 uv pip install --python "$RASCAL_VENV/bin/python" --no-deps \
-    "flowgentic @ git+https://github.com/stride-research/flowgentic@0911f4372ccc9a878bec2ed4862b1b7470b1069c"
+    "flowgentic @ git+https://github.com/stride-research/flowgentic@f9e82b8e52d964a0327875e7e2ff99da45d3efb7"
 ```
 
 On a Slurm cluster, copy `jobs/local.env.example` to `jobs/local.env` (not committed) and fill in
@@ -161,7 +163,9 @@ A model server that goes away during a campaign is waited for, up to `--model-ou
 (default 1,800), and the calls go again once it is back. The model job restarts a server that
 dies, on its own port; a model job that is preempted and requeued comes back on new ports, which
 the campaign rereads from `FLEET/endpoints`. The summary counts the calls sent again
-(`results.model_retried_calls`) and the time replicas were down (`results.model_down_s_max`). Give
+(`results.model_retried_calls`), the time replicas were down (`results.model_down_s_max`), and the
+time the calls that met an outage spent waiting it out (`results.model_recovery_s`). Since
+Flowgentic 0.5.1 the admission wait (`results.model_admission_wait_s`) leaves that time out. Give
 long campaigns a `--timeout` (default 7,200 s) beyond their expected time: past it the run fails
 without a summary.
 

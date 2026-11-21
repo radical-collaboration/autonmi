@@ -13,7 +13,8 @@ endpoints and key files, asks the server's `/health`, and builds a new model whe
 came back on another port or with another key.
 
 This module keeps what the characterization needs from each call (Flowgentic hands it a
-`CallRecord`): the wait for admission, the time at the server, the tokens, how many prompt tokens
+`CallRecord`): the wait for admission, the time at the server, the time spent waiting out an outage
+(recovery, which Flowgentic 0.5.1 keeps out of the admission wait), the tokens, how many prompt tokens
 the server found in its prefix cache, the gap since the agent's previous call, and whether a
 simulation ran in between; and the deviations from a parsed tool call.
 
@@ -33,6 +34,7 @@ its usage, so `ReasoningChatOpenAI` counts them from the reasoning text, which i
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import functools
 import json
 import urllib.request
@@ -50,6 +52,11 @@ from langchain_core.messages import AIMessage, BaseMessage
 from rascal.config import ModelConfig
 from rascal.telemetry import AgentStates, percentiles
 
+# Flowgentic 0.5.0's CallRecord has no recovery_s: every call would then fail in `_record`, after
+# the campaign's whole start-up. Stop here instead.
+if "recovery_s" not in {f.name for f in dataclasses.fields(CallRecord)}:
+    raise ImportError("rascal needs Flowgentic 0.5.1 or later: its CallRecord has no recovery_s")
+
 
 def message_chars(messages: list[BaseMessage]) -> int:
     """Characters of a conversation: contents and tool calls."""
@@ -62,18 +69,27 @@ def message_chars(messages: list[BaseMessage]) -> int:
     return n
 
 
+def outage_percentiles(recoveries) -> dict | None:
+    """Percentiles of the calls' recovery times (the failed tries and the wait for a replica to come
+    back), over the calls that met an outage and then succeeded: a call that gave up leaves no
+    record. None when no call met one. The fleet's metrics and the campaign's summary both use it."""
+    return percentiles([x for x in recoveries if x > 0])
+
+
 def share_of(cap: int, share: float) -> int:
     """A process's share of a replica's cap: at least 1."""
     return max(1, int(cap * share))
 
 
-# Per call: when it ended, its replica, admission wait and service (s), tokens (prompt, of them in
-# the prefix cache, completion), the gap since the agent's previous call ended (s, -1 for a first
-# call), whether a simulation ran just before it, the admission estimate (tokens), and the agent's
-# previous prompt (tokens, -1 for a first call). With the reasoning knob, also the call's thinking
-# budget and its thinking tokens (`THINK_FIELDS`).
+# Per call: when it ended, its replica, admission wait, service and recovery (s: the failed tries and
+# the wait for a replica to come back, after an outage), tokens (prompt, of them in the prefix cache,
+# completion), the gap since the agent's previous call ended (s, -1 for a first call), whether a
+# simulation ran just before it, the admission estimate (tokens), and the agent's previous prompt
+# (tokens, -1 for a first call). With the reasoning knob, also the call's thinking budget and its
+# thinking tokens (`THINK_FIELDS`).
 CALL_FIELDS = (
-    "t_end", "replica", "wait", "service", "prompt", "cached", "completion", "gap", "after_sim", "estimate", "prev_prompt",
+    "t_end", "replica", "wait", "service", "recovery", "prompt", "cached", "completion", "gap", "after_sim", "estimate",
+    "prev_prompt",
 )  # fmt: skip
 THINK_FIELDS = ("budget", "thinking")
 _TYPES = {"replica": "h", "prompt": "l", "cached": "l", "completion": "l", "after_sim": "b", "estimate": "l", "prev_prompt": "l", "budget": "l", "thinking": "l"}  # fmt: skip
@@ -115,8 +131,10 @@ class Fleet:
         self.name = name
         self.waits = array("d")
         self.services = array("d")
+        self.recoveries = array("d")
         self.deviations: Counter[str] = Counter()
-        self.per_agent: dict[str, list] = {}  # thread id -> [calls, admission wait s, service s, thinking tokens]
+        # thread id -> [calls, model wait s (admission and recovery), service s, thinking tokens]
+        self.per_agent: dict[str, list] = {}
         self.rec = {f: array(_TYPES.get(f, "d")) for f in CALL_FIELDS}
         # the reasoning knob: what a call with a thinking budget sends (`budget -> kwargs`), and its record
         self.think_kwargs = think_kwargs or (lambda b: {"think_budget": b})
@@ -162,15 +180,17 @@ class Fleet:
         if rec is None:
             rec = self.per_agent[c.agent_id] = [0, 0.0, 0.0, 0]
         rec[0] += 1
-        rec[1] += c.wait_s
+        rec[1] += c.wait_s + c.recovery_s  # an agent waits for the model through an outage too
         rec[2] += c.service_s
         self.waits.append(c.wait_s)
         self.services.append(c.service_s)
+        self.recoveries.append(c.recovery_s)
         r = self.rec
         r["t_end"].append(c.t_end)
         r["replica"].append(c.replica)
         r["wait"].append(c.wait_s)
         r["service"].append(c.service_s)
+        r["recovery"].append(c.recovery_s)
         r["prompt"].append(c.prompt_tokens)
         r["cached"].append(c.cached_tokens or 0)
         r["completion"].append(c.completion_tokens)
@@ -228,6 +248,7 @@ class Fleet:
             "calls_per_replica": s["calls_per_replica"],
             "admission_wait_s": percentiles(self.waits),
             "service_s": percentiles(self.services),
+            "recovery_s": outage_percentiles(self.recoveries),  # the calls that met an outage, as the summary
             "prompt_tokens": s["prompt_tokens"],
             "completion_tokens": s["completion_tokens"],
             "cached_tokens": s["cached_tokens"],

@@ -119,8 +119,36 @@ def test_calls_wait_for_a_server_restarted_in_place():
     rec = m["recovery"]
     assert rec["outages"][0] >= 1 and rec["down_s"][0] >= 0.2 and rec["gave_up"] == [0]
     assert rec["endpoint_changes"] == [0] and fleet.models[0] is model  # same URL and key: same model
-    assert m["admission_wait_s"]["max"] >= 0.2  # the outage counts as waiting for the model
+    assert m["recovery_s"]["max"] >= 0.2  # the outage counts as recovery, not admission
+    assert m["admission_wait_s"]["max"] < 0.1  # admission took none of the outage
+    assert max(v[1] for v in fleet.per_agent.values()) >= 0.2  # and as the agent's wait for the model
+    raw = fleet.raw()  # what the host writes, and the summary reads
+    assert len(raw["recovery"]) == len(raw["wait"]) == 20
+    assert raw["recovery"] == list(fleet.recoveries) and max(raw["recovery"]) >= 0.2
+    assert m["recovery_s"]["count"] == sum(1 for x in raw["recovery"] if x > 0)  # only calls that met it
     assert states.counts()[HOST] == 20  # all back in the host
+
+
+def test_the_summary_reads_each_calls_recovery_from_the_hosts_records(tmp_path):
+    """`results.model_recovery_s` is over the raw `recovery` column of every agent process, and only
+    over the calls that met an outage; the summary also says which Flowgentic counted the waits."""
+    from importlib import metadata
+
+    from rascal.fleet import CALL_FIELDS, outage_percentiles
+    from rascal.launch.campaign import load_calls, versions
+
+    n = 6
+    rec = {f: [0.0] * n for f in CALL_FIELDS}
+    rec["wait"] = [0.01, 0.02, 0.03, 0.04, 0.05, 0.06]
+    rec["recovery"] = [0.0, 0.0, 0.5, 0.0, 1.5, 0.0]
+    (tmp_path / "fleet-0.json").write_text(json.dumps(rec))
+    (tmp_path / "fleet-1.json").write_text(json.dumps({**rec, "recovery": [0.0] * n}))
+    calls = load_calls(tmp_path, 2)
+    assert calls["recovery"] == rec["recovery"] + [0.0] * n and calls["wait"] == rec["wait"] * 2
+    p = outage_percentiles(calls["recovery"])
+    assert p["count"] == 2 and p["mean"] == 1.0 and p["max"] == 1.5
+    assert outage_percentiles([0.0, 0.0]) is None  # a campaign without outages
+    assert versions()["flowgentic"] == metadata.version("flowgentic")
 
 
 def test_a_call_fails_once_the_outage_lasts_too_long():

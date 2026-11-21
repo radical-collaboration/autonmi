@@ -241,7 +241,17 @@ def versions() -> dict:
     from importlib import metadata
 
     out = {"python": platform.python_version()}
-    for dist in ("langgraph", "langchain-core", "langchain-openai", "mcp", "rhapsody-py", "dragonhpc", "numpy"):
+    dists = (
+        "flowgentic",
+        "langgraph",
+        "langchain-core",
+        "langchain-openai",
+        "mcp",
+        "rhapsody-py",
+        "dragonhpc",
+        "numpy",
+    )
+    for dist in dists:
         try:
             out[dist] = metadata.version(dist)
         except metadata.PackageNotFoundError:
@@ -597,6 +607,8 @@ def summarize(cfg, runtime, timeline, t_go, t_done, hosts, service, verification
     lookups_again = sum(max(0, r["lookups"] - bench.lookup_calls) for r in rows)
     if lookups_again:
         deviations["lookup_asked_again"] = lookups_again  # after a failed lookup, or by the model's choice
+    from rascal.fleet import outage_percentiles
+
     calls = load_calls(Path(cfg.run_dir) / "raw", cfg.processes)
     waits, services = calls["wait"], calls["service"]
     suspensions, resumes, from_store = (int(_sum(hosts, k)) for k in ("suspensions", "resumes", "resumes_from_store"))
@@ -670,6 +682,9 @@ def summarize(cfg, runtime, timeline, t_go, t_done, hosts, service, verification
             "model_calls_scripted": sum(bench.model_calls_per_agent(len(r["sims"])) for r in rows),
             "model_admission_wait_s": percentiles(waits),
             "model_service_s": percentiles(services),
+            # the failed tries and the wait for a replica to come back, of the calls that met an outage
+            # and then succeeded; since Flowgentic 0.5.1 model_admission_wait_s leaves this out
+            "model_recovery_s": outage_percentiles(calls["recovery"]),
             "prompt_tokens": int(_sum(fleets, "prompt_tokens")),
             "completion_tokens": int(_sum(fleets, "completion_tokens")),
             "thinking": thinking_summary(bench, fleets, calls, rows),
