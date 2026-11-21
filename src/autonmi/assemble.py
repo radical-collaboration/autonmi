@@ -313,6 +313,8 @@ def assemble(run_dir: str | Path) -> dict:
         "simulations_per_s": round(len(ends) / span, 2) if span else None,
         "model_calls_per_s": round(calls / span, 2) if span and calls is not None else None,
         "agent_seconds_by_category": met and met["agent_seconds_by_category"],
+        "flowgentic_export": (report.get("components", {}).get("flowgentic") or {}).get("counts"),
+        "model_servers": (report.get("components", {}).get("vllm") or {}).get("counts"),
         "agent_states_over_time": states,
         "per_population": per_pop,
         "checks": checks,
