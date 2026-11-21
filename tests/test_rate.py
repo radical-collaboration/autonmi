@@ -144,3 +144,152 @@ def test_the_rate_after_the_warm_up_needs_a_span_as_long_as_the_window_minimum()
     assert short["calls_per_s_after_warmup"] is None  # a few seconds' count, at a real point's scale
     past = rate.summarize(records, 2, "evicted", 0, warmup_s=length + 1)
     assert past["after_warmup_s"] == 0.0 and past["calls_per_s_after_warmup"] is None
+
+
+def test_the_servers_counters_over_a_window():
+    url = "http://srv:8000"
+    series = {
+        "t": [0.0, 1.0, 2.0, 3.0],
+        "kv_cache_usage_perc": [0.1, 0.5, 0.7, 0.9],
+        "num_requests_running": [1, 4, 4, 2],
+        "num_requests_waiting": [0, 2, None, 0],
+        "prompt_tokens_total": [0, 1000, 3000, 5000],
+        "generation_tokens_total": [0, 10, 30, 50],
+        "request_prefill_kv_computed_tokens_sum": [0, 500, 1500, 2500],
+        "num_preemptions_total": [0, 0, 0, None],
+    }
+    raw = {"series": {url: series, "http://idle:8000": {**series, "t": [9.0]}},
+           "cache_info": {url: {"num_gpu_blocks": "100", "block_size": "16"}}}  # fmt: skip
+    v = rate.vllm_window(raw, 0.5, 3.0)
+    assert list(v) == [url]  # a server with fewer than two samples in the window is left out
+    w = v[url]
+    assert w["kv_cache_usage"] == {"mean": 0.7, "max": 0.9} and w["waiting"] == {"mean": 1.0, "max": 2}
+    assert w["prompt_tokens_per_s"] == 2000.0 and w["prompt_tokens_computed_per_s"] == 1000.0
+    assert w["generation_tokens_per_s"] == 20.0 and w["preemptions_per_s"] is None
+    assert w["kv_capacity_tokens"] == 1600
+
+
+class FakeServer:
+    """A model server that speaks enough of vLLM's OpenAI API and metrics for the probe: every reply
+    a `note` call with some reasoning, half its prompt from the prefix cache."""
+
+    def __init__(self, kv_tokens: int) -> None:
+        import threading
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+        self.bodies: list[dict] = []
+        self.prompt = self.generated = 0
+        server = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *args) -> None:
+                pass
+
+            def _send(self, body: bytes, kind: str) -> None:
+                self.send_response(200)
+                self.send_header("Content-Type", kind)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def do_GET(self) -> None:
+                metrics = (
+                    f'vllm:num_requests_running{{model_name="m"}} 1\n'
+                    f'vllm:num_requests_waiting{{model_name="m"}} 0\n'
+                    f'vllm:kv_cache_usage_perc{{model_name="m"}} 0.5\n'
+                    f'vllm:prompt_tokens_total{{model_name="m"}} {server.prompt}\n'
+                    f'vllm:generation_tokens_total{{model_name="m"}} {server.generated}\n'
+                    f'vllm:request_prefill_kv_computed_tokens_sum{{model_name="m"}} {server.prompt // 2}\n'
+                    f'vllm:cache_config_info{{block_size="16",num_gpu_blocks="{kv_tokens // 16}"}} 1.0\n'
+                )
+                self._send(metrics.encode(), "text/plain")
+
+            def do_POST(self) -> None:
+                body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                server.bodies.append(body)
+                time.sleep(0.005)
+                prompt = len(json.dumps(body["messages"])) // 4
+                server.prompt += prompt
+                server.generated += 20
+                reply = {
+                    "id": "r", "object": "chat.completion", "created": 0, "model": body["model"],
+                    "choices": [{"index": 0, "finish_reason": "tool_calls", "message": {
+                        "role": "assistant", "content": None, "reasoning_content": "a" * 30,
+                        "tool_calls": [{"id": "t", "type": "function",
+                                        "function": {"name": "note", "arguments": '{"text": "x"}'}}]}}],
+                    "usage": {"prompt_tokens": prompt, "completion_tokens": 20, "total_tokens": prompt + 20,
+                              "prompt_tokens_details": {"cached_tokens": prompt // 2}},
+                }  # fmt: skip
+                self._send(json.dumps(reply).encode(), "application/json")
+
+        self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.url = f"http://127.0.0.1:{self.httpd.server_address[1]}"
+        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+
+    def close(self) -> None:
+        self.httpd.shutdown()
+
+
+def test_the_sender_asks_for_the_budget_and_reads_the_reply():
+    from rascal.config import ModelConfig
+
+    srv = FakeServer(kv_tokens=16_000)
+    try:
+        model = ModelConfig(name="Qwen3-8B")
+        send = rate.openai_sender(srv.url, "key", model, [{"type": "function", "function": {"name": "note"}}], 512)
+        call = rate.Call(0, 3, [{"role": "user", "content": "x" * 400}], True, True)
+        rec = asyncio.run(send(call, 64))
+        plain = asyncio.run(send(call, 0))
+    finally:
+        srv.close()
+    thought, nothing = srv.bodies
+    assert thought["thinking_token_budget"] == 64 and thought["max_tokens"] == 512 + 64
+    assert thought["chat_template_kwargs"] == model.thinking_on and thought["temperature"] == 0
+    assert "thinking_token_budget" not in nothing and nothing["max_tokens"] == 512
+    assert nothing["chat_template_kwargs"] == model.thinking_off
+    prompt = len(json.dumps(call.messages)) // 4
+    assert (rec["prompt"], rec["cached"], rec["completion"], rec["tool"]) == (prompt, prompt // 2, 20, True)
+    # thinking tokens without a tokenizer: the completion's tokens shared by characters, reasoning against the rest
+    assert rec["thinking"] == round(20 * 30 / (30 + len('{"text": "x"}'))) and plain["t1"] >= plain["t0"]
+
+
+def test_the_probe_end_to_end_against_a_server(kept, tmp_path):
+    _, convs, _ = rate.conversations(kept)
+    tokens = sum(rate.context_tokens(c) for c in convs)
+    kv = int(1.5 * tokens) // 16 * 16  # the kept contexts fill 2/3 of it: the evicted walk takes copies
+    srv = FakeServer(kv_tokens=kv)
+    out = tmp_path / "rates.json"
+    try:
+        argv = ["--run", str(kept), "--endpoint", srv.url, "--ns", "2", "--modes", "cached,evicted", "--think-budgets",
+                "64", "--min-calls", "10", "--min-s", "2.2", "--max-s", "10", "--pause-s", "0", "--raw-dir",
+                str(tmp_path / "raw"), "--out", str(out), "--label", "fake"]  # fmt: skip
+        assert rate.main(argv) == 0
+    finally:
+        srv.close()
+    r = json.loads(out.read_text())
+    assert r["evicted_copies"] == -(-2 * kv // int(tokens)) >= 3 and r["conversations"] == len(convs)
+    assert r["kv_capacity_tokens"] == kv and r["label"] == "fake"
+    cached, evicted = r["points"]
+    assert (cached["mode"], evicted["mode"]) == ("cached", "evicted") and cached["window_opened"]
+    assert evicted["conversations_touched"] > len(convs)  # the copies
+    assert all(p["calls"] >= 10 and p["errors"] == 0 and p["prefix_cache_hit"] == pytest.approx(0.5, abs=0.01)
+               for p in r["points"])  # fmt: skip
+    v = next(iter(cached["vllm"].values()))
+    assert v["kv_capacity_tokens"] == kv and v["prompt_tokens_per_s"] > 0
+    budgets = {b.get("thinking_token_budget", 0) for b in srv.bodies}
+    assert budgets == {0, 64}  # decision calls think, the others don't
+    assert sorted(p.name for p in (tmp_path / "raw").iterdir()) == ["rate-cached-64-2.jsonl", "rate-evicted-64-2.jsonl"]
+    assert "| cached | 64 | 2 |" in r["table"]
+
+
+def test_every_host_that_keeps_conversations_writes_them_and_the_tools(tmp_path):
+    s = campaign(tmp_path, "local", 20, launch={"keep_conversations": 20}, plan_calls=1)
+    assert s["ok"]
+    raw = tmp_path / "run" / "raw"
+    assert sorted(p.name for p in raw.glob("conversations-*.jsonl")) == ["conversations-0.jsonl", "conversations-1.jsonl"]
+    tools = json.loads((raw / "tools.json").read_text())
+    assert sorted(t["function"]["name"] for t in tools) == ["analyze", "lookup_reference", "note", "report", "simulate"]
+    note = next(t for t in tools if t["function"]["name"] == "note")["function"]["parameters"]
+    assert list(note["properties"]) == ["text"]  # the injected state, call id and config stay hidden from the model
+    _, convs, _ = rate.conversations(tmp_path / "run")
+    assert len(convs) == 20

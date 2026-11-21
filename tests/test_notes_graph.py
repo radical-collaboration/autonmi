@@ -9,16 +9,21 @@ import asyncio
 import json
 from types import SimpleNamespace
 
-from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
+import pytest
+from flowgentic.host import Agent
+from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 from langchain_core.tools import tool
 from langgraph.checkpoint.memory import InMemorySaver
+from langgraph.errors import GraphRecursionError
+from langgraph.types import Command, interrupt
 
 from rascal.config import Benchmark
 from rascal.fleet import Fleet
-from rascal.host.agent_host import AgentRecord
+from rascal.host.agent_host import AgentHost, AgentRecord, _Runner
 from rascal.store import MemoryStore
 from rascal.workflow import physics
 from rascal.workflow.graph import build_graph, note_runs
+from rascal.workflow.prompts import NUDGE
 from rascal.workflow.tools import inline_tools
 
 CID = "mat-000003"
@@ -54,9 +59,10 @@ class ScriptedFleet:
         return AIMessage("", tool_calls=calls, usage_metadata=usage)
 
 
-def workflow_tools(bench: Benchmark, converge_after: int = 1):
+def workflow_tools(bench: Benchmark, converge_after: int = 1, suspend: bool = False):
     """`note` and `report` as the workflow has them, and stand-ins for the lookup, the simulation and
-    the analysis (converged after `converge_after` analyses)."""
+    the analysis (converged after `converge_after` analyses). With `suspend` the simulation suspends
+    the agent, as Flowgentic's task tool does, and returns the value it is resumed with."""
     rec = AgentRecord(CID)
     ctx = SimpleNamespace(
         bench=bench, store=MemoryStore(), records={CID: rec},
@@ -72,6 +78,8 @@ def workflow_tools(bench: Benchmark, converge_after: int = 1):
     @tool
     async def simulate(temperature: float, doping: float) -> str:
         """Runs a simulation."""
+        if suspend:
+            return json.dumps(interrupt({"simulate": [temperature, doping]}))
         return json.dumps({"result_key": f"res/{CID}/{temperature}"})
 
     @tool
@@ -128,3 +136,82 @@ def test_a_reply_before_the_last_note_that_calls_no_tool_counts_as_a_decision_wi
     # a text reply right after the analysis, before any reflection, ends the agent: counted too
     msgs, fleet, _ = run(bench, [LOOKUP, NOTE, NOTE, SIMULATE, ANALYZE, "DONE"])
     assert (fleet.decisions, fleet.decisions_no_tool_call) == (2, 1)
+
+
+def contents(msgs: list, name: str) -> list[dict]:
+    return [json.loads(m.content) for m in msgs if isinstance(m, ToolMessage) and m.name == name]
+
+
+def test_the_note_tool_answers_a_model_that_strays_through_the_tool_node():
+    bench = Benchmark(agents=10, plan_calls=2)
+    # two notes in one reply, a third note, the work, and a note after the report
+    script = [LOOKUP, NOTE + NOTE, NOTE, SIMULATE, ANALYZE, NOTE, NOTE, REPORT, NOTE, "DONE"]
+    msgs, fleet, rec = run(bench, script)
+    notes = contents(msgs, "note")
+    assert [n["saved"] for n in notes] == ["note 1 of 2", "note 2 of 2", "note 3 of 2", "note 1 of 2", "note 2 of 2",
+                                           "note 1 of 2"]  # fmt: skip
+    assert "hint" not in notes[0] and "hint" not in notes[1]
+    assert "call simulate or report" in notes[2]["hint"]  # past the N-th note
+    assert notes[5]["hint"] == "Your report is saved. Reply with the single word DONE."
+    assert rec.notes == 6 and note_runs(msgs, bench) == ([3, 2], 1)  # the note after the report: misplaced
+    assert (fleet.decisions, fleet.decisions_no_tool_call) == (3, 0)  # after notes 2, 3 and the reflection
+
+
+def test_a_note_beside_a_simulation_that_suspends_runs_once():
+    """Each tool call is its own task, so on resume only the simulation runs again."""
+    bench = Benchmark(agents=10, plan_calls=1)
+    fleet = ScriptedFleet([LOOKUP, NOTE + SIMULATE, ANALYZE, NOTE, REPORT, "DONE"])
+    tools, rec = workflow_tools(bench, suspend=True)
+    graph = build_graph(fleet, tools, InMemorySaver(), bench)
+    config = {"configurable": {"thread_id": CID}, "recursion_limit": 100}
+    start = {"messages": [SystemMessage("system"), HumanMessage(f"Candidate material: {CID}.")]}
+    first = asyncio.run(graph.ainvoke(start, config))
+    assert first.get("__interrupt__") and rec.notes == 1
+    out = asyncio.run(graph.ainvoke(Command(resume={"result_key": f"res/{CID}/800.0"}), config))
+    assert rec.notes == 2 and rec.report is not None
+    assert [m.name for m in out["messages"] if isinstance(m, ToolMessage)].count("note") == 2
+
+
+class Host:
+    """What the agent host's runner and `AgentHost._ended` use: the records, the benchmark, the
+    conversations kept."""
+
+    _ended = AgentHost._ended
+
+    def __init__(self, bench: Benchmark, rec: AgentRecord, keep: int) -> None:
+        self.bench = bench
+        self.records = {CID: rec}
+        self.cfg = SimpleNamespace(keep_conversations=keep)
+        self.conversations: dict[str, list] = {}
+
+
+def host_run(bench: Benchmark, script: list, keep: int = 10):
+    fleet = ScriptedFleet(script)
+    tools, rec = workflow_tools(bench)
+    host = Host(bench, rec, keep)
+    runner = _Runner(host, build_graph(fleet, tools, InMemorySaver(), bench))
+    start = {"messages": [SystemMessage("system"), HumanMessage(f"Candidate material: {CID}.")]}
+    return host, rec, runner, Agent(CID, start)
+
+
+def test_a_nudged_agent_is_kept_with_the_nudge_and_its_notes_counted():
+    bench = Benchmark(agents=10, plan_calls=2)
+    script = [LOOKUP, NOTE, NOTE, SIMULATE, ANALYZE, NOTE, NOTE, "I am done.", REPORT, "DONE"]
+    host, rec, runner, agent = host_run(bench, script)
+    asyncio.run(runner.start(agent))
+    assert rec.nudges == 1 and rec.finished
+    kept = host.conversations[CID]
+    assert any(m["type"] == "human" and m["data"]["content"] == NUDGE for m in kept)
+    assert (rec.note_runs, rec.notes_misplaced) == ([2, 2], 0)
+    # an agent past `keep_conversations` has its notes counted, and is not kept
+    host, rec, runner, agent = host_run(bench, script, keep=3)
+    asyncio.run(runner.start(agent))
+    assert host.conversations == {} and rec.note_runs == [2, 2]
+
+
+def test_an_agent_stopped_at_the_recursion_limit_is_neither_kept_nor_counted():
+    bench = Benchmark(agents=10, plan_calls=2)
+    host, rec, runner, agent = host_run(bench, [LOOKUP] + [NOTE] * 60)
+    with pytest.raises(GraphRecursionError):
+        asyncio.run(runner.start(agent))
+    assert host.conversations == {} and rec.note_runs == [] and not rec.finished

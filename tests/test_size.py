@@ -58,3 +58,19 @@ def test_gpus_and_cores_follow_from_the_work_and_the_rates(tmp_path):
     assert "| GPUs in 1 h | cores in 1 h | GPUs in 30 min | cores in 30 min |" in table
     with pytest.raises(ValueError, match="0 points match"):
         size.rate_of({"probe": "rate.json", "n": 32}, tmp_path)
+
+
+def test_a_campaigns_rate_with_replicas_over_two_gpus(tmp_path):
+    (tmp_path / "tp2").mkdir()
+    # one replica over two GPUs served 11.25 calls/s; the campaign's own work sets the setting
+    summary(tmp_path / "tp2" / "summary.json", 1000, 8_567, 2_783, 2_783 * 2.2, 11.25, 1)
+    spec = {
+        "settings": {"default": {"summary": "tp2/summary.json", "sim_mean_s": 11.33}},
+        "rates": [{"setting": "default", "model": "Qwen3-32B", "gpus_per_replica": 2, "campaign": "tp2/summary.json"}],
+    }
+    (row,) = size.size(spec, tmp_path, 100_000, [3600.0])
+    assert row["calls_per_s_per_replica"] == 11.25 and row["gpus_per_replica"] == 2
+    assert row["model_calls"] == 856_700 and row["gpus_3600s"] == 2 * 22  # 856,700 / (3600 * 11.25) = 21.2 replicas
+    assert row["gpu_hours"] == pytest.approx(856_700 / 11.25 * 2 / 3600, abs=0.05)
+    assert row["cores_3600s"] == 876  # the setting's simulations, at the 11.33 s it is rescaled to
+    assert row["rate_source"] == "tp2"

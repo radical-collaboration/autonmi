@@ -284,3 +284,41 @@ def test_with_the_reasoning_knob_the_budget_goes_to_the_call_after_the_notes(tmp
     t = s["results"]["thinking"]
     assert s["results"]["decision_calls"] == s["results"]["simulations"] + 30 == t["thinking_per_decision_call"]["count"]
     assert s["results"]["decision_calls_without_tool_call"] == 0 and s["ok"] and "decision_calls" not in t
+
+
+def test_note_runs_with_several_lookups_and_after_a_nudge():
+    b = Benchmark(plan_calls=2, lookup_calls=3)
+    start = [SystemMessage("s"), HumanMessage("task")]
+
+    def conv(*names):
+        out = list(start)
+        for n in names:
+            out += [_ask(n), _tool(n)]
+        return out
+
+    lookups = ("lookup_reference",) * 3
+    assert note_runs(conv(*lookups, "note", "note", "simulate", "analyze", "note", "note", "report"), b) == ([2, 2], 0)
+    # a note between the lookups opens a decision point of its own, so that agent is not exact
+    between = conv("lookup_reference", "note", "lookup_reference", "lookup_reference", "note", "note", "simulate")
+    assert note_runs(between, b) == ([1, 2], 0)
+    # after a nudge, a note still counts at the last decision point
+    one = Benchmark(plan_calls=2)
+    nudged = [*conv("lookup_reference", "note", "note", "simulate", "analyze"), AIMessage("done"),
+              HumanMessage(prompts.NUDGE), _ask("note"), _tool("note"), _ask("report"), _tool("report")]  # fmt: skip
+    assert note_runs(nudged, one) == ([2, 1], 0)
+
+
+def test_the_notes_summary_counts_what_a_straying_model_does():
+    from rascal.launch.campaign import notes_summary
+
+    rows = [
+        {"sims": [1, 2], "note_runs": [2, 2, 2], "notes": 6, "note_chars": 600},  # exact
+        {"sims": [1], "note_runs": [3, 1], "notes_misplaced": 1, "notes": 5, "note_chars": 500},  # one extra, one short
+        {"sims": [1, 2], "note_runs": [2], "notes": 2, "note_chars": 200},  # stopped after its plan
+    ]
+    s = notes_summary(Benchmark(agents=3, plan_calls=2), rows)
+    assert s == {
+        "plan_calls": 2, "notes": 13, "notes_per_agent": 4.33, "decision_points": 8, "decision_points_exact": 4,
+        "agents_exact": 1, "notes_extra": 2, "notes_missing": 5, "note_chars_per_note": 100.0,
+    }  # fmt: skip
+    assert notes_summary(Benchmark(agents=3), rows) is None
