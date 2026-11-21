@@ -315,3 +315,33 @@ a 100K run's simulation workers do:
 `pytest` runs the unit tests and a local end-to-end campaign (100 agents, two agent processes). The
 same campaign under Dragon, with RaDEX and RHAPSODY's native backend, runs with `jobs/submit test`.
 CI runs everything but the Dragon test.
+
+## The framework (experimental)
+
+`src/autonmi/` grows the framework beside `rascal`, which runs the demo. A mini-app is an AsyncFlow
+application: its script owns the engine, its telemetry and workflow-mini-apps' `MiniApp`. AUTONMI adds
+populations of agents to its graph, each population with an AsyncFlow engine of its own, so every
+simulation is an AsyncFlow task. An application gives an agent definition: a tool-calling agent run by
+Flowgentic's loop, or a scripted agent whose code chooses each step.
+
+- `autonmi.apps.screening`: this benchmark's workload, imported from `rascal`, on Flowgentic's loop.
+  With the stub model its per-agent results equal `rascal-launch`'s (`scripts/parity_screening.py`).
+- `autonmi.apps.fusion`: the fusion mini-app's decision logic (`fusion_miniapp.decide`), unchanged, as
+  scripted agents. With fusion's stub its per-agent results equal fusion's own run
+  (`scripts/parity_fusion.py`).
+- `autonmi.assemble`: the run's telemetry, from every component's own records (each engine's RHAPSODY
+  checkpoint, Flowgentic's OpenTelemetry metrics, the application's rows), checked alone and against
+  each other; writes `summary.json`.
+
+```bash
+.venv/bin/python examples/screening/miniapp.py --agents 200 --populations 2 --sim-median 0.05 --no-burn
+.venv/bin/python examples/fusion/miniapp.py --agents 100 --populations 2
+```
+
+It needs what is not released yet: Flowgentic's loop and its task tools on an AsyncFlow engine
+(stride-research/flowgentic#153 and #154, merged together), AsyncFlow's joinable shutdown
+(`fix/joinable-shutdown`), workflow-mini-apps' `MiniApp` (`feature/miniapp-telemetry`) and
+`opentelemetry-sdk`; `fusion_miniapp` for the fusion example. `tests/test_autonmi.py` skips without them.
+Not yet ported to the screening application: notes, the reasoning knob, the nudge, long tool results.
+Populations run as AsyncFlow blocks in one process on RHAPSODY's Concurrent backend; on Dragon they
+become tasks placed on nodes.
