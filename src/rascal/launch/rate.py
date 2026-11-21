@@ -27,7 +27,10 @@ Two ways to walk the conversations:
 
 A point's window opens when every worker has made its first call and closes after `min_calls`
 calls, `min_s` seconds and twice the median latency so far, or at `max_s`. Rates count the calls
-that end in the window; the server's counters (`rascal.telemetry.vllm`) are read every second.
+that end in the window; the server's counters (`rascal.telemetry.vllm`) are read every second. A
+window that has not opened by `max_s` starts at the point's start, and the point says so
+(`window_opened: false`). For slow points the rate after the first `warmup_s` is given too, when
+that span is at least `min_s`.
 """
 
 from __future__ import annotations
@@ -249,6 +252,7 @@ async def run_point(
             await asyncio.sleep(0.5)
             now = time.time()
             if now - t_start > max_s:
+                window["opened"] = "open" in window  # if not, the rate below includes the ramp
                 window.setdefault("open", t_start)
                 break
             if "open" not in window:
@@ -268,7 +272,10 @@ async def run_point(
         await asyncio.gather(*tasks, return_exceptions=True)
     for r in records:
         r["in_window"] = window["open"] <= r["t1"] <= window["close"]
-    records.append({"window": [window["open"], window["close"]], "t_start": t_start})
+    records.append(
+        {"window": [window["open"], window["close"]], "t_start": t_start, "window_opened": window.get("opened", True),
+         "min_s": min_s}
+    )  # fmt: skip
     return records
 
 
@@ -286,17 +293,24 @@ def summarize(
     decisions = [r for r in win if r["decision"]]
     # Slow servers leave a short window after the warm-up; with contexts recomputed anyway, the calls
     # that end after the point's first `warmup_s` count as well (G2's window is the stricter measure).
+    # That rate is given only over a span as long as the window's minimum: a fast point closes soon
+    # after the warm-up, and a few seconds' count says little.
     after = [r for r in records[:-1] if "error" not in r and r["t1"] >= meta["t_start"] + warmup_s]
     after_span = t_close - meta["t_start"] - warmup_s
+    after_ok = after_span > 0 and after_span >= meta.get("min_s", 0.0)
     out = {
         "n": n,
         "mode": mode,
         "think_budget": budget,
         "window_s": round(span, 1),
+        # False when not every worker finished its first call by `max_s`: the window then starts at the
+        # point's start, and `calls_per_s` counts the ramp, when few calls end
+        "window_opened": meta.get("window_opened", True),
         "calls": len(win),
         "calls_per_s": round(len(win) / span, 3),
         "calls_after_warmup": len(after),
-        "calls_per_s_after_warmup": round(len(after) / after_span, 3) if after_span > 0 else None,
+        "after_warmup_s": round(max(after_span, 0.0), 1),
+        "calls_per_s_after_warmup": round(len(after) / after_span, 3) if after_ok else None,
         "output_tokens_per_s": round(sum(r["completion"] for r in win) / span, 1),
         "prompt_tokens_per_call": round(prompt / len(win), 1) if win else None,
         "completion_tokens_per_call": round(sum(r["completion"] for r in win) / len(win), 1) if win else None,
