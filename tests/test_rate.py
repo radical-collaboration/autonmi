@@ -163,7 +163,6 @@ def test_a_window_that_never_opens_says_so(mode, seed):
     assert rate.summarize(ok, 2, mode, 0)["window_opened"] is True
 
 
-
 def test_a_window_cut_off_at_max_s_says_so():
     convs = _convs()
     send, _ = fake_server(0.01)
@@ -176,6 +175,7 @@ def test_a_window_cut_off_at_max_s_says_so():
     # points written before the flag read as complete
     old = [*closed[:-1], {k: v for k, v in closed[-1].items() if k != "window_complete"}]
     assert rate.summarize(old, 2, "evicted", 0)["window_complete"] is True
+
 
 def test_the_rate_after_the_warm_up_needs_a_span_as_long_as_the_window_minimum():
     convs = _convs()
@@ -335,7 +335,10 @@ def test_every_host_that_keeps_conversations_writes_them_and_the_tools(tmp_path)
     s = campaign(tmp_path, "local", 20, launch={"keep_conversations": 20}, plan_calls=1)
     assert s["ok"]
     raw = tmp_path / "run" / "raw"
-    assert sorted(p.name for p in raw.glob("conversations-*.jsonl")) == ["conversations-0.jsonl", "conversations-1.jsonl"]
+    assert sorted(p.name for p in raw.glob("conversations-*.jsonl")) == [
+        "conversations-0.jsonl",
+        "conversations-1.jsonl",
+    ]
     tools = json.loads((raw / "tools.json").read_text())
     assert sorted(t["function"]["name"] for t in tools) == ["analyze", "lookup_reference", "note", "report", "simulate"]
     note = next(t for t in tools if t["function"]["name"] == "note")["function"]["parameters"]

@@ -76,7 +76,6 @@ def test_a_campaigns_rate_with_replicas_over_two_gpus(tmp_path):
     assert row["rate_source"] == "tp2"
 
 
-
 def test_a_probe_point_whose_window_was_cut_off_needs_the_rate_after_the_warm_up(tmp_path):
     (tmp_path / "s").mkdir()
     summary(tmp_path / "s" / "summary.json", 1000, 16_000, 2_800, 2_800 * 2.2, 3.0, 1)

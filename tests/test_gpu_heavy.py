@@ -282,7 +282,9 @@ def test_a_campaign_with_notes_and_long_results_verifies_with_the_expected_count
 def test_with_the_reasoning_knob_the_budget_goes_to_the_call_after_the_notes(tmp_path):
     s = campaign(tmp_path, "local", 30, plan_calls=1, think_budget=64, model={"stub_decode_tps": 1e6})
     t = s["results"]["thinking"]
-    assert s["results"]["decision_calls"] == s["results"]["simulations"] + 30 == t["thinking_per_decision_call"]["count"]
+    assert (
+        s["results"]["decision_calls"] == s["results"]["simulations"] + 30 == t["thinking_per_decision_call"]["count"]
+    )
     assert s["results"]["decision_calls_without_tool_call"] == 0 and s["ok"] and "decision_calls" not in t
 
 

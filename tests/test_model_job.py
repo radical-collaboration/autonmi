@@ -19,7 +19,9 @@ REPO = Path(__file__).resolve().parents[1]
 def _bash() -> str | None:
     for b in (shutil.which("bash"), "/opt/homebrew/bin/bash", "/usr/local/bin/bash", "/bin/bash"):
         if b and os.path.exists(b):
-            v = subprocess.run([b, "-c", 'echo "${BASH_VERSINFO[0]} ${BASH_VERSINFO[1]}"'], capture_output=True, text=True)
+            v = subprocess.run(
+                [b, "-c", 'echo "${BASH_VERSINFO[0]} ${BASH_VERSINFO[1]}"'], capture_output=True, text=True
+            )
             major, minor = (int(x) for x in v.stdout.split())
             if (major, minor) >= (4, 4):
                 return b

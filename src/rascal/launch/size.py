@@ -82,7 +82,9 @@ def rate_of(entry: dict, base: Path) -> tuple[float, str]:
             return p["calls_per_s_after_warmup"], source if "source" in entry else source + ", after warm-up"
         if not p.get("window_opened", True) or not p.get("window_complete", True):
             why = "never opened" if not p.get("window_opened", True) else "was cut off at max_s"
-            raise ValueError(f'{where}: its window {why}; give "rate": "after_warmup" to size from the rate after the warm-up')
+            raise ValueError(
+                f'{where}: its window {why}; give "rate": "after_warmup" to size from the rate after the warm-up'
+            )
         return p["calls_per_s"], source
     if "campaign" in entry:
         s = json.loads((base / entry["campaign"]).read_text())
