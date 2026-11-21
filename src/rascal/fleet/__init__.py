@@ -126,8 +126,6 @@ class Fleet:
         # the reasoning knob: what a call with a thinking budget sends (`budget -> kwargs`), and its record
         self.think_kwargs = think_kwargs or (lambda b: {"think_budget": b})
         self.think_on = False  # set by the first call that carries a budget
-        self.decision_calls = 0
-        self.decisions_without_tool_call = 0
         self.thinking_tokens = 0
         self.calls_with_thinking = 0
         self.over_budget = 0  # calls whose thinking tokens exceeded their budget
@@ -209,10 +207,6 @@ class Fleet:
                 r[f] = array(_TYPES[f], bytes(array(_TYPES[f]).itemsize * n))
         r["budget"].append(budget)
         r["thinking"].append(thinking)
-        if budget > 0:
-            self.decision_calls += 1
-            if not reply.tool_calls:
-                self.decisions_without_tool_call += 1
         if thinking:
             self.calls_with_thinking += 1
             self.thinking_tokens += thinking
@@ -260,12 +254,12 @@ class Fleet:
         }
 
     def think_metrics(self) -> dict:
-        """The reasoning knob's calls: decision calls (with a budget), thinking tokens, the budget held."""
+        """The reasoning knob's calls: thinking tokens, and per call with a budget its thinking and its
+        budget, and whether the budget held. The decision calls are counted with or without the knob
+        (`decided`, in `metrics`)."""
         r = self.rec
         decisions = [t for b, t in zip(r["budget"], r["thinking"]) if b > 0]
         return {
-            "decision_calls": self.decision_calls,
-            "decisions_without_tool_call": self.decisions_without_tool_call,
             "thinking_tokens": self.thinking_tokens,
             "calls_with_thinking": self.calls_with_thinking,
             "thinking_per_decision_call": percentiles(decisions, ps=(10, 50, 90, 99)) if decisions else None,

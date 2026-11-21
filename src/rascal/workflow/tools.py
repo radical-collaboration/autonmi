@@ -43,8 +43,6 @@ from pydantic import BaseModel, Field
 from rascal.workflow import physics
 from rascal.workflow.graph import trailing_notes
 
-TOOL_NAMES = ("simulate", "lookup_reference", "analyze", "report", "note")
-
 
 class LookupArgs(BaseModel):
     material: str = Field(description="the material's name, such as mat-000123")
