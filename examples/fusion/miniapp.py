@@ -35,20 +35,22 @@ async def run_miniapp(a, run_dir: Path) -> int:
     ok = False
     try:
         async with app, flow.workflow_scope("fusion"):
-            ok = await miniapp_workflow(a, flow, run_dir)
+            ok = await miniapp_workflow(a, flow, run_dir, app)
     finally:
         try:
             await flow.shutdown()
         finally:
             await telemetry.stop()
             app.verify()
+    report = app.report
     print(
-        f"[fusion] checks {'pass' if ok else 'FAIL'}; telemetry {'complete' if app.report.telemetry_complete else 'INCOMPLETE'}"
+        f"[fusion] checks {'pass' if ok and report.checks_pass else 'FAIL'}; telemetry "
+        f"{'complete' if report.telemetry_complete else 'INCOMPLETE'}"
     )
-    return 0 if ok and app.report.telemetry_complete else 1
+    return 0 if ok and report.exit_hint == 0 else 1
 
 
-async def miniapp_workflow(a, flow, run_dir: Path) -> bool:
+async def miniapp_workflow(a, flow, run_dir: Path, app) -> bool:
     from fusion_miniapp import knobs as knob_files
 
     campaign = Campaign(
@@ -59,6 +61,7 @@ async def miniapp_workflow(a, flow, run_dir: Path) -> bool:
             populations=a.populations,
             population=PopulationConfig(workers=a.workers, stagger_batch=500, stagger_interval_s=0.01),
         ),
+        app=app,
     )
     await campaign.start_services()
     try:

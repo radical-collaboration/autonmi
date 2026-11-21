@@ -1,14 +1,18 @@
 """A campaign: an application's agents, in populations, as nodes of the mini-app's AsyncFlow graph.
 
-    campaign = Campaign(flow, definition, CampaignConfig(run_dir=...))
+    campaign = Campaign(flow, definition, CampaignConfig(run_dir=...), app=app)
     await campaign.start_services()     # the application's MCP servers and the tool service
     results = await campaign.run()      # one AsyncFlow block per population on the mini-app's engine
     ok = campaign.check()               # the application's checks, into the run's record
     await campaign.stop_services()
 
-The mini-app's script owns the engine and its telemetry, as workflow-mini-apps requires; the campaign
-only adds nodes to that engine. Each population has its own engine for its agents' tasks
-(`autonmi.population`).
+The mini-app's script owns the engine, its telemetry and its `MiniApp` (`app`), as workflow-mini-apps
+requires; the campaign only adds nodes to that engine. Each population has its own engine for its
+agents' tasks (`autonmi.population`), a part of the run: the campaign hands it a `PartRef` from the
+run's `MiniApp`, and the population's own `MiniApp` reports into the run. The campaign also gives the
+run's `MiniApp` its parameters, its components (Flowgentic's OpenTelemetry export, the application's
+rows) with their verifiers, and its checks (`autonmi.assemble`), so the run's `app.verify()` assembles
+and checks the whole run.
 
 Here the services run in the mini-app's process (the tool service in a thread, the MCP servers as
 processes on 127.0.0.1), as `rascal`'s local runtime runs them. They become AsyncFlow services of
@@ -43,8 +47,9 @@ class CampaignConfig:
 
 
 class Campaign:
-    def __init__(self, flow, definition: AgentDefinition, config: CampaignConfig) -> None:
+    def __init__(self, flow, definition: AgentDefinition, config: CampaignConfig, *, app=None) -> None:
         self.flow = flow
+        self.app = app  # the run's wfMiniAPI MiniApp; None: populations verify alone
         self.definition = definition
         self.config = config
         self.run_dir = Path(config.run_dir)
@@ -70,6 +75,10 @@ class Campaign:
             )
             + "\n"
         )
+        if app is not None:
+            app.parameters(
+                {"application": definition.name, "knobs": _plain(definition.knobs), "config": asdict(config)}
+            )
 
     # --- services --------------------------------------------------------------------------------
 
@@ -153,6 +162,7 @@ class Campaign:
             first += count
         pcfg = self.config.population
         pcfg.share = 1.0 / n
+        refs = [self.app.part(f"p{i:03d}") for i in range(n)] if self.app is not None else [None] * n
 
         @self.flow.block
         async def population(index: int) -> dict:
@@ -161,7 +171,15 @@ class Campaign:
                 client.start()
             try:
                 result = await run_population(
-                    self.definition, index, parts[index], self.run_dir, pcfg, self.store, self._store_spec, client
+                    self.definition,
+                    index,
+                    parts[index],
+                    self.run_dir,
+                    pcfg,
+                    self.store,
+                    self._store_spec,
+                    client,
+                    part=refs[index],
                 )
             finally:
                 if client is not None:
@@ -171,6 +189,9 @@ class Campaign:
 
         await asyncio.gather(*(population(i) for i in range(n)))
         self.results.sort(key=lambda r: r.index)
+        from autonmi.telemetry import flush
+
+        flush()  # every agent has ended: the OpenTelemetry export now holds the run's final counts
         return self.results
 
     def rows(self) -> list[dict]:
@@ -184,19 +205,32 @@ class Campaign:
         checks = list(self.definition.verify(rows, self.store))
         expected = sum(1 for _ in self.definition.agents())
         checks.append(Check("every_agent_has_a_row", len(rows) == expected, {"rows": len(rows), "agents": expected}))
-        checks.append(
-            Check(
-                "population_telemetry_complete",
-                all(_complete(r) for r in self.results),
-                {r.index: r.telemetry.get("reasons", []) for r in self.results},
+        if self.app is None:  # with a MiniApp, the run's verify() checks every population's part
+            checks.append(
+                Check(
+                    "population_telemetry_complete",
+                    all(_complete(r) for r in self.results),
+                    {r.index: r.telemetry.get("reasons", []) for r in self.results},
+                )
             )
-        )
         self.checks = checks
         out = [{"name": c.name, "ok": c.ok, "detail": c.detail} for c in checks]
         (self.run_dir / "app").mkdir(parents=True, exist_ok=True)
         (self.run_dir / "app" / "checks.json").write_text(json.dumps(out, indent=1, default=str) + "\n")
         _emit_checks(self.flow, checks)
+        if self.app is not None:
+            self._register_with_the_run(checks)
         return all(c.ok for c in checks)
+
+    def _register_with_the_run(self, checks: list[Check]) -> None:
+        """The run's components and checks, for the run's `app.verify()` (see `autonmi.assemble`)."""
+        app = self.app
+        app.component("flowgentic", self.run_dir / "otel", verify="autonmi.telemetry:verify_export")
+        app.component("application", self.run_dir / "app", verify="autonmi.assemble:verify_rows")
+        app.check("simulation_tasks_match_the_application", verify="autonmi.assemble:simulations_match")
+        app.check("fleet_calls_match_the_rows", verify="autonmi.assemble:fleet_calls_match")
+        for c in checks:  # the application's own, computed in the run
+            app.check(c.name, ok=c.ok, detail=c.detail)
 
 
 def _complete(result: PopulationResult) -> bool:

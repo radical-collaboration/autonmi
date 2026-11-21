@@ -8,6 +8,9 @@ run and the process as resource attributes, so `autonmi.assemble` can join them 
 checkpoints.
 
 RHAPSODY's own telemetry keeps its own providers and writes its checkpoints; nothing here touches it.
+
+`verify_export` is the export's verifier for the run's wfMiniAPI `MiniApp` (`app.component`). It
+belongs with Flowgentic, which writes these metrics; it lives here until Flowgentic ships one.
 """
 
 from __future__ import annotations
@@ -16,6 +19,14 @@ import json
 import os
 import socket
 from pathlib import Path
+
+_providers: list = []  # the meter and tracer providers configure() installed, for flush()
+
+
+def flush() -> None:
+    """Export what the providers hold now, e.g. once every agent has ended."""
+    for provider in _providers:
+        provider.force_flush()
 
 
 def configure(run_dir: Path, run_id: str, interval_s: float = 1.0, spans: bool = True):
@@ -54,8 +65,10 @@ def configure(run_dir: Path, run_id: str, interval_s: float = 1.0, spans: bool =
             )
         )
         trace.set_tracer_provider(tp)
+    _providers[:] = [mp] + ([tp] if tp is not None else [])
 
     def shutdown() -> None:
+        _providers.clear()
         mp.force_flush()
         mp.shutdown()
         mfile.close()
@@ -65,3 +78,33 @@ def configure(run_dir: Path, run_id: str, interval_s: float = 1.0, spans: bool =
             sfile.close()
 
     return shutdown
+
+
+def verify_export(files):
+    """The OpenTelemetry export's verifier: the metrics file is there and holds Flowgentic's agents
+    and fleet requests. Counts what checks need: the fleet's requests, the agents ended."""
+    from wfMiniAPI.telemetry.run import ComponentReport
+
+    from autonmi.assemble import metrics_of
+
+    path = Path(files) / "metrics.jsonl"
+    if not path.exists():
+        return ComponentReport(False, reasons=(f"{path.name} missing",))
+    try:
+        met = metrics_of(path)
+    except (OSError, ValueError, KeyError) as exc:
+        return ComponentReport(False, reasons=(f"{path.name} unreadable: {exc}",))
+    states, requests = met["agents_by_state"], met["requests"]["count"]
+    if not states["t"]:
+        return ComponentReport(False, reasons=("no flowgentic.agents data points",))
+    if not requests:
+        return ComponentReport(False, reasons=("no flowgentic.fleet.request.duration data points",))
+    last = states["series"][-1]
+    return ComponentReport(
+        True,
+        counts={
+            "exports": len(states["t"]),
+            "fleet_requests": requests[-1],
+            "agents_in_flight_at_last_export": sum(v for k, v in last.items() if k != "done"),
+        },
+    )

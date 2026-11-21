@@ -62,7 +62,7 @@ async def run_miniapp(cfg: argparse.Namespace, run_dir: Path) -> int:
     ok = False
     try:
         async with app, flow.workflow_scope("screening"):
-            ok = await miniapp_workflow(cfg, flow, run_dir, logger)
+            ok = await miniapp_workflow(cfg, flow, run_dir, logger, app)
     finally:
         try:
             await flow.shutdown()
@@ -71,14 +71,14 @@ async def run_miniapp(cfg: argparse.Namespace, run_dir: Path) -> int:
             app.verify()
     report = app.report
     print(
-        f"[screening] checks {'pass' if ok else 'FAIL'}; telemetry "
+        f"[screening] checks {'pass' if ok and report.checks_pass else 'FAIL'}; telemetry "
         f"{'complete' if report.telemetry_complete else 'INCOMPLETE'}; {run_dir}",
         flush=True,
     )
-    return 0 if ok and report.telemetry_complete else 1
+    return 0 if ok and report.exit_hint == 0 else 1
 
 
-async def miniapp_workflow(cfg, flow, run_dir: Path, logger) -> bool:
+async def miniapp_workflow(cfg, flow, run_dir: Path, logger, app) -> bool:
     bench = Benchmark(
         agents=cfg.agents,
         seed=cfg.seed,
@@ -98,6 +98,7 @@ async def miniapp_workflow(cfg, flow, run_dir: Path, logger) -> bool:
                 workers=cfg.workers, stagger_batch=cfg.stagger_batch, stagger_interval_s=cfg.stagger_interval
             ),
         ),
+        app=app,
     )
     await campaign.start_services()
     try:

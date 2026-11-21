@@ -329,9 +329,12 @@ Flowgentic's loop, or a scripted agent whose code chooses each step.
 - `autonmi.apps.fusion`: the fusion mini-app's decision logic (`fusion_miniapp.decide`), unchanged, as
   scripted agents. With fusion's stub its per-agent results equal fusion's own run
   (`scripts/parity_fusion.py`).
-- `autonmi.assemble`: the run's telemetry, from every component's own records (each engine's RHAPSODY
-  checkpoint, Flowgentic's OpenTelemetry metrics, the application's rows), checked alone and against
-  each other; writes `summary.json`.
+- The run's telemetry: the run's `MiniApp` assembles and verifies it. Each population's engine is a
+  part of the run, with a `MiniApp` of its own; Flowgentic's OpenTelemetry export and the
+  application's rows are components with verifiers (`autonmi.telemetry.verify_export`,
+  `autonmi.assemble.verify_rows`); the checks across them are in `autonmi.assemble`. The report is
+  `RUN/launcher/*.wfminiapi.report.json`; `python -m wfMiniAPI.verify RUN/launcher` verifies the run
+  again from its files. `autonmi.assemble` then writes the summary, `summary.json`.
 
 ```bash
 .venv/bin/python examples/screening/miniapp.py --agents 200 --populations 2 --sim-median 0.05 --no-burn
@@ -339,8 +342,9 @@ Flowgentic's loop, or a scripted agent whose code chooses each step.
 ```
 
 It needs what is not released yet: Flowgentic's loop and its task tools on an AsyncFlow engine
-(stride-research/flowgentic#153 and #154, merged together), AsyncFlow's joinable shutdown
-(`fix/joinable-shutdown`), workflow-mini-apps' `MiniApp` (`feature/miniapp-telemetry`) and
+(stride-research/flowgentic#153, on top of `main`, which has #154), AsyncFlow's joinable shutdown
+(`fix/joinable-shutdown`), workflow-mini-apps' `MiniApp` for runs of many engines (branch
+`MTU-193-miniapp-many-engines`, on top of `feature/miniapp-telemetry`) and
 `opentelemetry-sdk`; `fusion_miniapp` for the fusion example. `tests/test_autonmi.py` skips without them.
 Not yet ported to the screening application: notes, the reasoning knob, the nudge, long tool results.
 Populations run as AsyncFlow blocks in one process on RHAPSODY's Concurrent backend; on Dragon they

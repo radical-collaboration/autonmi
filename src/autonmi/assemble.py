@@ -1,18 +1,16 @@
-"""Assemble a run's telemetry: each component's records, checked alone and against each other.
+"""A run's telemetry: each component's records, checked alone and against each other.
 
     python -m autonmi.assemble RUN_DIR
 
-Reads what each component wrote into the run directory:
-- `launcher/`: the mini-app's RHAPSODY checkpoint and `MiniApp`'s report;
-- `populations/p*/rhapsody/`: each population engine's checkpoint (its simulations as tasks);
-- `otel/metrics.jsonl`: Flowgentic's metrics, exported periodically;
-- `app/agents-*.jsonl` and `app/checks.json`: the application's rows and checks;
-- `campaign.json`: the application, its knobs and the campaign's configuration.
+The run's wfMiniAPI `MiniApp` assembles and verifies the run (workflow-mini-apps' runs of many
+engines): each population's engine is a part of the run with a `MiniApp` of its own; Flowgentic's
+OpenTelemetry export and the application's rows are components, with the verifiers below; the checks
+across them are the functions below, named by import path so that `python -m wfMiniAPI.verify
+RUN_DIR/launcher` runs them again offline. Its report is `launcher/*.wfminiapi.report.json`.
 
-Checks each component's completeness (workflow-mini-apps' own `verify_checkpoint` on every engine's
-checkpoint), then the components against each other: simulation tasks against the simulations the
-application counted, the fleet's model calls against the agents' rows. Computes the headline
-figures and time series, and writes `summary.json`. Exit status 0 when every check passes.
+What stays here is the summary: the headline figures and time series the demo reports, from the
+verified report, the population checkpoints and the export (`summary.json`). Exit status 0 when the
+run's telemetry is complete and every check passes.
 """
 
 from __future__ import annotations
@@ -98,86 +96,80 @@ CATEGORY = {
 }  # Flowgentic's states, in the three the demo reports
 
 
+def verify_rows(files):
+    """The application's rows: one file per population; counts its agents, simulations and model
+    calls, per population where checks need it."""
+    from wfMiniAPI.telemetry.run import ComponentReport
+
+    found = sorted(Path(files).glob("agents-p*.jsonl"))
+    if not found:
+        return ComponentReport(False, reasons=("no agents-p*.jsonl",))
+    sims: dict[str, int] = {}
+    agents = calls = 0
+    for path in found:
+        population = path.stem.split("-", 1)[1]  # agents-p000 -> p000, the population's part name
+        n = 0
+        for r in _jsonl(path):
+            agents += 1
+            n += len(r["sims"]) if "sims" in r else (r.get("result") or {}).get("n_sims", 0)
+            calls += r.get("model_calls", 0)
+        sims[population] = n
+    return ComponentReport(True, counts={"agents": agents, "simulations": sims, "model_calls": calls})
+
+
+def simulations_match(run):
+    """Per population, the simulation tasks its engine completed equal the simulations its agents
+    counted."""
+    app = run.components["application"]["counts"]["simulations"]
+    tasks = {
+        name: sum(n for exe, n in part.get("completed_by_executable", {}).items() if exe in SIM_FUNCTIONS)
+        for name, part in run.parts.items()
+    }
+    return tasks == app, {"tasks": tasks, "application": app}
+
+
+def fleet_calls_match(run):
+    """The fleet's model calls in Flowgentic's export equal the calls in the agents' rows."""
+    otel = run.components["flowgentic"]["counts"].get("fleet_requests")
+    rows = run.components["application"]["counts"].get("model_calls")
+    return otel == rows, {"otel": otel, "rows": rows}
+
+
 def assemble(run_dir: str | Path) -> dict:
+    """The run's summary, from its verified report and its files; writes `summary.json`."""
     run = Path(run_dir)
     campaign = json.loads((run / "campaign.json").read_text())
-    checks: list[dict] = []
-
-    def check(name: str, ok: bool, detail=None) -> None:
-        checks.append({"name": name, "ok": bool(ok), "detail": detail})
-
-    # --- the launcher: MiniApp's report ---
     reports = glob.glob(str(run / "launcher" / "*.wfminiapi.report.json"))
-    miniapp = json.loads(Path(reports[0]).read_text()) if len(reports) == 1 else None
-    check(
-        "miniapp_report_complete",
-        miniapp is not None and miniapp["telemetry_complete"],
-        miniapp and {"ended_by": miniapp["ended_by"], "reasons": miniapp["reasons"]},
-    )
+    report = json.loads(Path(reports[0]).read_text()) if len(reports) == 1 else {}
+    checks = [
+        {
+            "name": "telemetry_complete",
+            "ok": bool(report.get("telemetry_complete")),
+            "detail": report.get("reasons", ["no MiniApp report in launcher/"]),
+        }
+    ] + [{"name": c["name"], "ok": c["ok"], "detail": c["detail"]} for c in report.get("checks", [])]
 
-    # --- the populations: each engine's checkpoint, and the application's rows ---
-    from wfMiniAPI.telemetry.verify import verify_checkpoint
-
-    pops = sorted(p for p in (run / "populations").iterdir() if p.is_dir())
-    rows_by_pop: dict[int, list] = defaultdict(list)
-    for path in sorted((run / "app").glob("agents-p*.jsonl")):
-        for r in _jsonl(path):
-            rows_by_pop[int(r.get("population", 0))].append(r)
+    rows = (report.get("components", {}).get("application") or {}).get("counts", {})
     per_pop, all_sim_ends, t0 = [], [], None
-    for pdir in pops:
-        index = int(pdir.name[1:])
-        ck = _checkpoint(pdir / "rhapsody")
-        session = (
-            next((r["session_id"] for r in _jsonl(ck) if r.get("event_type") == "SessionStarted"), "") if ck else ""
-        )
-        rep = verify_checkpoint(pdir / "rhapsody", session) if ck else None
-        tasks = tasks_of(ck) if ck else {"counts": {}, "sim_ends": [], "sim_run_s": [], "t0": None}
-        rows = rows_by_pop.get(index, [])
-        app_sims = sum(len(r["sims"]) if "sims" in r else (r.get("result") or {}).get("n_sims", 0) for r in rows)
+    for name, part in sorted(report.get("parts", {}).items()):
+        ck = _checkpoint(run / "populations" / name / "rhapsody")
+        tasks = tasks_of(ck) if ck else {"sim_ends": [], "t0": None}
         per_pop.append(
             {
-                "population": index,
-                "agents": len(rows),
-                "checkpoint_complete": bool(rep and rep.telemetry_complete),
-                "tasks": rep.tasks.__dict__ if rep else None,
+                "population": name,
+                "telemetry_complete": part.get("telemetry_complete"),
+                "tasks": part.get("tasks"),
                 "simulation_tasks": len(tasks["sim_ends"]),
-                "simulations_counted_by_app": app_sims,
-                "model_calls_in_rows": sum(r.get("model_calls", 0) for r in rows),
+                "simulations_counted_by_app": (rows.get("simulations") or {}).get(name),
             }
         )
         all_sim_ends += tasks["sim_ends"]
         if tasks["t0"] is not None:
             t0 = tasks["t0"] if t0 is None else min(t0, tasks["t0"])
-    check(
-        "population_checkpoints_complete",
-        all(p["checkpoint_complete"] for p in per_pop),
-        {p["population"]: p["tasks"] for p in per_pop},
-    )
-    check(
-        "simulation_tasks_match_the_application",
-        all(p["simulation_tasks"] == p["simulations_counted_by_app"] for p in per_pop),
-        [(p["population"], p["simulation_tasks"], p["simulations_counted_by_app"]) for p in per_pop],
-    )
 
-    # --- Flowgentic's metrics ---
     mpath = run / "otel" / "metrics.jsonl"
     met = metrics_of(mpath) if mpath.exists() else None
-    calls_rows = sum(p["model_calls_in_rows"] for p in per_pop)
-    calls_otel = met["requests"]["count"][-1] if met and met["requests"]["count"] else None
-    check("otel_metrics_present", met is not None and bool(met["agents_by_state"]["t"]), str(mpath))
-    check("fleet_calls_match_the_rows", calls_otel == calls_rows, {"otel": calls_otel, "rows": calls_rows})
-
-    # --- the application's own checks ---
-    app_checks = json.loads((run / "app" / "checks.json").read_text()) if (run / "app" / "checks.json").exists() else []
-    check(
-        "application_checks_pass",
-        bool(app_checks) and all(c["ok"] for c in app_checks),
-        [c["name"] for c in app_checks if not c["ok"]],
-    )
-
-    # --- headline figures and time series ---
-    agents = sum(p["agents"] for p in per_pop)
-    sims = len(all_sim_ends)
+    calls = rows.get("model_calls")
     ends = sorted(all_sim_ends)
     span = (ends[-1] - t0) if ends and t0 else None
     states = None
@@ -193,17 +185,18 @@ def assemble(run_dir: str | Path) -> dict:
     summary = {
         "application": campaign["application"],
         "populations": len(per_pop),
-        "agents": agents,
-        "simulations": sims,
-        "model_calls": calls_rows,
+        "agents": rows.get("agents"),
+        "simulations": len(ends),
+        "model_calls": calls,
         "simulations_span_s": round(span, 3) if span else None,
-        "simulations_per_s": round(sims / span, 2) if span else None,
-        "model_calls_per_s": round(calls_rows / span, 2) if span else None,
+        "simulations_per_s": round(len(ends) / span, 2) if span else None,
+        "model_calls_per_s": round(calls / span, 2) if span and calls is not None else None,
         "agent_seconds_by_category": met and met["agent_seconds_by_category"],
         "agent_states_over_time": states,
         "per_population": per_pop,
         "checks": checks,
-        "ok": all(c["ok"] for c in checks),
+        "exit_hint": report.get("exit_hint", 3),
+        "ok": report.get("exit_hint") == 0,
     }
     (run / "summary.json").write_text(json.dumps(summary, indent=1, default=str) + "\n")
     return summary

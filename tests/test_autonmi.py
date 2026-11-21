@@ -49,13 +49,26 @@ def test_screening_two_populations_verify_and_assemble(tmp_path):
     summary = json.loads((tmp_path / "summary.json").read_text())
     assert rc == 0, summary["checks"]
     assert summary["agents"] == 30 and summary["populations"] == 2
-    assert {c["name"] for c in summary["checks"] if c["ok"]} >= {
-        "miniapp_report_complete",
-        "population_checkpoints_complete",
+    assert summary["exit_hint"] == 0 and all(c["ok"] for c in summary["checks"]), summary["checks"]
+    assert {c["name"] for c in summary["checks"]} >= {
+        "telemetry_complete",  # the run's engine, both populations' parts, the export and the rows
         "simulation_tasks_match_the_application",
         "fleet_calls_match_the_rows",
-        "application_checks_pass",
+        "every_agent_has_a_row",
     }
+    # the run's MiniApp collected both populations as parts of the run
+    (report,) = (tmp_path / "launcher").glob("*.wfminiapi.report.json")
+    report = json.loads(report.read_text())
+    assert sorted(report["parts"]) == ["p000", "p001"]
+    assert set(report["components"]) == {"flowgentic", "application"}
+    # and workflow-mini-apps' offline verifier finds the same, from the files alone
+    again = subprocess.run(
+        [sys.executable, "-m", "wfMiniAPI.verify", str(tmp_path / "launcher")],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert again.returncode == 0, again.stdout[-2000:] + again.stderr[-2000:]
 
 
 @pytest.mark.skipif(bool(_missing("fusion_miniapp")), reason="needs fusion_miniapp")
