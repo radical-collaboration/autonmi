@@ -18,7 +18,7 @@ from rascal.launch.cli import parse
 from rascal.store import MemoryStore
 from rascal.telemetry import AgentStates
 from rascal.workflow import physics, prompts
-from rascal.workflow.graph import decision_call, note_runs, trailing_notes
+from rascal.workflow.graph import decision_call, note_runs, notes_at_decision_point, trailing_notes
 from rascal.workflow.stub import WorkflowStub
 from rascal.workflow.tools import inline_tools
 
@@ -95,14 +95,19 @@ def test_with_notes_the_decision_call_follows_the_last_note_of_a_decision_point(
     assert decision_call(two, b)  # chooses the first simulation
     assert trailing_notes(two) == (2, looked[-1])
     three = [*two, _ask("note"), _tool("note")]
-    assert not decision_call(three, b)  # a note too many: not a decision point's
-    analyzed = [*two, _ask("simulate"), _tool("simulate"), _ask("analyze"), _tool("analyze")]
+    assert decision_call(three, b)  # a note too many: the call after it decides again
+    assert [notes_at_decision_point(m, b) for m in (looked, one, two, three)] == [0, 1, 2, 3]
+    simulated = [*two, _ask("simulate"), _tool("simulate")]
+    assert not decision_call(simulated, b) and notes_at_decision_point(simulated, b) is None
+    analyzed = [*simulated, _ask("analyze"), _tool("analyze")]
     assert not decision_call(analyzed, b)
     assert decision_call([*analyzed, _ask("note"), _tool("note"), _ask("note"), _tool("note")], b)
     # with no lookups, the notes come first
     none = Benchmark(plan_calls=1, lookup_calls=0)
-    assert not decision_call(start, none)
+    assert not decision_call(start, none) and notes_at_decision_point(start, none) == 0
     assert decision_call([*start, _ask("note"), _tool("note")], none)
+    nudged = [*start, AIMessage("DONE"), HumanMessage(prompts.NUDGE)]
+    assert notes_at_decision_point(nudged, none) is None and notes_at_decision_point(nudged, b) is None
     assert trailing_notes([*start, _ask("note"), _tool("note")]) == (1, None)
 
 
@@ -277,5 +282,45 @@ def test_a_campaign_with_notes_and_long_results_verifies_with_the_expected_count
 def test_with_the_reasoning_knob_the_budget_goes_to_the_call_after_the_notes(tmp_path):
     s = campaign(tmp_path, "local", 30, plan_calls=1, think_budget=64, model={"stub_decode_tps": 1e6})
     t = s["results"]["thinking"]
-    assert t["decision_calls"] == s["results"]["simulations"] + 30 == s["results"]["decision_calls"]
-    assert t["decisions_without_tool_call"] == 0 and s["ok"]
+    assert (
+        s["results"]["decision_calls"] == s["results"]["simulations"] + 30 == t["thinking_per_decision_call"]["count"]
+    )
+    assert s["results"]["decision_calls_without_tool_call"] == 0 and s["ok"] and "decision_calls" not in t
+
+
+def test_note_runs_with_several_lookups_and_after_a_nudge():
+    b = Benchmark(plan_calls=2, lookup_calls=3)
+    start = [SystemMessage("s"), HumanMessage("task")]
+
+    def conv(*names):
+        out = list(start)
+        for n in names:
+            out += [_ask(n), _tool(n)]
+        return out
+
+    lookups = ("lookup_reference",) * 3
+    assert note_runs(conv(*lookups, "note", "note", "simulate", "analyze", "note", "note", "report"), b) == ([2, 2], 0)
+    # a note between the lookups opens a decision point of its own, so that agent is not exact
+    between = conv("lookup_reference", "note", "lookup_reference", "lookup_reference", "note", "note", "simulate")
+    assert note_runs(between, b) == ([1, 2], 0)
+    # after a nudge, a note still counts at the last decision point
+    one = Benchmark(plan_calls=2)
+    nudged = [*conv("lookup_reference", "note", "note", "simulate", "analyze"), AIMessage("done"),
+              HumanMessage(prompts.NUDGE), _ask("note"), _tool("note"), _ask("report"), _tool("report")]  # fmt: skip
+    assert note_runs(nudged, one) == ([2, 1], 0)
+
+
+def test_the_notes_summary_counts_what_a_straying_model_does():
+    from rascal.launch.campaign import notes_summary
+
+    rows = [
+        {"sims": [1, 2], "note_runs": [2, 2, 2], "notes": 6, "note_chars": 600},  # exact
+        {"sims": [1], "note_runs": [3, 1], "notes_misplaced": 1, "notes": 5, "note_chars": 500},  # one extra, one short
+        {"sims": [1, 2], "note_runs": [2], "notes": 2, "note_chars": 200},  # stopped after its plan
+    ]
+    s = notes_summary(Benchmark(agents=3, plan_calls=2), rows)
+    assert s == {
+        "plan_calls": 2, "notes": 13, "notes_per_agent": 4.33, "decision_points": 8, "decision_points_exact": 4,
+        "agents_exact": 1, "notes_extra": 2, "notes_missing": 5, "note_chars_per_note": 100.0,
+    }  # fmt: skip
+    assert notes_summary(Benchmark(agents=3), rows) is None

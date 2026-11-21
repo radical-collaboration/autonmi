@@ -255,7 +255,8 @@ def test_the_fleet_records_budgets_and_thinking_per_call():
     raw = fleet.raw()
     assert raw["budget"] == [0, 0, 300, 0, 500] and raw["thinking"] == [0, 0, 300, 0, 500]
     t = fleet.metrics()["thinking"]
-    assert t["decision_calls"] == 2 and t["thinking_tokens"] == 800 and t["over_budget_calls"] == 0
+    assert t["thinking_per_decision_call"]["count"] == 2 and t["thinking_tokens"] == 800 and t["over_budget_calls"] == 0
+    assert fleet.metrics()["decision_calls"] == 0  # decision calls are the graph's to say (`Fleet.decided`)
     assert t["thinking_per_decision_call"]["max"] == 500 and t["counted_by"] == "stub"
     assert fleet.per_agent["mat-000001"][3] == 800
     # without the knob, no record of it

@@ -22,11 +22,18 @@ replica for that setting's calls, on one machine. New machines' rates drop in as
          "gpus_per_replica": 1, "calls_per_s": 9.4, "contexts": "evicted", "source": "..."},
         {"setting": "<setting>", "model": ..., "gpu": ..., "probe": "rate.json", "n": 128, "mode": "evicted",
          "think_budget": 0},                                        # a point of `rascal.launch.rate`'s output
+        {..., "probe": "rate.json", "n": 128, "mode": "evicted", "rate": "after_warmup"},  # its rate after the warm-up
         {"setting": "<setting>", "model": ..., "gpu": ..., "campaign": "RUN/summary.json"},  # calls/s per replica
         ...]}
 
 Paths are relative to the file. A setting's thinking (a budget) is part of its name: its calls cost
 what its rates say.
+
+A probe point gives G2's rate, over its window, unless its window never opened or `max_s` cut it off
+(`window_opened`, `window_complete`): then its rate counts the ramp, or too few calls, and sizing
+refuses it. For such slow points an entry chooses the rate after the warm-up (`"rate":
+"after_warmup"`), which the record then shows. Refusing, not warning: a warning in a table that is
+read later is lost, and the choice belongs in the sizing file.
 """
 
 from __future__ import annotations
@@ -67,7 +74,18 @@ def rate_of(entry: dict, base: Path) -> tuple[float, str]:
         if len(found) != 1:
             raise ValueError(f"{entry['probe']}: {len(found)} points match {want}")
         p = found[0]
-        return p["calls_per_s"], entry.get("source") or f"{d.get('label') or entry['probe']}, {p['mode']}, N={p['n']}"
+        source = entry.get("source") or f"{d.get('label') or entry['probe']}, {p['mode']}, N={p['n']}"
+        where = f"{entry['probe']}, {p['mode']} N={p['n']}"
+        if entry.get("rate") == "after_warmup":
+            if p.get("calls_per_s_after_warmup") is None:
+                raise ValueError(f"{where}: no rate after the warm-up (its span was shorter than the window's minimum)")
+            return p["calls_per_s_after_warmup"], source if "source" in entry else source + ", after warm-up"
+        if not p.get("window_opened", True) or not p.get("window_complete", True):
+            why = "never opened" if not p.get("window_opened", True) else "was cut off at max_s"
+            raise ValueError(
+                f'{where}: its window {why}; give "rate": "after_warmup" to size from the rate after the warm-up'
+            )
+        return p["calls_per_s"], source
     if "campaign" in entry:
         s = json.loads((base / entry["campaign"]).read_text())
         replicas = s["hosts"][0]["fleet"]["replicas"]

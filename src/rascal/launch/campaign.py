@@ -484,8 +484,8 @@ def load_calls(raw_dir: Path, processes: int) -> dict:
 
 
 def thinking_summary(bench: Benchmark, fleets: list[dict], calls: dict, rows: list[dict]) -> dict | None:
-    """The reasoning knob: its setting, the decision calls, their thinking tokens, and whether the
-    budget held. None without the knob."""
+    """The reasoning knob: its setting, the thinking tokens of the calls with a budget, and whether the
+    budget held. None without the knob. The decision calls are in `results.decision_calls`."""
     ts = [f["thinking"] for f in fleets if f.get("thinking")]
     if not ts:
         return None
@@ -500,8 +500,6 @@ def thinking_summary(bench: Benchmark, fleets: list[dict], calls: dict, rows: li
         "gain": bench.think_gain,
         "sim_cost_sigma": bench.sim_cost_sigma,
         "agent_budget": percentiles(agent_budgets, ps=(10, 50, 90)),
-        "decision_calls": sum(t["decision_calls"] for t in ts),
-        "decisions_without_tool_call": sum(t["decisions_without_tool_call"] for t in ts),
         "thinking_tokens": total,
         "thinking_tokens_per_agent": round(total / bench.agents, 1),
         "thinking_share_of_completion_tokens": round(total / completion, 4) if completion else None,
