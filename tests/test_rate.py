@@ -85,6 +85,34 @@ def test_evicted_workers_take_the_queue_in_turn(kept):
         asyncio.run(rate.run_point(convs, len(convs), "evicted", 0, send))
 
 
+def test_kept_conversations_come_in_the_order_of_their_agents(kept):
+    # the hosts write them as the agents end; the probe orders them by agent, which says nothing of their length
+    _, convs, _ = rate.conversations(kept)
+    tasks = [next(m["content"] for m in calls[0].messages if m["role"] == "user") for calls in convs]
+    assert all(f"mat-{i:06d}" in t for i, t in enumerate(tasks))
+    _, first, _ = rate.conversations(kept, limit=3)
+    assert [c[0].messages for c in first] == [c[0].messages for c in convs[:3]]
+
+
+def _short_first(n: int = 40) -> list[list[rate.Call]]:
+    """Conversations in the order agents end: the short ones (4 calls) first, then the long ones (12)."""
+    return [
+        [rate.Call(c, d, [{"role": "user", "content": "x"}], False, True) for d in range(4 if c < n // 2 else 12)]
+        for c in range(n)
+    ]
+
+
+def test_cached_agents_start_on_a_shuffled_choice_of_conversations():
+    convs = _short_first()
+    send, _ = fake_server()
+    records = asyncio.run(rate.run_point(convs, 8, "cached", 0, send, min_calls=40, min_s=0.3, max_s=5))
+    starts = {r["conv"] for r in records[:-1] if r["first"]}
+    assert len(starts) == 8 and any(c >= 20 for c in starts)  # not the 8 shortest, as `a % len` took
+    p = rate.summarize(records, 8, "cached", 0, depth_all=rate.depth_mean(convs))
+    assert p["depth_mean_conversations"] == round((20 * 6 + 20 * 66) / (20 * 4 + 20 * 12), 2)
+    assert rate.summarize(records, 8, "cached", 0)["depth_mean_conversations"] is None
+
+
 def test_the_table(kept):
     _, convs, _ = rate.conversations(kept)
     send, _ = fake_server()

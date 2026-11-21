@@ -12,7 +12,8 @@ model's own. A decision call (`rascal.workflow.graph.decision_call`) gets the th
 
 Two ways to walk the conversations:
 
-- `cached`: N agents, each walking one conversation call by call, then the next, as G2's agents did.
+- `cached`: N agents, each walking one conversation call by call, then the next (in a shuffled
+  order, as the evicted walk's queue), as G2's agents did.
   An agent's context stays in the server's prefix cache while the cache holds the N agents'
   contexts. Each agent starts at a random depth (a steady state at once); its first call prefills
   its whole history, so a point's window opens when every agent has made its first call.
@@ -61,31 +62,37 @@ class Call:
 
 
 def conversations(run_dir: str | Path, limit: int = 0) -> tuple[Benchmark, list[list[Call]], list[dict]]:
-    """The run's benchmark, its kept conversations as calls, and its tools in OpenAI's format."""
+    """The run's benchmark, its kept conversations as calls, and its tools in OpenAI's format.
+
+    The hosts write the conversations in the order their agents ended, so the first ones are the
+    shortest: the agents that ran the fewest simulations finish first. They are returned in the
+    order of their agents' indices, which has nothing to do with their length, so that the first
+    `limit` of them, or the first N a walk takes, have the setting's mix of calls."""
     from langchain_core.messages import AIMessage, convert_to_openai_messages, messages_from_dict
 
     from rascal.workflow.graph import decision_call
 
     run_dir = Path(run_dir)
     bench = Benchmark.from_dict(json.loads((run_dir / "summary.json").read_text())["params"]["benchmark"])
+    kept = [
+        json.loads(line)
+        for f in sorted((run_dir / "raw").glob("conversations-*.jsonl"))
+        for line in f.read_text().splitlines()
+    ]
+    kept.sort(key=lambda k: k["cid"])  # mat-000000, mat-000001, ...: by the agent's index
     convs: list[list[Call]] = []
-    for f in sorted((run_dir / "raw").glob("conversations-*.jsonl")):
-        for line in f.read_text().splitlines():
-            msgs = messages_from_dict(json.loads(line)["messages"])
-            dicts = convert_to_openai_messages(msgs)
-            if len(dicts) != len(msgs):  # one dict per message, so a prompt is a slice
-                dicts = None
-            calls = []
-            for j, m in enumerate(msgs):
-                if isinstance(m, AIMessage):
-                    prompt = dicts[:j] if dicts is not None else convert_to_openai_messages(msgs[:j])
-                    calls.append(
-                        Call(len(convs), len(calls), prompt, decision_call(msgs[:j], bench), bool(m.tool_calls))
-                    )
-            if calls:
-                convs.append(calls)
-            if limit and len(convs) >= limit:
-                break
+    for k in kept:
+        msgs = messages_from_dict(k["messages"])
+        dicts = convert_to_openai_messages(msgs)
+        if len(dicts) != len(msgs):  # one dict per message, so a prompt is a slice
+            dicts = None
+        calls = []
+        for j, m in enumerate(msgs):
+            if isinstance(m, AIMessage):
+                prompt = dicts[:j] if dicts is not None else convert_to_openai_messages(msgs[:j])
+                calls.append(Call(len(convs), len(calls), prompt, decision_call(msgs[:j], bench), bool(m.tool_calls)))
+        if calls:
+            convs.append(calls)
         if limit and len(convs) >= limit:
             break
     saved = run_dir / "raw" / "tools.json"  # the tools as the model servers saw them
@@ -112,6 +119,13 @@ def tool_schemas(bench: Benchmark) -> list[dict]:
         schema("lookup_reference", LOOKUP.description, LookupArgs),
         *(convert_to_openai_tool(t) for t in inline_tools(SimpleNamespace(bench=bench))),
     ]
+
+
+def depth_mean(convs: list[list[Call]]) -> float:
+    """The mean depth of the conversations' calls: what a point's own `depth_mean` should come near,
+    if its window took the setting's mix of calls."""
+    depths = [c.depth for calls in convs for c in calls]
+    return statistics.fmean(depths) if depths else 0.0
 
 
 def context_tokens(calls: list[Call]) -> float:
@@ -206,6 +220,7 @@ async def run_point(
     started: set[int] = set()  # workers that finished their first call
     window: dict[str, float] = {}
     queue = collections.deque((c, rng.randrange(len(convs[c]))) for c in rng.sample(range(len(convs)), len(convs)))
+    order = rng.sample(range(len(convs)), len(convs))  # the cached walk's conversations, shuffled as the queue's
 
     async def one(worker: int, call: Call, first: bool) -> None:
         try:
@@ -223,7 +238,7 @@ async def run_point(
                 window["open"] = time.time()
 
     async def agent(a: int) -> None:  # cached: one conversation after another, call by call
-        c = a % len(convs)
+        c = order[a % len(order)]
         d = rng.randrange(len(convs[c]))
         first = True
         k = 0
@@ -233,7 +248,7 @@ async def run_point(
             d += 1
             if d == len(convs[c]):
                 k += 1
-                c, d = (a + k * n) % len(convs), 0
+                c, d = order[(a + k * n) % len(order)], 0
 
     async def worker(w: int) -> None:  # evicted: the queue's head, then back to its tail
         first = True
@@ -280,9 +295,17 @@ async def run_point(
 
 
 def summarize(
-    records: list[dict], n: int, mode: str, budget: int, vllm: dict | None = None, warmup_s: float = 60.0
+    records: list[dict],
+    n: int,
+    mode: str,
+    budget: int,
+    vllm: dict | None = None,
+    warmup_s: float = 60.0,
+    depth_all: float | None = None,
 ) -> dict:
-    """A point's rates, tokens, latencies and deviations from its records, and the server's counters."""
+    """A point's rates, tokens, latencies and deviations from its records, and the server's counters.
+    With `depth_all`, the mean depth of all the conversations' calls (`depth_mean`), beside the
+    window's: a window well below it sampled the short, shallow calls, and its rate is too high."""
     meta = records[-1]
     t_open, t_close = meta["window"]
     span = max(t_close - t_open, 1e-9)
@@ -325,6 +348,7 @@ def summarize(
         "no_tool_where_recorded": sum(1 for r in win if r["expects_tool"] and not r["tool"]),
         "errors": sum(1 for r in records[:-1] if "error" in r),
         "depth_mean": round(statistics.fmean(r["depth"] for r in win), 2) if win else None,
+        "depth_mean_conversations": round(depth_all, 2) if depth_all is not None else None,
         "conversations_touched": len({r["conv"] for r in win}),
     }
     if vllm:
@@ -415,7 +439,7 @@ async def main_async(a: argparse.Namespace) -> dict:
                 for n in a.ns:
                     walk = evicted if mode == "evicted" else convs
                     records = await run_point(walk, n, mode, budget, send, a.min_calls, a.min_s, a.max_s, a.seed)
-                    p = summarize(records, n, mode, budget, sampler.raw())
+                    p = summarize(records, n, mode, budget, sampler.raw(), depth_all=depth_mean(walk))
                     points.append(p)
                     print(f"[rate] {json.dumps({k: v for k, v in p.items() if k != 'vllm'})}", flush=True)
                     if a.raw_dir:

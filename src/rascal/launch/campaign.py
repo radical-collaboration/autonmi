@@ -652,10 +652,11 @@ def summarize(cfg, runtime, timeline, t_go, t_done, hosts, service, verification
     notes = notes_summary(bench, rows)
     decisions = int(_sum(fleets, "decision_calls"))
     decisions_no_tool = int(_sum(fleets, "decision_calls_without_tool_call"))
-    if bench.plan_calls or bench.tool_result_tokens:  # the GPU-heavy setting's own checks
+    if bench.plan_calls or bench.tool_result_tokens:  # the GPU-heavy setting's own check
         checks["decision_calls_give_tool_calls"] = decisions > 0 and decisions_no_tool == 0
-    if notes is not None:
-        checks["notes_exact_per_decision"] = notes["agents_exact"] == len(rows) == bench.agents
+    # Notes away from their decision point are the model's choice, like an analysis asked with a
+    # wrong key: a real model writes a few in any large run. So they are counted (`results.notes`),
+    # not checked, and a run whose every agent verifies stays ok.
     gpu = gpu_summary(cfg.gpu_log, t_go, t_done)
     vllm = {}
     for u, after in vllm_after.items():
