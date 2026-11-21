@@ -124,6 +124,24 @@ def test_a_note_too_many_moves_the_budget_and_its_gain_to_the_call_that_acts():
     assert note_runs(msgs, bench) == ([3, 2], 0) and rec.report is not None
 
 
+def test_each_note_past_the_nth_takes_the_budget_again_and_only_a_simulation_carries_the_gain():
+    """The rule's cost: each note too many makes one more budgeted call, not a loop; the gain goes
+    only to the simulation the agent chooses, so an agent that reports straight after extra notes
+    records none."""
+    bench = Benchmark(agents=10, plan_calls=2, think_budget=64, think_gain=1.0)
+    gains = []
+    script = [LOOKUP, NOTE, NOTE, NOTE, NOTE, SIMULATE, ANALYZE, NOTE, NOTE, NOTE, REPORT, "DONE"]
+    msgs, fleet, rec = run(bench, script, on_budget=lambda cid, call, gain: gains.append((cid, call, gain)))
+    assert fleet.budgets == [0, 0, 0, 64, 64, 64, 0, 0, 0, 64, 64, 0]
+    assert gains == [(CID, "call-6-0", 64)]
+    assert (fleet.decisions, fleet.decisions_no_tool_call) == (5, 0)
+    assert note_runs(msgs, bench) == ([4, 3], 0) and rec.report is not None
+    gains.clear()
+    msgs, fleet, _ = run(bench, [LOOKUP, NOTE, NOTE, NOTE, REPORT, "DONE"], on_budget=lambda *g: gains.append(g))
+    assert fleet.budgets == [0, 0, 0, 64, 64, 0] and gains == []
+    assert (fleet.decisions, fleet.decisions_no_tool_call) == (2, 0)
+
+
 def test_a_reply_before_the_last_note_that_calls_no_tool_counts_as_a_decision_without_one():
     bench = Benchmark(agents=10, plan_calls=2)
     msgs, fleet, _ = run(bench, [LOOKUP, NOTE, "I have what I need."])
