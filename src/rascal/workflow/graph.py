@@ -19,8 +19,10 @@ simulation's result, where `analyze` reads it. Without the knob the graph is the
 Notes (`bench.plan_calls` N). Each decision point starts with N calls to the `note` tool, so the
 decision call is the one after the N-th note that follows a reference lookup or an analysis (or,
 with no lookups, the N-th note of the agent's first calls). With several lookups only the last one
-leads to a decision point. Every decision call that answers without a tool call is counted
-(`fleet.decided`), with the knob or without.
+leads to a decision point. A call after more than N notes decides too: a model that writes another
+note where it should act gets the budget again on the call that acts, so the simulation it chooses
+carries its gain. Every decision call is counted (`fleet.decided`), with the knob or without, and so
+is a reply at a decision point before its N-th note that calls no tool: the agent ends there.
 """
 
 from __future__ import annotations
@@ -102,20 +104,30 @@ def note_runs(messages: list, bench: Benchmark) -> tuple[list[int], int]:
     return runs, misplaced
 
 
+def notes_at_decision_point(messages: list, bench: Benchmark) -> int | None:
+    """The notes written so far at the decision point the next model call is at, or None when it is at
+    none. A decision point follows a reference lookup or an analysis or, with no lookups, is the
+    conversation's start."""
+    last = messages[-1] if messages else None
+    start = bench.lookup_calls == 0 and not any(isinstance(m, ToolMessage) and m.name != NOTE for m in messages)
+    if isinstance(last, HumanMessage):
+        return 0 if start and not any(isinstance(m, AIMessage) for m in messages) else None
+    if not isinstance(last, ToolMessage):
+        return None
+    k, before = trailing_notes(messages)
+    if before is None:
+        return k if start else None
+    return k if before.name in DECIDES_AFTER else None
+
+
 def decision_call(messages: list, bench: Benchmark) -> bool:
     """Whether the next model call decides: it follows a reference lookup or an analysis, or, with no
     lookups, it is the agent's first call (which chooses the first simulation). With notes
-    (`bench.plan_calls` N), it follows the N-th note of such a decision point."""
+    (`bench.plan_calls` N), it follows at least N notes of such a decision point."""
     last = messages[-1] if messages else None
     if bench.plan_calls:
-        if not (isinstance(last, ToolMessage) and last.name == NOTE):
-            return False
-        k, before = trailing_notes(messages)
-        if k != bench.plan_calls:
-            return False
-        if before is None:
-            return bench.lookup_calls == 0 and not any(isinstance(m, ToolMessage) and m.name != NOTE for m in messages)
-        return before.name in DECIDES_AFTER
+        k = notes_at_decision_point(messages, bench)
+        return k is not None and k >= bench.plan_calls
     if isinstance(last, ToolMessage):
         return last.name in DECIDES_AFTER
     if bench.lookup_calls == 0 and isinstance(last, HumanMessage):
@@ -136,14 +148,16 @@ def build_graph(
         thread_id = config["configurable"]["thread_id"]
         messages = state["messages"]
         decides = decision_call(messages, bench)
+        # with notes, a call at a decision point before its N-th note: counted if it ends the agent
+        early = bool(bench.plan_calls) and not decides and notes_at_decision_point(messages, bench) is not None
         if not bench.think_budget:
             reply = await fleet.ainvoke(thread_id, messages)
-            if decides:
+            if decides or (early and not reply.tool_calls):
                 fleet.decided(reply)
             return {"messages": [reply]}
         b = physics.think_budget(physics.index_of(thread_id), bench) if decides else 0
         reply = await fleet.ainvoke(thread_id, messages, think_budget=b)
-        if decides:
+        if decides or (early and not reply.tool_calls):
             fleet.decided(reply)
         if b and on_budget is not None:
             used = ((getattr(reply, "usage_metadata", None) or {}).get("output_token_details") or {}).get("reasoning")

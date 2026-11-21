@@ -18,7 +18,7 @@ from rascal.launch.cli import parse
 from rascal.store import MemoryStore
 from rascal.telemetry import AgentStates
 from rascal.workflow import physics, prompts
-from rascal.workflow.graph import decision_call, note_runs, trailing_notes
+from rascal.workflow.graph import decision_call, note_runs, notes_at_decision_point, trailing_notes
 from rascal.workflow.stub import WorkflowStub
 from rascal.workflow.tools import inline_tools
 
@@ -95,14 +95,19 @@ def test_with_notes_the_decision_call_follows_the_last_note_of_a_decision_point(
     assert decision_call(two, b)  # chooses the first simulation
     assert trailing_notes(two) == (2, looked[-1])
     three = [*two, _ask("note"), _tool("note")]
-    assert not decision_call(three, b)  # a note too many: not a decision point's
-    analyzed = [*two, _ask("simulate"), _tool("simulate"), _ask("analyze"), _tool("analyze")]
+    assert decision_call(three, b)  # a note too many: the call after it decides again
+    assert [notes_at_decision_point(m, b) for m in (looked, one, two, three)] == [0, 1, 2, 3]
+    simulated = [*two, _ask("simulate"), _tool("simulate")]
+    assert not decision_call(simulated, b) and notes_at_decision_point(simulated, b) is None
+    analyzed = [*simulated, _ask("analyze"), _tool("analyze")]
     assert not decision_call(analyzed, b)
     assert decision_call([*analyzed, _ask("note"), _tool("note"), _ask("note"), _tool("note")], b)
     # with no lookups, the notes come first
     none = Benchmark(plan_calls=1, lookup_calls=0)
-    assert not decision_call(start, none)
+    assert not decision_call(start, none) and notes_at_decision_point(start, none) == 0
     assert decision_call([*start, _ask("note"), _tool("note")], none)
+    nudged = [*start, AIMessage("DONE"), HumanMessage(prompts.NUDGE)]
+    assert notes_at_decision_point(nudged, none) is None and notes_at_decision_point(nudged, b) is None
     assert trailing_notes([*start, _ask("note"), _tool("note")]) == (1, None)
 
 
