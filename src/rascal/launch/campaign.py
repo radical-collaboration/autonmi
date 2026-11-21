@@ -24,7 +24,7 @@ from rascal.launch import characterize as ch
 from rascal.launch.runtime import DragonRuntime, LocalRuntime
 from rascal.launch.verify import rank, read_reports, verify
 from rascal.store import open_store
-from rascal.telemetry import CATEGORY, STATE_NAMES, outage_percentiles, percentiles
+from rascal.telemetry import CATEGORY, STATE_NAMES, percentiles
 from rascal.telemetry.vllm import VllmSampler, kv_capacity
 from rascal.toolservice.mcp_server import cpu_s, start_servers, stop_servers
 from rascal.toolservice.service import pack, service_main
@@ -607,6 +607,8 @@ def summarize(cfg, runtime, timeline, t_go, t_done, hosts, service, verification
     lookups_again = sum(max(0, r["lookups"] - bench.lookup_calls) for r in rows)
     if lookups_again:
         deviations["lookup_asked_again"] = lookups_again  # after a failed lookup, or by the model's choice
+    from rascal.fleet import outage_percentiles
+
     calls = load_calls(Path(cfg.run_dir) / "raw", cfg.processes)
     waits, services = calls["wait"], calls["service"]
     suspensions, resumes, from_store = (int(_sum(hosts, k)) for k in ("suspensions", "resumes", "resumes_from_store"))

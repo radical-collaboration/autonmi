@@ -134,9 +134,8 @@ def test_the_summary_reads_each_calls_recovery_from_the_hosts_records(tmp_path):
     over the calls that met an outage; the summary also says which Flowgentic counted the waits."""
     from importlib import metadata
 
-    from rascal.fleet import CALL_FIELDS
+    from rascal.fleet import CALL_FIELDS, outage_percentiles
     from rascal.launch.campaign import load_calls, versions
-    from rascal.telemetry import outage_percentiles
 
     n = 6
     rec = {f: [0.0] * n for f in CALL_FIELDS}

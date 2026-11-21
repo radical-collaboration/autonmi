@@ -50,7 +50,7 @@ from flowgentic.fleet import Recovery as FlowgenticRecovery
 from langchain_core.messages import AIMessage, BaseMessage
 
 from rascal.config import ModelConfig
-from rascal.telemetry import AgentStates, outage_percentiles, percentiles
+from rascal.telemetry import AgentStates, percentiles
 
 # Flowgentic 0.5.0's CallRecord has no recovery_s: every call would then fail in `_record`, after
 # the campaign's whole start-up. Stop here instead.
@@ -67,6 +67,13 @@ def message_chars(messages: list[BaseMessage]) -> int:
         for call in getattr(m, "tool_calls", None) or ():
             n += len(call.get("name", "")) + len(json.dumps(call.get("args", {})))
     return n
+
+
+def outage_percentiles(recoveries) -> dict | None:
+    """Percentiles of the calls' recovery times (the failed tries and the wait for a replica to come
+    back), over the calls that met an outage and then succeeded: a call that gave up leaves no
+    record. None when no call met one. The fleet's metrics and the campaign's summary both use it."""
+    return percentiles([x for x in recoveries if x > 0])
 
 
 def share_of(cap: int, share: float) -> int:
