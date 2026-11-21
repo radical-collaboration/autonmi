@@ -65,7 +65,7 @@ class Fusion:
         for i in range(self.knobs["agents"]["count"]):
             yield AgentSpec(f"a{i}", {"seed": i})
 
-    def services(self, run_dir: Path) -> tuple[list, list[str]]:
+    def services(self, run_dir: Path, servers: int = 1) -> tuple[list, list[str]]:
         return [], []  # fusion's lookups run inline
 
     def stub(self, replica: int) -> FusionStubTransport:

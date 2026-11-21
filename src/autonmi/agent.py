@@ -86,5 +86,6 @@ class AgentDefinition(Protocol):
     def verify(self, rows: list[dict], store: Any) -> list[Check]:
         """The application's checks on the whole campaign's rows."""
 
-    def services(self, run_dir: Path) -> tuple[list, list[str]]:
-        """The application's MCP servers, started: their processes and URLs (none: `([], [])`)."""
+    def services(self, run_dir: Path, servers: int = 1) -> tuple[list, list[str]]:
+        """The application's MCP servers (`servers` of them), started: their processes and URLs
+        (none: `([], [])`)."""

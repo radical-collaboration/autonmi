@@ -1,34 +1,39 @@
 """A campaign: an application's agents, in populations, as nodes of the mini-app's AsyncFlow graph.
 
     campaign = Campaign(flow, definition, CampaignConfig(run_dir=...), app=app)
-    await campaign.start_services()     # the application's MCP servers and the tool service
-    results = await campaign.run()      # one AsyncFlow block per population on the mini-app's engine
-    ok = campaign.check()               # the application's checks, into the run's record
+    await campaign.start_services()     # the store, the application's MCP servers, the tool services
+    results = await campaign.run()      # one AsyncFlow node per population on the mini-app's engine
     await campaign.stop_services()
+    ok = campaign.check()               # the application's checks, into the run's record
+    await campaign.close()              # the store and the runtime's processes
 
 The mini-app's script owns the engine, its telemetry and its `MiniApp` (`app`), as workflow-mini-apps
 requires; the campaign only adds nodes to that engine. Each population has its own engine for its
 agents' tasks (`autonmi.population`), a part of the run: the campaign hands it a `PartRef` from the
 run's `MiniApp`, and the population's own `MiniApp` reports into the run. The campaign also gives the
 run's `MiniApp` its parameters, its components (Flowgentic's OpenTelemetry export, the application's
-rows) with their verifiers, and its checks (`autonmi.assemble`), so the run's `app.verify()` assembles
-and checks the whole run.
+rows, and the model servers' counters when the mini-app sampled them) with their verifiers, and its
+checks (`autonmi.assemble`), so the run's `app.verify()` assembles and checks the whole run.
 
-Here the services run in the mini-app's process (the tool service in a thread, the MCP servers as
-processes on 127.0.0.1), as `rascal`'s local runtime runs them. They become AsyncFlow services of
-the mini-app's graph once a backend implements service readiness (RHAPSODY's Concurrent backend
-does not).
+The services and the store run as the demo runs them, through `rascal`'s runtimes (`runtime`):
+- `"local"`: the store in memory, the tool services as threads on `queue.Queue`s, the populations as
+  AsyncFlow blocks in the mini-app's process;
+- `"dragon"`: RaDEX through RHAPSODY's `DragonDataBackend`, the tool services as Dragon processes
+  on Dragon queues, and each population an AsyncFlow function task that RHAPSODY's native backend
+  starts as a Dragon process of its own (`process_template={}`), with its engine on a native
+  backend of its own. The mini-app's engine must then run on RHAPSODY's native backend too.
+In both, the MCP servers are processes on 127.0.0.1 (`mcp_servers`, 4 as in the demo), and there is
+one tool service per population, up to `toolservices` (population i uses service i mod S), each with
+clients on every MCP server, the first one different for each, as in the demo. The services become
+AsyncFlow services of the mini-app's graph once a backend implements service readiness.
 """
 
 from __future__ import annotations
 
 import asyncio
 import json
-import queue
-import threading
-import time
 import uuid
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -44,6 +49,9 @@ class CampaignConfig:
     mcp_clients: int = 8
     mcp_per_client: int = 16
     service_timeout_s: float = 120.0
+    runtime: str = "local"  # or "dragon"
+    mcp_servers: int = 4
+    toolservices: int = 8
 
 
 class Campaign:
@@ -57,9 +65,17 @@ class Campaign:
         self.results: list[PopulationResult] = []
         self.checks: list[Check] = []
         self._mcp_procs: list = []
-        self._service = None  # (request queue, reply queues, control queue, thread)
+        self._services: tuple | None = None  # (request queues, reply queues, control, count)
+        self._clients: list = []  # local runtime: the populations' tool-service clients
+        from rascal.launch.runtime import DragonRuntime, LocalRuntime
+
+        if config.runtime not in ("local", "dragon"):
+            raise ValueError(f"unknown runtime {config.runtime!r}")
+        self.runtime = DragonRuntime() if config.runtime == "dragon" else LocalRuntime()
+        # the framework's store, for now rascal's: in memory locally; under Dragon, RaDEX, started
+        # by start_services()
         self._store_spec = f"memory:{uuid.uuid4().hex}"
-        from rascal.store import open_store  # the framework's store, for now rascal's
+        from rascal.store import open_store
 
         self.store = open_store(self._store_spec)
         (self.run_dir / "campaign.json").write_text(
@@ -83,75 +99,82 @@ class Campaign:
     # --- services --------------------------------------------------------------------------------
 
     async def start_services(self) -> None:
-        """Start the application's MCP servers and, if there are any, the tool service."""
-        procs, urls = await asyncio.to_thread(self.definition.services, self.run_dir / "services")
+        """Start the store (under Dragon), the application's MCP servers and the tool services."""
+        if self.config.runtime == "dragon":
+            from rascal.store import open_store
+
+            self._store_spec = await self.runtime.start_store()
+            self.store = open_store(self._store_spec)
+        sdir = self.run_dir / "services"
+        procs, urls = await asyncio.to_thread(self.definition.services, sdir, self.config.mcp_servers)
         self._mcp_procs = procs
         if not urls:
             return
+        from rascal.launch.campaign import Control
         from rascal.toolservice.service import service_main
 
         n = self.config.populations
-        req_q, ctrl_q = queue.Queue(8192), queue.Queue(256)
-        reply_qs = [queue.Queue(4096) for _ in range(n)]
-        svc_cfg = {
-            "index": 0,
-            "mcp_urls": urls,
-            "clients": max(self.config.mcp_clients, len(urls)),
-            "per_client": self.config.mcp_per_client,
-            "times_path": str(self.run_dir / "services" / "toolservice-0-times.npy"),
-        }
-        t = threading.Thread(target=service_main, args=(svc_cfg, req_q, reply_qs, ctrl_q), daemon=True)
-        t.start()
-        self._service = (req_q, reply_qs, ctrl_q, t)
-        await self._expect("service-ready")
+        services = max(1, min(self.config.toolservices, n))
+        rt = self.runtime
+        req_qs = [rt.queue(8192) for _ in range(services)]
+        reply_qs = [rt.queue(4096) for _ in range(n)]
+        control = Control(rt.queue(256))
+        for k in range(services):
+            turn = k % len(urls)
+            svc_cfg = {
+                "index": k,
+                "mcp_urls": urls[turn:] + urls[:turn],  # so that the services' first clients differ
+                "clients": max(self.config.mcp_clients, len(urls)),
+                "per_client": self.config.mcp_per_client,
+                "times_path": str(sdir / f"toolservice-{k}-times.npy"),
+            }
+            rt.start(service_main, (svc_cfg, req_qs[k], reply_qs, control.q), f"toolservice-{k}")
+        self._services = (req_qs, reply_qs, control, services)
+        await control.expect("service-ready", services, self.config.service_timeout_s)
 
     async def stop_services(self) -> None:
-        if self._service is not None:
+        if self._services is not None:
             from rascal.toolservice.service import pack
 
-            req_q, _, _, t = self._service
-            req_q.put(pack(None))
+            req_qs, _, control, services = self._services
+            for q in req_qs:
+                q.put(pack(None))
             try:
-                done = await self._expect("service-done")
-                (self.run_dir / "services" / "toolservice-0.json").write_text(
-                    json.dumps(done[1], indent=1, default=str) + "\n"
-                )
+                done = await control.expect("service-done", services, self.config.service_timeout_s)
+                for msg in done:
+                    k = msg[1].get("index", done.index(msg)) if isinstance(msg[1], dict) else done.index(msg)
+                    (self.run_dir / "services" / f"toolservice-{k}.json").write_text(
+                        json.dumps(msg[1], indent=1, default=str) + "\n"
+                    )
             finally:
-                await asyncio.to_thread(t.join, 30)
-                self._service = None
+                self._services = None
         if self._mcp_procs:
             from rascal.toolservice.mcp_server import stop_servers
 
             await asyncio.to_thread(stop_servers, self._mcp_procs)
             self._mcp_procs = []
 
-    async def _expect(self, kind: str) -> tuple:
-        ctrl_q = self._service[2]
-        end = time.monotonic() + self.config.service_timeout_s
-        while True:
-            try:
-                msg = await asyncio.to_thread(ctrl_q.get, True, 1.0)
-            except queue.Empty:
-                if time.monotonic() > end:
-                    raise TimeoutError(f"the tool service did not report {kind!r}") from None
-                continue
-            if msg[0].endswith("-failed"):
-                raise RuntimeError(f"tool service: {msg}"[:2000])
-            if msg[0] == kind:
-                return msg
+    async def close(self) -> None:
+        """Stop the runtime: join its processes, shut the store down (RaDEX under Dragon)."""
+        await self.runtime.stop()
 
-    def _client(self, index: int):
-        if self._service is None:
+    def _service_of(self, index: int):
+        """Population `index`'s tool-service client: made here for a population in this process,
+        or as `(requests, replies, index)` for one in a process of its own, which makes it there."""
+        if self._services is None:
             return None
+        req_qs, reply_qs, _, services = self._services
+        queues = (req_qs[index % services], reply_qs[index], index)
+        if self.config.runtime == "dragon":
+            return queues
         from flowgentic.tools.service import ToolServiceClient
 
-        req_q, reply_qs, _, _ = self._service
-        return ToolServiceClient(req_q, reply_qs[index], index)
+        return ToolServiceClient(*queues)
 
     # --- the populations -------------------------------------------------------------------------
 
     async def run(self) -> list[PopulationResult]:
-        """One AsyncFlow block per population, on the mini-app's engine; every agent to its end."""
+        """One AsyncFlow node per population, on the mini-app's engine; every agent to its end."""
         specs = list(self.definition.agents())
         n = self.config.populations
         share, extra = divmod(len(specs), n)
@@ -160,13 +183,24 @@ class Campaign:
             count = share + (i < extra)
             parts.append(specs[first : first + count])
             first += count
-        pcfg = self.config.population
-        pcfg.share = 1.0 / n
+        pcfg = replace(self.config.population, share=1.0 / n)
         refs = [self.app.part(f"p{i:03d}") for i in range(n)] if self.app is not None else [None] * n
+        if self.config.runtime == "dragon":
+            results = await self._run_in_processes(parts, pcfg, refs)
+        else:
+            results = await self._run_in_blocks(parts, pcfg, refs)
+        self.results = sorted(results, key=lambda r: r.index)
+        from autonmi.telemetry import flush
+
+        flush()  # every agent has ended: the OpenTelemetry export now holds the run's final counts
+        return self.results
+
+    async def _run_in_blocks(self, parts, pcfg, refs) -> list[PopulationResult]:
+        results: list[PopulationResult] = []
 
         @self.flow.block
         async def population(index: int) -> dict:
-            client = self._client(index)
+            client = self._service_of(index)
             if client is not None:
                 client.start()
             try:
@@ -184,15 +218,26 @@ class Campaign:
             finally:
                 if client is not None:
                     client.stop()
-            self.results.append(result)
+            results.append(result)
             return {"index": index, "agents": result.agents, "telemetry_complete": _complete(result)}
 
-        await asyncio.gather(*(population(i) for i in range(n)))
-        self.results.sort(key=lambda r: r.index)
-        from autonmi.telemetry import flush
+        await asyncio.gather(*(population(i) for i in range(len(parts))))
+        return results
 
-        flush()  # every agent has ended: the OpenTelemetry export now holds the run's final counts
-        return self.results
+    async def _run_in_processes(self, parts, pcfg, refs) -> list[PopulationResult]:
+        """Each population as a function task that RHAPSODY's native backend starts as a Dragon
+        process of its own. Only plain values cross: the definition, the agents' specs, the
+        population's settings, the store's spec, the tool service's queues and the part's ref."""
+        definition, run_dir, store_spec = self.definition, str(self.run_dir), self._store_spec
+        pcfg = replace(pcfg, backend="dragon", otel=True)
+
+        @self.flow.function_task
+        async def population(index, specs, service, ref, task_description={"process_template": {}}):  # noqa: B006
+            return await run_population(definition, index, specs, run_dir, pcfg, None, store_spec, service, part=ref)
+
+        return list(
+            await asyncio.gather(*(population(i, parts[i], self._service_of(i), refs[i]) for i in range(len(parts))))
+        )
 
     def rows(self) -> list[dict]:
         return [row for r in self.results for row in r.rows]
@@ -229,6 +274,10 @@ class Campaign:
         app.component("application", self.run_dir / "app", verify="autonmi.assemble:verify_rows")
         app.check("simulation_tasks_match_the_application", verify="autonmi.assemble:simulations_match")
         app.check("fleet_calls_match_the_rows", verify="autonmi.assemble:fleet_calls_match")
+        app.check("chat_spans_match_the_requests", verify="autonmi.assemble:chat_spans_match_the_requests")
+        if (self.run_dir / "vllm" / "vllm.json").exists():  # the mini-app sampled the model servers
+            app.component("vllm", self.run_dir / "vllm", verify="autonmi.assemble:verify_vllm")
+            app.check("tokens_match_the_servers", verify="autonmi.assemble:tokens_match_the_servers")
         for c in checks:  # the application's own, computed in the run
             app.check(c.name, ok=c.ok, detail=c.detail)
 

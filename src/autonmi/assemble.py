@@ -87,6 +87,128 @@ def metrics_of(path: Path) -> dict:
     }
 
 
+def metrics_of_dir(root: Path) -> dict:
+    """`metrics_of` over every process's export under `root` (`metrics.jsonl`, and one per
+    population in a process of its own, `p<index>/metrics.jsonl`), merged: at each export time, each
+    process's latest values (its gauges and cumulative counters) summed over the processes."""
+    per_file = [metrics_of(p) for p in sorted(Path(root).rglob("metrics.jsonl"))]
+    per_file = [m for m in per_file if m["agents_by_state"]["t"] or m["requests"]["t"]]
+    if len(per_file) == 1:
+        return {**per_file[0], "exports": len(per_file[0]["agents_by_state"]["t"])}
+
+    def merged(key: str, field: str, empty, add):
+        times = sorted({t for m in per_file for t in m[key]["t"]})
+        out, idx, last = [], [0] * len(per_file), [empty() for _ in per_file]
+        for t in times:
+            for i, m in enumerate(per_file):
+                ts = m[key]["t"]
+                while idx[i] < len(ts) and ts[idx[i]] <= t:
+                    last[i] = m[key][field][idx[i]]
+                    idx[i] += 1
+            out.append(add(last))
+        return times, out
+
+    def add_states(points):
+        total: dict[str, float] = defaultdict(float)
+        for p in points:
+            for k, v in p.items():
+                total[k] += v
+        return dict(total)
+
+    st, series = merged("agents_by_state", "series", dict, add_states)
+    rt, counts = merged("requests", "count", float, sum)
+    cats: dict[str, float] = defaultdict(float)
+    for m in per_file:
+        for k, v in m["agent_seconds_by_category"].items():
+            cats[k] += v
+    return {
+        "agents_by_state": {"t": st, "series": series},
+        "requests": {"t": rt, "count": counts},
+        "agent_seconds_by_category": {k: round(v, 3) for k, v in cats.items()},
+        "exports": sum(len(m["agents_by_state"]["t"]) for m in per_file),
+    }
+
+
+def spans_of_dir(root: Path) -> dict:
+    """Flowgentic's `chat` spans (one per model call it sent), with their token usage, from every
+    process's `spans.jsonl` under `root`; and the calls that ended in an error."""
+    out = {"chat_spans": 0, "chat_errors": 0, "input_tokens": 0, "output_tokens": 0, "cache_read_input_tokens": 0}
+    for path in sorted(Path(root).rglob("spans.jsonl")):
+        for span in _jsonl(path):
+            attrs = span.get("attributes") or {}
+            if attrs.get("gen_ai.operation.name") != "chat":
+                continue
+            out["chat_spans"] += 1
+            if (span.get("status") or {}).get("status_code") == "ERROR" or "error.type" in attrs:
+                out["chat_errors"] += 1
+            out["input_tokens"] += int(attrs.get("gen_ai.usage.input_tokens") or 0)
+            out["output_tokens"] += int(attrs.get("gen_ai.usage.output_tokens") or 0)
+            out["cache_read_input_tokens"] += int(attrs.get("gen_ai.usage.cache_read.input_tokens") or 0)
+    return out
+
+
+VLLM_COUNTERS = {
+    "prompt_tokens": "prompt_tokens_total",
+    "generation_tokens": "generation_tokens_total",
+    "requests": "request_success_total",
+    "prefix_cache_queries": "prefix_cache_queries_total",
+    "prefix_cache_hits": "prefix_cache_hits_total",
+    "preemptions": "num_preemptions_total",
+}
+
+
+def verify_vllm(files):
+    """The model servers' own counters over the run (`vllm.json`, the demo's `VllmSampler` series):
+    each server sampled at least twice, its counters never going down (a restart would). Counts the
+    run's prompt and generated tokens and successful requests, summed over the servers."""
+    from wfMiniAPI.telemetry.run import ComponentReport
+
+    path = Path(files) / "vllm.json"
+    if not path.exists():
+        return ComponentReport(False, reasons=("vllm.json missing",))
+    raw = json.loads(path.read_text())
+    totals = {k: 0.0 for k in VLLM_COUNTERS}
+    reasons = []
+    for url, s in raw.get("series", {}).items():
+        if len(s.get("t", [])) < 2:
+            reasons.append(f"{url}: fewer than two samples")
+            continue
+        for key, name in VLLM_COUNTERS.items():
+            vals = [v for v in s.get(name, []) if v is not None]
+            if len(vals) < 2:
+                continue
+            if any(b < a for a, b in zip(vals, vals[1:])):
+                reasons.append(f"{url}: {name} went down (a server restarted in the run)")
+            totals[key] += vals[-1] - vals[0]
+    counts = {k: int(v) for k, v in totals.items()}
+    counts.update(servers=len(raw.get("series", {})), sample_errors=raw.get("errors", 0))
+    return ComponentReport(not reasons, counts=counts, reasons=tuple(reasons))
+
+
+def chat_spans_match_the_requests(run):
+    """Flowgentic's `chat` spans (from every process) equal its fleet's requests (its metrics): no
+    span was dropped or lost between the processes and the run's files."""
+    c = run.components["flowgentic"]["counts"]
+    return c.get("chat_spans") == c.get("fleet_requests"), {
+        "chat_spans": c.get("chat_spans"),
+        "fleet_requests": c.get("fleet_requests"),
+        "chat_errors": c.get("chat_errors"),
+    }
+
+
+def tokens_match_the_servers(run):
+    """The tokens Flowgentic recorded on its `chat` spans equal the model servers' own counters over
+    the run: prompt tokens, generated tokens, and successful requests."""
+    f = run.components["flowgentic"]["counts"]
+    v = run.components["vllm"]["counts"]
+    pairs = {
+        "prompt_tokens": (f.get("input_tokens"), v.get("prompt_tokens")),
+        "generated_tokens": (f.get("output_tokens"), v.get("generation_tokens")),
+        "requests": (f.get("chat_spans", 0) - f.get("chat_errors", 0), v.get("requests")),
+    }
+    return all(a == b for a, b in pairs.values()), {k: {"flowgentic": a, "servers": b} for k, (a, b) in pairs.items()}
+
+
 CATEGORY = {
     "working": "working",
     "tool_call": "working",
@@ -167,8 +289,7 @@ def assemble(run_dir: str | Path) -> dict:
         if tasks["t0"] is not None:
             t0 = tasks["t0"] if t0 is None else min(t0, tasks["t0"])
 
-    mpath = run / "otel" / "metrics.jsonl"
-    met = metrics_of(mpath) if mpath.exists() else None
+    met = metrics_of_dir(run / "otel") if any((run / "otel").rglob("metrics.jsonl")) else None
     calls = rows.get("model_calls")
     ends = sorted(all_sim_ends)
     span = (ends[-1] - t0) if ends and t0 else None

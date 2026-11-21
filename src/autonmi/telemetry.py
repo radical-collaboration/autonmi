@@ -29,9 +29,10 @@ def flush() -> None:
         provider.force_flush()
 
 
-def configure(run_dir: Path, run_id: str, interval_s: float = 1.0, spans: bool = True):
-    """Install a meter provider (and a tracer provider) that write into `run_dir/otel/`; return a
-    function that flushes and shuts them down."""
+def configure(run_dir: Path, run_id: str, interval_s: float = 1.0, spans: bool = True, name: str | None = None):
+    """Install a meter provider (and a tracer provider) that write into `run_dir/otel/` (or, for a
+    population in a process of its own, `run_dir/otel/<name>/`); return a function that flushes and
+    shuts them down."""
     from opentelemetry import metrics, trace
     from opentelemetry.sdk.metrics import MeterProvider
     from opentelemetry.sdk.metrics.export import ConsoleMetricExporter, PeriodicExportingMetricReader
@@ -40,14 +41,17 @@ def configure(run_dir: Path, run_id: str, interval_s: float = 1.0, spans: bool =
     from opentelemetry.sdk.trace.export import BatchSpanProcessor, ConsoleSpanExporter
 
     out = Path(run_dir) / "otel"
+    if name:
+        out = out / name
     out.mkdir(parents=True, exist_ok=True)
-    resource = Resource.create(
-        {
-            "service.name": "autonmi",
-            "service.instance.id": f"{socket.gethostname()}/{os.getpid()}",
-            "autonmi.run.id": run_id,
-        }
-    )
+    attributes = {
+        "service.name": "autonmi",
+        "service.instance.id": f"{socket.gethostname()}/{os.getpid()}",
+        "autonmi.run.id": run_id,
+    }
+    if name:
+        attributes["autonmi.population"] = name
+    resource = Resource.create(attributes)
     mfile = open(out / "metrics.jsonl", "a", buffering=1)  # noqa: SIM115 - closed by shutdown()
     reader = PeriodicExportingMetricReader(
         ConsoleMetricExporter(out=mfile, formatter=lambda data: data.to_json(indent=None) + "\n"),
@@ -81,19 +85,23 @@ def configure(run_dir: Path, run_id: str, interval_s: float = 1.0, spans: bool =
 
 
 def verify_export(files):
-    """The OpenTelemetry export's verifier: the metrics file is there and holds Flowgentic's agents
-    and fleet requests. Counts what checks need: the fleet's requests, the agents ended."""
+    """The OpenTelemetry export's verifier: Flowgentic's metrics are there, from every process that
+    ran agents (`metrics.jsonl`, or one per population under `p<index>/`), and hold its agents and
+    fleet requests. Counts what checks need: the fleet's requests, the agents still in flight at the
+    last export, and the `chat` spans with their token usage (`spans.jsonl`)."""
     from wfMiniAPI.telemetry.run import ComponentReport
 
-    from autonmi.assemble import metrics_of
+    from autonmi.assemble import metrics_of_dir, spans_of_dir
 
-    path = Path(files) / "metrics.jsonl"
-    if not path.exists():
-        return ComponentReport(False, reasons=(f"{path.name} missing",))
+    root = Path(files)
+    found = sorted(root.rglob("metrics.jsonl"))
+    if not found:
+        return ComponentReport(False, reasons=("no metrics.jsonl",))
     try:
-        met = metrics_of(path)
+        met = metrics_of_dir(root)
+        spans = spans_of_dir(root)
     except (OSError, ValueError, KeyError) as exc:
-        return ComponentReport(False, reasons=(f"{path.name} unreadable: {exc}",))
+        return ComponentReport(False, reasons=(f"export unreadable: {exc}",))
     states, requests = met["agents_by_state"], met["requests"]["count"]
     if not states["t"]:
         return ComponentReport(False, reasons=("no flowgentic.agents data points",))
@@ -103,8 +111,10 @@ def verify_export(files):
     return ComponentReport(
         True,
         counts={
-            "exports": len(states["t"]),
+            "files": len(found),
+            "exports": met["exports"],
             "fleet_requests": requests[-1],
             "agents_in_flight_at_last_export": sum(v for k, v in last.items() if k != "done"),
+            **spans,
         },
     )

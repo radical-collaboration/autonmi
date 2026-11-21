@@ -6,9 +6,15 @@ every simulation is an AsyncFlow task, and its RHAPSODY telemetry checkpoint lan
 model calls go through a fleet (the application's stub, or model servers), and their MCP calls
 through the tool service.
 
-Here a population runs in the mini-app's process, as an AsyncFlow block of the mini-app's engine,
-on RHAPSODY's Concurrent backend: what a laptop needs. On Dragon a population becomes a task placed
-on a node (the design's scale steps).
+Locally a population runs in the mini-app's process, as an AsyncFlow block of the mini-app's
+engine, on RHAPSODY's Concurrent backend: what a laptop needs. Under Dragon (`backend="dragon"`) it
+is an AsyncFlow task that RHAPSODY's native backend starts as a Dragon process of its own; there it
+runs its engine on a native backend of its own, opens the store by its spec, starts its tool-service
+client on the Dragon queues it was given, and writes its own OpenTelemetry export
+(`<run>/otel/p<index>/`). The demo's agent processes run the same way, started by its launcher.
+
+The fleet is the application's stub, or (`model`) one Flowgentic `HTTPTransport` per vLLM server of
+the model job, with the demo's settings (`model_transports`).
 """
 
 from __future__ import annotations
@@ -48,6 +54,16 @@ class PopulationConfig:
     # one event loop per worker thread for the simulation tasks, instead of asyncio.run per task
     # (RHAPSODY's ConcurrentExecutionBackend(reuse_event_loop=True), rhapsody#163; not released)
     reuse_event_loop: bool = False
+    # "concurrent": a thread pool in this process; "dragon": RHAPSODY's native Dragon backend, with
+    # `workers` pool workers, in a population that runs as its own Dragon process
+    backend: str = "concurrent"
+    # None: the application's stub. Otherwise an OpenAI-compatible fleet: `endpoints` (base URLs) or
+    # `endpoints_file`, `api_key` or `api_key_file`, `name`, `max_tokens`, `timeout_s`,
+    # `thinking_off` (chat-template arguments sent with every call); see `model_transports`
+    model: dict | None = None
+    # configure OpenTelemetry in this process, into <run>/otel/p<index>/ (a population in a process
+    # of its own; locally the mini-app's process configures it once)
+    otel: bool = False
 
 
 @dataclass
@@ -77,15 +93,39 @@ async def run_population(
     do; without it, the population verifies its checkpoint alone.
     """
     from radical.asyncflow import WorkflowEngine
-    from rhapsody.backends import ConcurrentExecutionBackend
 
     if part is not None:
         from wfMiniAPI.api import MiniApp
 
+    run_dir = Path(run_dir)
     pdir = run_dir / "populations" / f"p{index:03d}"
     pdir.mkdir(parents=True, exist_ok=True)
-    options = {"reuse_event_loop": True} if cfg.reuse_event_loop else {}
-    backend = await ConcurrentExecutionBackend(ThreadPoolExecutor(max_workers=cfg.workers), **options)
+    otel_shutdown = None
+    if cfg.otel:
+        from autonmi.telemetry import configure
+
+        otel_shutdown = configure(run_dir, run_id=run_dir.name, interval_s=1.0, name=f"p{index:03d}")
+    if store is None:  # a population in its own process opens the store by its spec
+        from rascal.store import open_store
+
+        store = open_store(store_spec)
+    client = None
+    if isinstance(service, tuple):  # (requests, replies, index): Dragon queues, for a client made here
+        from flowgentic.tools.service import ToolServiceClient
+
+        client = service = ToolServiceClient(*service)
+        client.start()
+    if cfg.backend == "dragon":
+        from rhapsody.backends import DragonNativeExecutionBackend
+
+        backend = await DragonNativeExecutionBackend(workers_per_node=cfg.workers)
+    elif cfg.backend == "concurrent":
+        from rhapsody.backends import ConcurrentExecutionBackend
+
+        options = {"reuse_event_loop": True} if cfg.reuse_event_loop else {}
+        backend = await ConcurrentExecutionBackend(ThreadPoolExecutor(max_workers=cfg.workers), **options)
+    else:
+        raise ValueError(f"unknown population backend {cfg.backend!r}")
     engine = await WorkflowEngine.create(backend=backend)
     telemetry = await engine.start_telemetry(
         checkpoint_path=str(pdir / "rhapsody"), resource_poll_interval=cfg.resource_poll_interval
@@ -107,7 +147,9 @@ async def run_population(
             if agent.on_task is not None:
                 runtime.add_listener(agent.on_task)
             fleet = Fleet(
-                [definition.stub(r) for r in range(cfg.stub_replicas)],
+                model_transports(cfg.model)
+                if cfg.model
+                else [definition.stub(r) for r in range(cfg.stub_replicas)],
                 admission=TokenAdmission(cfg.cap_tokens, cfg.cap_requests)
                 if cfg.cap_tokens
                 else RequestAdmission(cfg.cap_requests),
@@ -185,6 +227,10 @@ async def run_population(
             await telemetry.stop()
             if miniapp is not None:
                 miniapp.verify()
+            if client is not None:
+                client.stop()
+            if otel_shutdown is not None:
+                otel_shutdown()  # every agent has ended: the export holds the population's final counts
     if miniapp is not None:
         stats["telemetry"] = {"checked": True, **miniapp.report.to_dict()}
     else:
@@ -194,6 +240,39 @@ async def run_population(
     (app / f"agents-p{index:03d}.jsonl").write_text("".join(json.dumps(r, default=str) + "\n" for r in rows))
     (pdir / "population.json").write_text(json.dumps(stats, indent=1, default=str) + "\n")
     return PopulationResult(index, len(specs), rows, stats, stats["telemetry"])
+
+
+def model_transports(model: dict) -> list:
+    """One Flowgentic `HTTPTransport` per vLLM server of the model job, with the demo's settings
+    (`rascal.fleet.openai_model`): temperature 0, `max_tokens` (512), a 600 s timeout, and the
+    model's thinking off (Qwen3's `enable_thinking: False`) as chat-template arguments of every call.
+    The endpoints file holds one base URL per server, without `/v1`, as the demo's `jobs/model.sh`
+    writes it."""
+    from flowgentic.fleet import HTTPTransport
+
+    urls = list(model.get("endpoints") or [])
+    if not urls:
+        text = Path(model["endpoints_file"]).read_text()
+        urls = [u.strip() for u in text.splitlines() if u.strip()]
+    if not urls:
+        raise ValueError("the model fleet has no endpoints")
+    key = model.get("api_key")
+    if not key and model.get("api_key_file"):
+        key = Path(model["api_key_file"]).read_text().strip()
+    params: dict[str, Any] = {"temperature": 0, "max_tokens": int(model.get("max_tokens", 512))}
+    thinking_off = model.get("thinking_off", {"enable_thinking": False})
+    if thinking_off:
+        params["extra_body"] = {"chat_template_kwargs": dict(thinking_off)}
+    return [
+        HTTPTransport(
+            model.get("name", "Qwen3-8B"),
+            base_url=u.rstrip("/") + "/v1",
+            api_key=key or None,
+            timeout=float(model.get("timeout_s", 600.0)),
+            **params,
+        )
+        for u in urls
+    ]
 
 
 def _verify(checkpoint_dir: Path, session_id: str) -> dict:

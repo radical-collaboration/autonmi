@@ -80,13 +80,13 @@ class Screening:
             c = physics.candidate(i, bench)
             yield AgentSpec(c.cid, [{"role": "user", "content": task_message(c, bench)}])
 
-    def services(self, run_dir: Path) -> tuple[list, list[str]]:
+    def services(self, run_dir: Path, servers: int = 1) -> tuple[list, list[str]]:
         if not self.knobs.lookup_calls:
             return [], []
         from rascal.toolservice.mcp_server import start_servers
 
         run_dir.mkdir(parents=True, exist_ok=True)
-        return start_servers(1, self.knobs, run_dir)
+        return start_servers(servers, self.knobs, run_dir)
 
     def stub(self, replica: int) -> ScreeningStub:
         return ScreeningStub(self.knobs, self.stub_latency_s, self.stub_tool_retries)
