@@ -105,7 +105,9 @@ The text itself is dropped, as `ChatOpenAI` drops it, so it stays out of the con
 thinks min(budget, a natural length), a seeded lognormal like Qwen3-8B's on this workflow (median
 `--stub-think-median` 320 tokens, `--stub-think-sigma` 0.25; a median of 0 thinks the whole budget),
 at `--stub-decode-rate` tokens per second. The summary's
-`results.thinking` has the decision calls, the thinking tokens and whether the budget held.
+`results.thinking` has the thinking tokens and whether the budget held; `results.decision_calls`
+counts the decision calls, with the knob or without, and `results.decision_calls_without_tool_call`
+those that answered with no tool call.
 
 ### A GPU-heavy setting
 
@@ -116,19 +118,21 @@ on the models instead. Two knobs, with the reasoning knob and a bigger model, ma
 - **`--plan-calls N`: model calls not tied to HPC work.** Each decision point (the choice of each
   simulation, and of the report) starts with N calls to `note(text)`, a cheap in-process tool that
   records the agent's plan before its first simulation and a reflection after each analysis. An
-  agent that runs s simulations makes `N × (s + 1)` more model calls. The decision call, which gets
-  the thinking budget, is the one after the N-th note. The physics is unchanged, so runs still
-  verify. The summary counts each agent's notes per decision point (`results.notes`). Notes away
-  from their decision point are counted, not checked: a real model writes a few in any large run.
+  agent that runs s simulations makes `N × (s + 1)` more model calls. Every call at a decision point
+  after N or more notes is a decision call and gets the thinking budget: a model that writes a note
+  too many gets the budget again on the call that acts, and the simulation it chooses carries the
+  gain. The physics is unchanged, so runs still verify. The summary counts each agent's notes per
+  decision point (`results.notes`). Notes beyond N or short of it, and notes away from a decision
+  point, are counted, not checked: a real model writes a few in any large run.
 - **`--tool-result-tokens K`: longer contexts.** Each reference lookup returns, after its fields, a
   reference document of about K tokens: seeded sentences of words that are one token each with
   Qwen3's tokenizer. Each analysis returns, after its fields, the simulation's spectrum sampled to
   about K tokens of numbers. The fields the agent needs stay as they are, so a correct run does not
   depend on reading the padding. Contexts grow by about K per lookup and per analysis.
 
-With either knob on, the check `decision_calls_give_tool_calls` counts the decision calls that
-answered without a tool call (the agent then stops before its next simulation or its report). The
-summary records prompt and completion tokens per call, and the notes per decision point.
+With either knob on, the check `decision_calls_give_tool_calls` fails when a decision call answers
+without a tool call, or a reply at a decision point before its N-th note does: either way the agent
+stops there, before its next simulation or its report. The summary records prompt and completion tokens per call, and the notes per decision point.
 
 A model larger than one GPU runs with tensor parallelism: `RASCAL_TP=k jobs/submit model ...`
 starts one vLLM server per k GPUs of the job (`--tensor-parallel-size k`), and the fleet sees one
