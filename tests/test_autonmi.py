@@ -98,3 +98,20 @@ def _contract_check():
 def test_examples_have_the_mini_app_shape(example):
     """Each example passes the script-shape check that workflow-mini-apps applies to its own."""
     assert _contract_check().check_example(EXAMPLES / example / "miniapp.py") == []
+
+
+@pytest.mark.skipif(
+    "reuse_event_loop" not in __import__("inspect").signature(
+        __import__("rhapsody.backends", fromlist=["ConcurrentExecutionBackend"]).ConcurrentExecutionBackend.__init__
+    ).parameters,
+    reason="needs RHAPSODY with reuse_event_loop (rhapsody#163)",
+)
+def test_screening_with_one_event_loop_per_worker_thread(tmp_path):
+    rc = _run(
+        "screening", "--agents", "30", "--populations", "2", "--workers", "4", "--lookup-calls", "0",
+        "--sim-median", "0.01", "--no-burn", "--stagger-interval", "0.01", "--reuse-event-loop",
+        "--run-dir", str(tmp_path),
+    )  # fmt: skip
+    summary = json.loads((tmp_path / "summary.json").read_text())
+    assert rc == 0, summary["checks"]
+    assert summary["exit_hint"] == 0

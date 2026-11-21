@@ -45,6 +45,9 @@ class PopulationConfig:
     stub_replicas: int = 1
     share: float = 1.0  # this population's share of each replica's admission caps
     resource_poll_interval: float = 1.0
+    # one event loop per worker thread for the simulation tasks, instead of asyncio.run per task
+    # (RHAPSODY's ConcurrentExecutionBackend(reuse_event_loop=True), rhapsody#163; not released)
+    reuse_event_loop: bool = False
 
 
 @dataclass
@@ -81,7 +84,8 @@ async def run_population(
 
     pdir = run_dir / "populations" / f"p{index:03d}"
     pdir.mkdir(parents=True, exist_ok=True)
-    backend = await ConcurrentExecutionBackend(ThreadPoolExecutor(max_workers=cfg.workers))
+    options = {"reuse_event_loop": True} if cfg.reuse_event_loop else {}
+    backend = await ConcurrentExecutionBackend(ThreadPoolExecutor(max_workers=cfg.workers), **options)
     engine = await WorkflowEngine.create(backend=backend)
     telemetry = await engine.start_telemetry(
         checkpoint_path=str(pdir / "rhapsody"), resource_poll_interval=cfg.resource_poll_interval

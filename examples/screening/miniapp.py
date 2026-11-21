@@ -41,6 +41,11 @@ def parse(argv=None) -> argparse.Namespace:
     p.add_argument("--seed", type=int, default=d.seed)
     p.add_argument("--populations", type=int, default=1)
     p.add_argument("--workers", type=int, default=8, help="simulation workers per population")
+    p.add_argument(
+        "--reuse-event-loop",
+        action="store_true",
+        help="one event loop per worker thread for simulation tasks (needs RHAPSODY with rhapsody#163)",
+    )
     p.add_argument("--lookup-calls", type=int, default=d.lookup_calls)
     p.add_argument("--sims-per-agent", type=int, default=d.sims_per_agent)
     p.add_argument("--sim-median", type=float, default=d.sim_median_s)
@@ -95,7 +100,10 @@ async def miniapp_workflow(cfg, flow, run_dir: Path, logger, app) -> bool:
             run_dir=str(run_dir),
             populations=cfg.populations,
             population=PopulationConfig(
-                workers=cfg.workers, stagger_batch=cfg.stagger_batch, stagger_interval_s=cfg.stagger_interval
+                workers=cfg.workers,
+                stagger_batch=cfg.stagger_batch,
+                stagger_interval_s=cfg.stagger_interval,
+                reuse_event_loop=cfg.reuse_event_loop,
             ),
         ),
         app=app,
