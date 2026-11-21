@@ -60,7 +60,7 @@ def test_the_fusion_setting_runs_with_the_stub_and_records_its_name(tmp_path):
     assert summary["setting"] == "fusion"
     assert json.loads((tmp_path / "run" / "summary.json").read_text())["setting"] == "fusion"
     r = summary["results"]
-    t = r["thinking"]
-    assert t["decision_calls"] > 0 and t["over_budget_calls"] == 0 and t["decisions_without_tool_call"] == 0
+    assert r["decision_calls"] > 0 and r["decision_calls_without_tool_call"] == 0  # counted once, in results
+    assert r["thinking"]["over_budget_calls"] == 0
     # every simulation drew a duration within the range (the setting's, scaled)
     assert 0.03 * r["simulations"] <= r["simulation_core_s"] <= 0.3 * r["simulations"]
