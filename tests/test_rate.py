@@ -264,7 +264,10 @@ class FakeServer:
                 }  # fmt: skip
                 self._send(json.dumps(reply).encode(), "application/json")
 
-        self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        class Server(ThreadingHTTPServer):
+            request_queue_size = 256  # the default 5 drops connections when many requests arrive at once
+
+        self.httpd = Server(("127.0.0.1", 0), Handler)
         self.url = f"http://127.0.0.1:{self.httpd.server_address[1]}"
         threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
 
@@ -335,3 +338,22 @@ def test_every_host_that_keeps_conversations_writes_them_and_the_tools(tmp_path)
     assert list(note["properties"]) == ["text"]  # the injected state, call id and config stay hidden from the model
     _, convs, _ = rate.conversations(tmp_path / "run")
     assert len(convs) == 20
+
+
+def test_the_cached_walk_needs_a_conversation_per_agent(kept, tmp_path):
+    convs = _convs()
+    send, _ = fake_server(0.01)
+    with pytest.raises(ValueError, match="a conversation per agent"):
+        asyncio.run(rate.run_point(convs, len(convs) + 1, "cached", 0, send))
+    # the probe gives the cached walk copies when N exceeds the kept conversations
+    _, kept_convs, _ = rate.conversations(kept)
+    srv = FakeServer(kv_tokens=1_600_000)
+    out = tmp_path / "rates.json"
+    try:
+        argv = ["--run", str(kept), "--endpoint", srv.url, "--ns", str(len(kept_convs) + 4), "--modes", "cached",
+                "--min-calls", "40", "--min-s", "0.3", "--max-s", "10", "--pause-s", "0", "--out", str(out)]  # fmt: skip
+        assert rate.main(argv) == 0
+    finally:
+        srv.close()
+    (p,) = json.loads(out.read_text())["points"]
+    assert p["errors"] == 0 and p["conversations_touched"] > len(kept_convs)  # copies of the kept ones

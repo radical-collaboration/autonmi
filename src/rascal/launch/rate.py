@@ -217,6 +217,8 @@ async def run_point(
         raise ValueError(f"unknown mode {mode!r}")
     if mode == "evicted" and len(convs) <= n:
         raise ValueError(f"evicted needs more conversations ({len(convs)}) than requests in flight ({n})")
+    if mode == "cached" and len(convs) < n:  # agents sharing a conversation would share its cached context
+        raise ValueError(f"cached needs a conversation per agent ({len(convs)} for {n}): give copies (`pool`)")
     rng = random.Random(f"rascal-rate/{seed}/{mode}/{n}/{budget}")
     records: list[dict] = []
     started: set[int] = set()  # workers that finished their first call
@@ -444,6 +446,8 @@ async def main_async(a: argparse.Namespace) -> dict:
             for budget in a.think_budgets:
                 for n in a.ns:
                     walk = evicted if mode == "evicted" else convs
+                    if mode == "cached" and n > len(convs):  # a conversation per agent: copies, as the evicted walk's
+                        walk = pool(convs, -(-n // len(convs)))
                     records = await run_point(walk, n, mode, budget, send, a.min_calls, a.min_s, a.max_s, a.seed)
                     p = summarize(records, n, mode, budget, sampler.raw(), depth_all=depth_mean(walk))
                     points.append(p)
