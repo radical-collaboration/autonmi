@@ -141,22 +141,26 @@ def _convs(n: int = 6, calls: int = 4) -> list[list[rate.Call]]:
     ]
 
 
-def test_a_window_that_never_opens_says_so():
+@pytest.mark.parametrize("mode", ["cached", "evicted"])
+@pytest.mark.parametrize("seed", [0, 1, 2])
+def test_a_window_that_never_opens_says_so(mode, seed):
     convs = _convs()
     fast, _ = fake_server(0.01)
+    calls = {"n": 0}
 
     async def send(call: rate.Call, budget: int) -> dict:
-        if call.conv == 0:  # one worker's first call outlasts the point: the window never opens
+        calls["n"] += 1
+        if calls["n"] == 1:  # the first call sent is a worker's first: it outlasts the point, so the window never opens
             await asyncio.sleep(60)
         return await fast(call, budget)
 
-    records = asyncio.run(rate.run_point(convs, 2, "cached", 0, send, min_calls=10, min_s=0.1, max_s=1.0))
-    p = rate.summarize(records, 2, "cached", 0)
-    assert p["window_opened"] is False and p["calls"] > 0
+    records = asyncio.run(rate.run_point(convs, 2, mode, 0, send, min_calls=10, min_s=0.1, max_s=1.0, seed=seed))
+    p = rate.summarize(records, 2, mode, 0)
+    assert p["window_opened"] is False and p["window_complete"] is False and p["calls"] > 0
     assert p["window_s"] == pytest.approx(records[-1]["window"][1] - records[-1]["t_start"], abs=0.05)
     send_ok, _ = fake_server(0.01)
-    ok = asyncio.run(rate.run_point(convs, 2, "cached", 0, send_ok, min_calls=10, min_s=0.1, max_s=5))
-    assert rate.summarize(ok, 2, "cached", 0)["window_opened"] is True
+    ok = asyncio.run(rate.run_point(convs, 2, mode, 0, send_ok, min_calls=10, min_s=0.1, max_s=5, seed=seed))
+    assert rate.summarize(ok, 2, mode, 0)["window_opened"] is True
 
 
 
