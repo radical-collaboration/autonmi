@@ -132,9 +132,19 @@ summary records prompt and completion tokens per call, and the notes per decisio
 
 A model larger than one GPU runs with tensor parallelism: `RASCAL_TP=k jobs/submit model ...`
 starts one vLLM server per k GPUs of the job (`--tensor-parallel-size k`), and the fleet sees one
-replica per group, with its admission caps. Where the GPUs' peer-to-peer transfers hang (CUDA can
-report peer access on hosts whose IOMMU then blocks it), the server stops at NCCL's start-up: set
-`NCCL_P2P_DISABLE=1` in the model job's environment, and NCCL goes through host memory.
+replica per group, with its admission caps.
+
+On hosts whose GPUs report peer access that their IOMMU then blocks, tensor parallelism hangs twice,
+and needs two settings in `jobs/local.env`:
+
+```bash
+export NCCL_P2P_DISABLE=1                        # else NCCL hangs at start-up; with it, NCCL goes through host memory
+RASCAL_VLLM_ARGS="--disable-custom-all-reduce"   # else vLLM's own all-reduce hangs after a few minutes of serving
+```
+
+The first must be exported: the job scripts read `jobs/local.env` but pass on only what is
+exported, and NCCL runs inside vLLM. Without the second, the server starts, serves for a few
+minutes, then its engine times out waiting for its workers (`shm_broadcast` `TimeoutError`).
 
 ## The system
 
