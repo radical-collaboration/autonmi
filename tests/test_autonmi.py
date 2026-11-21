@@ -63,3 +63,25 @@ def test_fusion_as_scripted_agents(tmp_path):
     assert _run("fusion", "--agents", "12", "--populations", "2", "--run-dir", str(tmp_path)) == 0
     summary = json.loads((tmp_path / "summary.json").read_text())
     assert summary["simulations"] == 24 and summary["model_calls"] == 36
+
+
+def _contract_check():
+    """workflow-mini-apps' own contract check, from the clone wfMiniAPI is installed from."""
+    spec = importlib.util.find_spec("wfMiniAPI")
+    script = Path(spec.origin).resolve().parents[2] / "tests" / "equivalence" / "contract_check.py"
+    if not script.exists():
+        pytest.skip(f"needs workflow-mini-apps' tests: {script}")
+    sys.path.insert(0, str(script.parent))
+    try:
+        mod_spec = importlib.util.spec_from_file_location("contract_check", script)
+        module = importlib.util.module_from_spec(mod_spec)
+        mod_spec.loader.exec_module(module)
+    finally:
+        sys.path.remove(str(script.parent))
+    return module
+
+
+@pytest.mark.parametrize("example", ["screening", "fusion"])
+def test_examples_have_the_mini_app_shape(example):
+    """Each example passes the script-shape check that workflow-mini-apps applies to its own."""
+    assert _contract_check().check_example(EXAMPLES / example / "miniapp.py") == []

@@ -28,8 +28,6 @@ from autonmi.population import PopulationConfig
 
 
 async def run_miniapp(a, run_dir: Path) -> int:
-    from fusion_miniapp import knobs as knob_files
-
     backend = await ConcurrentExecutionBackend(ThreadPoolExecutor(max_workers=4))
     flow = await WorkflowEngine.create(backend=backend)
     telemetry = await flow.start_telemetry(checkpoint_path=str(run_dir / "launcher"))
@@ -37,21 +35,7 @@ async def run_miniapp(a, run_dir: Path) -> int:
     ok = False
     try:
         async with app, flow.workflow_scope("fusion"):
-            campaign = Campaign(
-                flow,
-                Fusion(knob_files.load(preset=a.preset), agents=a.agents, sim=a.sim),
-                CampaignConfig(
-                    run_dir=str(run_dir),
-                    populations=a.populations,
-                    population=PopulationConfig(workers=a.workers, stagger_batch=500, stagger_interval_s=0.01),
-                ),
-            )
-            await campaign.start_services()
-            try:
-                await campaign.run()
-            finally:
-                await campaign.stop_services()
-            ok = campaign.check()
+            ok = await miniapp_workflow(a, flow, run_dir)
     finally:
         try:
             await flow.shutdown()
@@ -62,6 +46,26 @@ async def run_miniapp(a, run_dir: Path) -> int:
         f"[fusion] checks {'pass' if ok else 'FAIL'}; telemetry {'complete' if app.report.telemetry_complete else 'INCOMPLETE'}"
     )
     return 0 if ok and app.report.telemetry_complete else 1
+
+
+async def miniapp_workflow(a, flow, run_dir: Path) -> bool:
+    from fusion_miniapp import knobs as knob_files
+
+    campaign = Campaign(
+        flow,
+        Fusion(knob_files.load(preset=a.preset), agents=a.agents, sim=a.sim),
+        CampaignConfig(
+            run_dir=str(run_dir),
+            populations=a.populations,
+            population=PopulationConfig(workers=a.workers, stagger_batch=500, stagger_interval_s=0.01),
+        ),
+    )
+    await campaign.start_services()
+    try:
+        await campaign.run()
+    finally:
+        await campaign.stop_services()
+    return campaign.check()
 
 
 def main(argv=None) -> int:
