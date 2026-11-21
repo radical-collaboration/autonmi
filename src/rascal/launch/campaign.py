@@ -60,6 +60,7 @@ class LaunchConfig:
     replica_rate: float | None = None  # model calls/s one replica serves (G2), for the model's lower bound
     vllm_interval_s: float = 2.0  # how often the model servers' counters are read
     step_s: float = 5.0  # bins of the time series in the summary
+    keep_conversations: int = 0  # agents 0..k-1 write their conversations to raw/ (for `rascal.launch.rate`)
 
 
 class ComponentFailed(RuntimeError):
@@ -340,6 +341,7 @@ async def run(cfg: LaunchConfig) -> dict:
                     index=i, first=first, count=count, bench=bench, model=model, store_spec=store_spec,
                     compute=runtime.compute, workers=cfg.workers, start_batch=cfg.start_batch,
                     start_interval_s=cfg.start_interval_s, raw_dir=str(raw_dir), cap_share=1.0 / p,
+                    keep_conversations=cfg.keep_conversations,
                 )
             )  # fmt: skip
             first += count
@@ -511,6 +513,36 @@ def thinking_summary(bench: Benchmark, fleets: list[dict], calls: dict, rows: li
     }
 
 
+def notes_summary(bench: Benchmark, rows: list[dict]) -> dict | None:
+    """Notes (`plan_calls`): each agent's notes per decision point against the N asked for. None
+    without notes."""
+    n = bench.plan_calls
+    if not n:
+        return None
+    points = exact_points = agents_exact = 0
+    extra = missing = 0
+    for r in rows:
+        runs = r.get("note_runs") or []
+        want = bench.decisions(len(r["sims"]))
+        points += want
+        exact_points += sum(1 for k in runs if k == n)
+        extra += sum(max(0, k - n) for k in runs) + r.get("notes_misplaced", 0)
+        missing += sum(max(0, n - k) for k in runs) + n * max(0, want - len(runs))
+        agents_exact += len(runs) == want and all(k == n for k in runs) and not r.get("notes_misplaced")
+    notes = sum(r.get("notes", 0) for r in rows)
+    return {
+        "plan_calls": n,
+        "notes": notes,
+        "notes_per_agent": round(notes / max(len(rows), 1), 2),
+        "decision_points": points,
+        "decision_points_exact": exact_points,
+        "agents_exact": agents_exact,
+        "notes_extra": extra,
+        "notes_missing": missing,
+        "note_chars_per_note": round(sum(r.get("note_chars", 0) for r in rows) / notes, 1) if notes else None,
+    }
+
+
 def characterization(
     cfg, t_go, t_done, hosts, rows, calls, vllm_raw, states, sims, model_calls, sim_core_s, workers
 ) -> dict:
@@ -631,6 +663,14 @@ def summarize(cfg, runtime, timeline, t_go, t_done, hosts, service, verification
             and all(r["analyses"] >= 1 for r in rows if r["sims"])
         ),
     }
+    notes = notes_summary(bench, rows)
+    decisions = int(_sum(fleets, "decision_calls"))
+    decisions_no_tool = int(_sum(fleets, "decision_calls_without_tool_call"))
+    if bench.plan_calls or bench.tool_result_tokens:  # the GPU-heavy setting's own check
+        checks["decision_calls_give_tool_calls"] = decisions > 0 and decisions_no_tool == 0
+    # Notes away from their decision point are the model's choice, like an analysis asked with a
+    # wrong key: a real model writes a few in any large run. So they are counted (`results.notes`),
+    # not checked, and a run whose every agent verifies stays ok.
     gpu = gpu_summary(cfg.gpu_log, t_go, t_done)
     vllm = {}
     for u, after in vllm_after.items():
@@ -686,6 +726,13 @@ def summarize(cfg, runtime, timeline, t_go, t_done, hosts, service, verification
             # and then succeeded; since Flowgentic 0.5.1 model_admission_wait_s leaves this out
             "model_recovery_s": outage_percentiles(calls["recovery"]),
             "prompt_tokens": int(_sum(fleets, "prompt_tokens")),
+            "prompt_tokens_per_call": percentiles(calls["prompt"], ps=(10, 50, 90, 99)) if calls["prompt"] else None,
+            "completion_tokens_per_call": percentiles(calls["completion"], ps=(10, 50, 90, 99))
+            if calls["completion"]
+            else None,
+            "decision_calls": decisions,
+            "decision_calls_without_tool_call": decisions_no_tool,
+            "notes": notes,
             "completion_tokens": int(_sum(fleets, "completion_tokens")),
             "thinking": thinking_summary(bench, fleets, calls, rows),
             # model servers that went away and came back: calls sent again, and the longest time an

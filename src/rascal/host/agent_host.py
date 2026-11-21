@@ -31,7 +31,8 @@ from pathlib import Path
 from flowgentic.host import Agent, AgentState, Collector, Finished, Stagger, Suspended
 from flowgentic.host import AgentHost as FlowgenticHost
 from flowgentic.langgraph import GraphRunner, KeyValueSaver
-from langchain_core.messages import HumanMessage, SystemMessage
+from langchain_core.messages import HumanMessage, SystemMessage, messages_to_dict
+from langchain_core.utils.function_calling import convert_to_openai_tool
 
 from rascal.config import HostConfig
 from rascal.fleet import make_fleet
@@ -40,7 +41,7 @@ from rascal.store import open_store
 from rascal.telemetry import AgentStates, ProcessSampler, percentiles
 from rascal.toolservice.client import ToolServiceClient
 from rascal.workflow import physics
-from rascal.workflow.graph import build_graph
+from rascal.workflow.graph import build_graph, note_runs
 from rascal.workflow.prompts import NUDGE, system_prompt, task_message
 from rascal.workflow.tools import make_tools
 
@@ -64,6 +65,10 @@ class AgentRecord:
     sims: list = field(default_factory=list)  # (temperature, doping, result key)
     sim_budgets: dict = field(default_factory=dict)  # result key -> thinking budget of the call that chose it
     call_budgets: dict = field(default_factory=dict)  # simulate call id -> that budget, until the simulation ends
+    notes: int = 0  # calls to the note tool
+    note_chars: int = 0
+    note_runs: list = field(default_factory=list)  # notes at each decision point, in order (`graph.note_runs`)
+    notes_misplaced: int = 0  # notes not at a decision point
     report: dict | None = None
     tool_s: dict = field(default_factory=lambda: defaultdict(float))
 
@@ -99,6 +104,9 @@ class _Runner(GraphRunner):
                 nudge = Agent(agent.id, {"messages": [HumanMessage(NUDGE)]}, agent.config)
                 return await self.start(nudge)
             rec.finished = rec.report is not None
+            ended = getattr(self.host, "_ended", None)  # the conversation at its end, for the notes
+            if ended is not None:
+                ended(agent.id, step.output)
         return step
 
 
@@ -113,6 +121,7 @@ class AgentHost:
         self.states = AgentStates(self.candidates)
         self.problems: list[str] = []
         self.errors: Counter[str] = Counter()
+        self.conversations: dict[str, list] = {}  # the agents below `keep_conversations`, when they end
 
     async def start(self) -> None:
         t0 = time.perf_counter()
@@ -125,9 +134,22 @@ class AgentHost:
         self.compute.on_sim = self._on_sim
         self.fleet = make_fleet(self.cfg.model, self.states, self.bench, share=self.cfg.cap_share)
         self.states.add_probe("gates", self.fleet.gate_snapshot)
-        self.graph = build_graph(self.fleet, make_tools(self), self.saver, self.bench, on_budget=self._on_budget)
+        self.tools = make_tools(self)
+        self.graph = build_graph(self.fleet, self.tools, self.saver, self.bench, on_budget=self._on_budget)
         self.system = system_prompt(self.bench)
         self.startup_s = time.perf_counter() - t0
+
+    def _ended(self, cid: str, output) -> None:
+        """An agent's conversation at its end: its notes per decision point, and kept for the rate
+        probe when its index is below `keep_conversations`."""
+        messages = output.get("messages") if isinstance(output, dict) else None
+        if not messages:
+            return
+        rec = self.records[cid]
+        if self.bench.plan_calls:
+            rec.note_runs, rec.notes_misplaced = note_runs(messages, self.bench)
+        if physics.index_of(cid) < self.cfg.keep_conversations:
+            self.conversations[cid] = messages_to_dict(messages)
 
     def _on_budget(self, cid: str, call_id: str, budget: int) -> None:
         self.records[cid].call_budgets[call_id] = budget
@@ -259,6 +281,8 @@ class AgentHost:
             "nudges": sum(r.nudges for r in recs),
             "lookups": sum(r.lookups for r in recs),
             "analyses": sum(r.analyses for r in recs),
+            "notes": sum(r.notes for r in recs),
+            "note_chars": sum(r.note_chars for r in recs),
             "store_misses": sum(r.store_misses for r in recs),
             "analyze_wrong_keys": sum(len(r.wrong_keys) for r in recs),
             "wrong_key_examples": [(r.cid, k) for r in recs for k in r.wrong_keys][:5],
@@ -312,6 +336,13 @@ class AgentHost:
         (d / f"states-{self.cfg.index}.json").write_text(json.dumps(self.states.series_dict()))
         (d / f"fleet-{self.cfg.index}.json").write_text(json.dumps(self.fleet.raw()))
         (d / f"compute-{self.cfg.index}.json").write_text(json.dumps(self.compute.raw()))
+        if self.conversations:
+            with open(d / f"conversations-{self.cfg.index}.jsonl", "w") as f:
+                f.writelines(json.dumps({"cid": c, "messages": m}) + "\n" for c, m in self.conversations.items())
+            try:  # the tools as the model servers saw them, for the rate probe
+                (d / "tools.json").write_text(json.dumps([convert_to_openai_tool(t) for t in self.tools]))
+            except Exception as exc:  # noqa: BLE001 - the probe falls back to the tools' own schemas
+                print(f"host {self.cfg.index}: tools.json: {type(exc).__name__}: {exc}", flush=True)
 
 
 def host_main(cfg: HostConfig, req_q, reply_q, ctrl_q, go_q) -> None:

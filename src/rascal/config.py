@@ -55,6 +55,17 @@ class Benchmark:
     the run verifies each agent's report, not its count of simulations. With `think_budget` 0 the
     workflow is the one without the knob; with `think_gain` 0, reasoning costs tokens and changes
     nothing else.
+
+    Model calls not tied to HPC work. With `plan_calls` N, each decision point (the choice of each
+    simulation, and the choice to report) starts with N calls to a cheap in-process tool, `note`:
+    the agent records its plan before its first simulation, and a reflection after each analysis.
+    An agent that runs s simulations has s + 1 decision points, so model calls per agent are
+    `lookup_calls + 2 * s + 2 + N * (s + 1)`. The physics is unchanged.
+
+    Longer contexts. With `tool_result_tokens` K, each reference lookup returns, beside its fields,
+    a reference document of about K tokens (seeded text), and each analysis its spectrum, sampled to
+    about K tokens of numbers. The fields an agent needs stay as they are, so a correct run does not
+    depend on reading the padding. With 0 the results are the ones before this knob.
     """
 
     agents: int = 100
@@ -89,6 +100,10 @@ class Benchmark:
     think_budget_max: int = 8192  # the clip of a proportional budget
     think_gain: float = 0.0
     think_gain_on: str = "used"  # used: min(budget, thinking tokens used); asked: the budget
+    # model calls not tied to HPC work: calls to the `note` tool per decision point
+    plan_calls: int = 0
+    # longer contexts: tokens of padding in each reference lookup's and analysis's result (0: none)
+    tool_result_tokens: int = 0
 
     def __post_init__(self) -> None:
         if self.max_sims < 1:
@@ -115,6 +130,10 @@ class Benchmark:
             raise ValueError("think_gain must be 0 or more")
         if self.think_gain_on not in ("used", "asked"):
             raise ValueError(f"unknown think_gain_on {self.think_gain_on!r}")
+        if self.plan_calls < 0:
+            raise ValueError("plan_calls must be 0 or more")
+        if self.tool_result_tokens < 0:
+            raise ValueError("tool_result_tokens must be 0 or more")
 
     @property
     def sim_mean_s(self) -> float:
@@ -127,7 +146,13 @@ class Benchmark:
 
     def model_calls_per_agent(self, sims: int) -> int:
         """Model calls of an agent that follows the workflow and runs `sims` simulations."""
-        return self.lookup_calls + 2 * sims + 2
+        return self.lookup_calls + 2 * sims + 2 + self.plan_calls * self.decisions(sims)
+
+    @staticmethod
+    def decisions(sims: int) -> int:
+        """Decision points of an agent that runs `sims` simulations: one before each simulation, and
+        the choice to report."""
+        return sims + 1
 
     def asdict(self) -> dict:
         return dataclasses.asdict(self)
@@ -207,3 +232,4 @@ class HostConfig:
     gc_threshold: int = 100_000
     raw_dir: str | None = None
     cap_share: float = 1.0  # this process's share of each replica's admission caps
+    keep_conversations: int = 0  # agents with an index below this write their conversation to raw_dir

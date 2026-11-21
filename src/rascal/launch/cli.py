@@ -73,6 +73,14 @@ def parse(argv: list[str] | None = None) -> LaunchConfig:
         "--think-gain-on", choices=["used", "asked"], default=d.think_gain_on,
         help="the budget the gain counts: min(budget, thinking tokens used), or the budget asked for",
     )  # fmt: skip
+    p.add_argument(
+        "--plan-calls", type=int, default=d.plan_calls,
+        help="calls to the note tool (a plan or a reflection) at each decision point; 0: none",
+    )  # fmt: skip
+    p.add_argument(
+        "--tool-result-tokens", type=int, default=d.tool_result_tokens,
+        help="tokens of padding in each reference lookup (a document) and analysis (its spectrum); 0: none",
+    )  # fmt: skip
     p.add_argument("--model", choices=["stub", "openai"], default="stub")
     p.add_argument("--endpoints", default="", help="comma-separated vLLM base URLs")
     p.add_argument("--endpoints-file", default=None)
@@ -152,6 +160,10 @@ def parse(argv: list[str] | None = None) -> LaunchConfig:
     p.add_argument("--runs-dir", default=None)
     p.add_argument("--run-id", default=None)
     p.add_argument("--label", default="")
+    p.add_argument(
+        "--keep-conversations", type=int, default=0,
+        help="agents 0 to k-1 write their conversations to raw/, for the rate probe (rascal.launch.rate)",
+    )  # fmt: skip
     a = p.parse_args(argv)
     bench = Benchmark(
         agents=a.agents, seed=a.seed, max_sims=a.max_sims, sims_per_agent=a.sims_per_agent, lookup_calls=a.lookup_calls,
@@ -160,6 +172,7 @@ def parse(argv: list[str] | None = None) -> LaunchConfig:
         suspend_fraction=a.suspend_fraction, agents_per_process=a.agents_per_process,
         sim_cost_sigma=a.sim_cost_sigma, think_budget=a.think_budget, think_policy=a.think_policy,
         think_budget_max=a.think_budget_max, think_gain=a.think_gain, think_gain_on=a.think_gain_on,
+        plan_calls=a.plan_calls, tool_result_tokens=a.tool_result_tokens,
     )  # fmt: skip
     model = ModelConfig(
         kind=a.model, endpoints=[u for u in a.endpoints.split(",") if u], name=a.model_name,
@@ -180,6 +193,7 @@ def parse(argv: list[str] | None = None) -> LaunchConfig:
         start_interval_s=a.start_interval, endpoints_file=a.endpoints_file, api_key_file=a.api_key_file,
         stop_file=a.stop_file, gpu_log=a.gpu_log, model_wait_s=a.model_wait, timeout_s=a.timeout, label=a.label,
         replica_rate=a.replica_rate, vllm_interval_s=a.vllm_interval, step_s=a.step,
+        keep_conversations=a.keep_conversations,
     )  # fmt: skip
 
 

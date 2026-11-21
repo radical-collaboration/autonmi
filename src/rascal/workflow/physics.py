@@ -22,6 +22,12 @@ is min(budget, thinking tokens used) by default (`gain_budget`). Every agent's d
 the same budget, so with the gain on the budget asked for `expected_sims` knows each agent's count;
 on the tokens used it gives a lower bound, and the run verifies the reports.
 
+Longer contexts. With `tool_result_tokens` K, the reference data carries a document of about K
+tokens (`reference_document`): seeded sentences of words that are one token each with Qwen3's
+tokenizer (and one more per sentence, its full stop), so the count holds to within 1 % at K of
+500 and more. An analysis carries its spectrum sampled to K / `TOKENS_PER_VALUE` values
+(`spectrum_sample`): each value has four decimals, about 7.9 tokens with its separator.
+
 Standard library only: the simulation function imports this module in RHAPSODY's workers.
 """
 
@@ -39,6 +45,30 @@ T_WIDTH = 250.0
 D_WIDTH = 0.05
 TARGETS = ("thermoelectric figure of merit", "ionic conductivity", "photocatalytic yield", "band-gap match")
 SPECTRUM_POINTS = 64
+TOKENS_PER_VALUE = 8  # a spectrum value in JSON (0.xxxx and its separator): 7.9 tokens with Qwen3's tokenizer
+
+# Words that are one token each, after a space, with Qwen3's tokenizer; the sentences start with CAPS
+CAPS = tuple("The This These We In At For Our Each Both Such Its As When After Before".split())
+WORDS = """sample samples phase phases crystal lattice structure surface grain grains boundary boundaries oxide
+film films layer layers doping temperature pressure heat energy charge carrier carriers transport
+conductivity mobility thermal electrical optical magnetic chemical stability stable data measured
+measurement measurements reported report observed value values range peak peaks shift band gap
+density volume mass ratio rate rates order disorder defect defects vacancy site sites atom atoms ion
+ions bond bonds metal metals alloy alloys compound compounds material materials method methods
+process processing synthesis synthesized prepared cooling heating growth formed formation increase
+increased decrease decreased higher lower above below between within during after before under over
+across along near strong weak large small high low similar different related previous recent known
+expected typical model models theory calculated calculation result results analysis study studies
+work group effect effects response performance property properties composition concentration content
+fraction level levels point points condition conditions time times step steps limit series set sets
+case cases figure table section shows show shown suggests suggest indicates indicate consistent
+agreement better best close closely slightly significantly mainly mostly also however therefore
+while which where when that these those this with from into than more most less both each other such
+only same first second third final initial main major minor further found used using based reference
+reaction reactions precursor powder solution solutions substrate electrode electrodes cell cells
+device devices efficiency yield yields catalyst activity active area pore pores spectrum spectra
+signal signals intensity width center region regions the of and to in is was are were be by on as at
+an it its for not can has have had been may""".split()
 
 
 @dataclass(frozen=True)
@@ -229,9 +259,10 @@ def spectrum(c: Candidate, temperature: float, doping: float, n: int) -> list[fl
 
 
 def lookup(c: Candidate, bench: Benchmark) -> dict:
-    """What the reference-data server knows about a candidate: a related compound's conditions."""
+    """What the reference-data server knows about a candidate: a related compound's conditions, and
+    with `tool_result_tokens` a reference document of about that many tokens."""
     t, d = reference(c, bench)
-    return {
+    out = {
         "material": c.cid,
         "reference_compound": f"{c.cid}-ref",
         "target_property": c.target,
@@ -239,6 +270,35 @@ def lookup(c: Candidate, bench: Benchmark) -> dict:
         "dopant_fraction": d,
         "figure_of_merit": round(score(c, t, d), 4),
     }
+    if bench.tool_result_tokens > 0:
+        out["reference_document"] = reference_document(c, bench)
+    return out
+
+
+def reference_document(c: Candidate, bench: Benchmark, tokens: int | None = None) -> str:
+    """Seeded text of about `tokens` (default `bench.tool_result_tokens`) tokens: sentences of 8 to
+    18 one-token words, each one more token for its full stop."""
+    k = bench.tool_result_tokens if tokens is None else tokens
+    r = random.Random(f"rascal-doc/{bench.seed}/{c.cid}")
+    sentences, t = [], 0
+    while t < k:
+        m = min(r.randint(8, 18), max(k - t - 1, 1))
+        sentences.append(" ".join([r.choice(CAPS)] + [r.choice(WORDS) for _ in range(m - 1)]) + ".")
+        t += m + 1
+    return " ".join(sentences)
+
+
+def spectrum_sample(values, tokens: int, key: str) -> list[float]:
+    """A simulation's spectrum, sampled to about `tokens` tokens of JSON numbers: tokens /
+    `TOKENS_PER_VALUE` values at evenly spaced points of `values`, each with a seeded noise floor
+    (0.001 to 0.01, as a measured spectrum has) and four decimals. `key` seeds the noise."""
+    m = len(values)
+    n = max(1, round(tokens / TOKENS_PER_VALUE))
+    if m == 0:
+        return []
+    r = random.Random(f"rascal-spectrum/{key}")
+    step = (m - 1) / (n - 1) if n > 1 else 0.0
+    return [round(float(values[round(i * step)]) + r.uniform(0.001, 0.01), 4) for i in range(n)]
 
 
 def mcp_latency_ms(cid: str, call: int, bench: Benchmark) -> float:
