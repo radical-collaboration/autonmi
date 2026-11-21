@@ -159,6 +159,20 @@ def test_a_window_that_never_opens_says_so():
     assert rate.summarize(ok, 2, "cached", 0)["window_opened"] is True
 
 
+
+def test_a_window_cut_off_at_max_s_says_so():
+    convs = _convs()
+    send, _ = fake_server(0.01)
+    # it opens, but max_s comes before the rule's 100,000 calls
+    cut = asyncio.run(rate.run_point(convs, 2, "evicted", 0, send, min_calls=100_000, min_s=0.1, max_s=1.0))
+    p = rate.summarize(cut, 2, "evicted", 0)
+    assert (p["window_opened"], p["window_complete"]) == (True, False) and p["calls"] > 0
+    closed = asyncio.run(rate.run_point(convs, 2, "evicted", 0, send, min_calls=10, min_s=0.1, max_s=5))
+    assert rate.summarize(closed, 2, "evicted", 0)["window_complete"] is True
+    # points written before the flag read as complete
+    old = [*closed[:-1], {k: v for k, v in closed[-1].items() if k != "window_complete"}]
+    assert rate.summarize(old, 2, "evicted", 0)["window_complete"] is True
+
 def test_the_rate_after_the_warm_up_needs_a_span_as_long_as_the_window_minimum():
     convs = _convs()
     send, _ = fake_server(0.01)

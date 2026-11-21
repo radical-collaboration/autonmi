@@ -30,8 +30,10 @@ A point's window opens when every worker has made its first call and closes afte
 calls, `min_s` seconds and twice the median latency so far, or at `max_s`. Rates count the calls
 that end in the window; the server's counters (`rascal.telemetry.vllm`) are read every second. A
 window that has not opened by `max_s` starts at the point's start, and the point says so
-(`window_opened: false`). For slow points the rate after the first `warmup_s` is given too, when
-that span is at least `min_s`.
+(`window_opened: false`); a window that `max_s` cut off before the rule closed it says so too
+(`window_complete: false`): its rate is not G2's steady state, and `rascal.launch.size` refuses it
+unless the entry asks for the rate after the warm-up. For slow points that rate, after the first
+`warmup_s`, is given too, when that span is at least `min_s`.
 """
 
 from __future__ import annotations
@@ -268,6 +270,7 @@ async def run_point(
             now = time.time()
             if now - t_start > max_s:
                 window["opened"] = "open" in window  # if not, the rate below includes the ramp
+                window["complete"] = False  # cut off: not closed by the rule
                 window.setdefault("open", t_start)
                 break
             if "open" not in window:
@@ -279,6 +282,7 @@ async def run_point(
                 and now - window["open"] >= min_s
                 and now - window["open"] >= 2 * (statistics.median(lat) if lat else 0)
             ):
+                window["complete"] = True
                 break
     finally:
         window["close"] = time.time()
@@ -289,7 +293,7 @@ async def run_point(
         r["in_window"] = window["open"] <= r["t1"] <= window["close"]
     records.append(
         {"window": [window["open"], window["close"]], "t_start": t_start, "window_opened": window.get("opened", True),
-         "min_s": min_s}
+         "window_complete": window.get("complete", False), "min_s": min_s}
     )  # fmt: skip
     return records
 
@@ -329,6 +333,8 @@ def summarize(
         # False when not every worker finished its first call by `max_s`: the window then starts at the
         # point's start, and `calls_per_s` counts the ramp, when few calls end
         "window_opened": meta.get("window_opened", True),
+        # False when `max_s` closed the window before `min_calls`, `min_s` and twice the median latency did
+        "window_complete": meta.get("window_complete", True),
         "calls": len(win),
         "calls_per_s": round(len(win) / span, 3),
         "calls_after_warmup": len(after),
