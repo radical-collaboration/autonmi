@@ -118,7 +118,8 @@ on the models instead. Two knobs, with the reasoning knob and a bigger model, ma
   records the agent's plan before its first simulation and a reflection after each analysis. An
   agent that runs s simulations makes `N × (s + 1)` more model calls. The decision call, which gets
   the thinking budget, is the one after the N-th note. The physics is unchanged, so runs still
-  verify, and the check `notes_exact_per_decision` counts each agent's notes.
+  verify. The summary counts each agent's notes per decision point (`results.notes`). Notes away
+  from their decision point are counted, not checked: a real model writes a few in any large run.
 - **`--tool-result-tokens K`: longer contexts.** Each reference lookup returns, after its fields, a
   reference document of about K tokens: seeded sentences of words that are one token each with
   Qwen3's tokenizer. Each analysis returns, after its fields, the simulation's spectrum sampled to

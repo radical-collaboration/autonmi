@@ -264,12 +264,12 @@ def test_a_campaign_with_notes_and_long_results_verifies_with_the_expected_count
     bench = Benchmark.from_dict(s["params"]["benchmark"])
     check(s, 40, bench)
     r = s["results"]
-    assert s["checks"]["notes_exact_per_decision"] and s["checks"]["decision_calls_give_tool_calls"]
+    assert s["checks"]["decision_calls_give_tool_calls"] and "notes_exact_per_decision" not in s["checks"]
     sims = r["simulations"]
     assert r["notes"]["notes"] == 2 * (sims + 40) and r["notes"]["agents_exact"] == 40
     assert r["decision_calls"] == sims + 40 and r["decision_calls_without_tool_call"] == 0
     plain = campaign(tmp_path / "plain", "local", 40)
-    assert "notes_exact_per_decision" not in plain["checks"] and plain["results"]["notes"] is None
+    assert "decision_calls_give_tool_calls" not in plain["checks"] and plain["results"]["notes"] is None
     assert plain["results"]["simulations"] == sims
     assert r["prompt_tokens_per_call"]["p50"] > plain["results"]["prompt_tokens_per_call"]["p50"]
 
