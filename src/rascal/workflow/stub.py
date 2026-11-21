@@ -3,7 +3,9 @@
 It reads the conversation (the candidate in the first human message, then the tool results) and
 answers with the next tool call: look the material up `bench.lookup_calls` times, simulate at the
 reference's conditions, analyze, simulate at each analysis's next point until one says converged
-(or the simulation budget is spent), report the best analysis, then say DONE. Every reply carries
+(or the simulation budget is spent), report the best analysis, then say DONE. With
+`bench.plan_calls` N it calls `note` N times at each decision point, as the prompt asks: after the
+last lookup (or first, with no lookups), and after each analysis. Every reply carries
 `usage_metadata` at characters / 4. With `latency_s` it sleeps that long per call, as a server would.
 
 A lookup that fails (the tool answers `{"error": ...}`, e.g. after the tool service's timeout) is
@@ -38,6 +40,7 @@ from pydantic import ConfigDict
 
 from rascal.config import Benchmark
 from rascal.workflow import physics
+from rascal.workflow.graph import DECIDES_AFTER, NOTE, trailing_notes
 
 CID = re.compile(r"mat-\d{6}")
 
@@ -97,6 +100,12 @@ class WorkflowStub(BaseChatModel):
                 raise ToolGaveUp(f"lookup_reference failed {failed} times in a row: {lookups[-1]['error']}"[:400])
             return "lookup_reference", {"material": cid}
         start = physics.reference(physics.candidate(physics.index_of(cid), bench), bench)
+        if bench.plan_calls:
+            k, before = trailing_notes(messages)
+            at_decision = before.name in DECIDES_AFTER if before is not None else not bench.lookup_calls
+            if at_decision and k < bench.plan_calls:
+                return NOTE, {"text": self.note_text(cid, before, k)}
+            results = [m for m in results if m.name != NOTE]  # the workflow's own results
         if not results:  # no look-ups asked for: start from the conditions in the task
             return "simulate", {"temperature": start[0], "doping": start[1]}
         last = results[-1]
@@ -112,6 +121,15 @@ class WorkflowStub(BaseChatModel):
             return "report", {"temperature": start[0], "doping": start[1], "score": 0.0}
         best = max(good, key=lambda a: a["score"])
         return "report", {"temperature": best["temperature"], "doping": best["doping"], "score": best["score"]}
+
+    @staticmethod
+    def note_text(cid: str, before: ToolMessage | None, k: int) -> str:
+        """A plan before the first simulation, or a reflection after an analysis."""
+        if before is None or before.name != "analyze":
+            return f"Plan for {cid}, part {k + 1}: simulate at the suggested starting conditions, analyze the result, and follow its next conditions until it converges."
+        d = _data(before)
+        then = "report the best analysis" if d.get("converged") else "simulate at the suggested next conditions"
+        return f"Reflection on {cid}, part {k + 1}: the analysis scored {d.get('score')} and converged is {d.get('converged')}. Next I {then}."
 
     def thinking(self, messages: list[BaseMessage], budget: int) -> int:
         """Thinking tokens of a call with this budget: min(budget, the call's natural length)."""

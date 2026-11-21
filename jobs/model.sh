@@ -1,5 +1,6 @@
 #!/bin/bash
-# The model fleet's GPU job: one vLLM server (Qwen3-8B, spike part 2's G0 settings) per GPU of the job.
+# The model fleet's GPU job: one vLLM server (Qwen3-8B, spike part 2's G0 settings) per GPU of the job,
+# or with RASCAL_TP=k one server per k GPUs (tensor parallel), for a model larger than one GPU.
 # Writes into FLEET_DIR: `endpoints` (one base URL per server, once all are healthy), `api-key`
 # (readable by the owner only), `gpu.csv` (the GPUs' use every second) and `vllm-<i>.log`. Ends when
 # `FLEET_DIR/stop` appears. Submit with `jobs/submit model FLEET_DIR`; for two GPUs, give `--gres`
@@ -36,7 +37,19 @@ source "$RASCAL_REPO/jobs/gpu.sh"
 echo "model job $SLURM_JOB_ID on $(hostname -s), $(date -Is), commit $RASCAL_COMMIT, start ${SLURM_RESTART_COUNT:-0}"
 echo "GPUs: $RASCAL_GPU_VENDOR${RASCAL_GPU_SMI:+ ($RASCAL_GPU_SMI)}, the job's $(gpu_devices)"
 gpu_inventory
-IFS=, read -ra devices <<< "$(gpu_devices)"
+IFS=, read -ra gpus <<< "$(gpu_devices)"
+# Tensor parallelism: the job's GPUs in groups of RASCAL_TP, one server per group.
+tp=${RASCAL_TP:-1}
+if [ "$tp" -lt 1 ] || [ $(( ${#gpus[@]} % tp )) -ne 0 ]; then
+	echo "RASCAL_TP=$tp does not divide the job's ${#gpus[@]} GPUs"; exit 1
+fi
+devices=()
+for (( g = 0; g < ${#gpus[@]} / tp; g++ )); do
+	devices[$g]=$(IFS=,; echo "${gpus[*]:$(( g * tp )):$tp}")
+done
+parallel=()
+[ "$tp" -gt 1 ] && parallel=(--tensor-parallel-size "$tp")
+echo "servers: ${#devices[@]}, GPUs per server: $tp (${devices[*]})"
 [ -s "$run/api-key" ] || (umask 077 && python -c 'import secrets; print(secrets.token_hex(24))' > "$run/api-key")
 VLLM_API_KEY=$(cat "$run/api-key")
 export VLLM_API_KEY
@@ -67,7 +80,8 @@ start_server() { # index
 	env "${visible[@]}" "${vllm[@]}" serve "$RASCAL_MODEL" --served-model-name "${RASCAL_MODEL_NAME:-Qwen3-8B}" \
 		--host 0.0.0.0 --port "${ports[$i]}" --enable-prefix-caching --enable-auto-tool-choice \
 		--tool-call-parser "${RASCAL_TOOL_PARSER:-hermes}" --enable-prompt-tokens-details \
-		--gpu-memory-utilization 0.9 --max-model-len 32768 "${reasoning[@]}" ${RASCAL_VLLM_ARGS:-} >> "$run/vllm-$i.log" 2>&1 &
+		--gpu-memory-utilization 0.9 --max-model-len 32768 "${parallel[@]}" "${reasoning[@]}" ${RASCAL_VLLM_ARGS:-} \
+		>> "$run/vllm-$i.log" 2>&1 &
 	pids[$i]=$!
 }
 wait_ready() { # index; fails if the server exits first
@@ -87,7 +101,7 @@ for i in "${!devices[@]}"; do
 		echo "vLLM $i exited before it was ready"; tail -30 "$run/vllm-$i.log"; stop_all; exit 1
 	fi
 	echo "http://$(hostname -s):${ports[$i]}" >> "$run/endpoints.tmp"
-	echo "vLLM $i (device ${devices[$i]}) ready in $(( $(date +%s) - t0 )) s on port ${ports[$i]}"
+	echo "vLLM $i (devices ${devices[$i]}) ready in $(( $(date +%s) - t0 )) s on port ${ports[$i]}"
 	grep "GPU KV cache size" "$run/vllm-$i.log" | tail -1 || true
 done
 mv "$run/endpoints.tmp" "$run/endpoints"

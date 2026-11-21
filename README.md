@@ -41,7 +41,9 @@ every run records the parameters it used:
 |---|---|---|
 | Simulations per agent | `--sims-per-agent` | 0: the scoring function decides, 2 or 3; k gives every agent exactly k (at most `--max-sims`, 4) |
 | MCP calls per agent | `--lookup-calls` | 1; 0 puts the starting parameters in the task |
-| Model calls per agent | follows from the tool calls | `lookup_calls + 2 × simulations + 2` |
+| Model calls per agent | follows from the tool calls | `lookup_calls + 2 × simulations + 2`, plus `N × (simulations + 1)` with notes |
+| Notes per decision point | `--plan-calls` | 0; N: calls to an in-process `note` tool (a plan or a reflection) before each decision |
+| Padding of tool results | `--tool-result-tokens` | 0; K: a reference document of about K tokens in each lookup, the spectrum as about K tokens of numbers in each analysis |
 | Simulation durations | `--sim-distribution`, `--sim-median`, `--sim-sigma`, `--sim-range` | lognormal, median 10 s, σ 0.5; or `fixed`, or `uniform` over a range such as `--sim-range 30 300` |
 | Simulation output | `--sim-out-elems` | 1,024 float64 values to RaDEX |
 | MCP latency | `--mcp-latency-ms` | 5 to 50 ms |
@@ -103,7 +105,50 @@ The text itself is dropped, as `ChatOpenAI` drops it, so it stays out of the con
 thinks min(budget, a natural length), a seeded lognormal like Qwen3-8B's on this workflow (median
 `--stub-think-median` 320 tokens, `--stub-think-sigma` 0.25; a median of 0 thinks the whole budget),
 at `--stub-decode-rate` tokens per second. The summary's
-`results.thinking` has the decision calls, the thinking tokens and whether the budget held.
+`results.thinking` has the thinking tokens and whether the budget held; `results.decision_calls`
+counts the decision calls, with the knob or without, and `results.decision_calls_without_tool_call`
+those that answered with no tool call.
+
+### A GPU-heavy setting
+
+The default setting makes about 8.6 short model calls per agent around two or three simulations,
+so CPUs set the time. Agents that read documents, plan and reflect, and reason before they act lean
+on the models instead. Two knobs, with the reasoning knob and a bigger model, make that setting:
+
+- **`--plan-calls N`: model calls not tied to HPC work.** Each decision point (the choice of each
+  simulation, and of the report) starts with N calls to `note(text)`, a cheap in-process tool that
+  records the agent's plan before its first simulation and a reflection after each analysis. An
+  agent that runs s simulations makes `N × (s + 1)` more model calls. Every call at a decision point
+  after N or more notes is a decision call and gets the thinking budget: a model that writes a note
+  too many gets the budget again on the call that acts, and the simulation it chooses carries the
+  gain. The physics is unchanged, so runs still verify. The summary counts each agent's notes per
+  decision point (`results.notes`). Notes beyond N or short of it, and notes away from a decision
+  point, are counted, not checked: a real model writes a few in any large run.
+- **`--tool-result-tokens K`: longer contexts.** Each reference lookup returns, after its fields, a
+  reference document of about K tokens: seeded sentences of words that are one token each with
+  Qwen3's tokenizer. Each analysis returns, after its fields, the simulation's spectrum sampled to
+  about K tokens of numbers. The fields the agent needs stay as they are, so a correct run does not
+  depend on reading the padding. Contexts grow by about K per lookup and per analysis.
+
+With either knob on, the check `decision_calls_give_tool_calls` fails when a decision call answers
+without a tool call, or a reply at a decision point before its N-th note does: either way the agent
+stops there, before its next simulation or its report. The summary records prompt and completion tokens per call, and the notes per decision point.
+
+A model larger than one GPU runs with tensor parallelism: `RASCAL_TP=k jobs/submit model ...`
+starts one vLLM server per k GPUs of the job (`--tensor-parallel-size k`), and the fleet sees one
+replica per group, with its admission caps.
+
+On hosts whose GPUs report peer access that their IOMMU then blocks, tensor parallelism hangs twice,
+and needs two settings in `jobs/local.env`:
+
+```bash
+export NCCL_P2P_DISABLE=1                        # else NCCL hangs at start-up; with it, NCCL goes through host memory
+RASCAL_VLLM_ARGS="--disable-custom-all-reduce"   # else vLLM's own all-reduce hangs after a few minutes of serving
+```
+
+The first must be exported: the job scripts read `jobs/local.env` but pass on only what is
+exported, and NCCL runs inside vLLM. Without the second, the server starts, serves for a few
+minutes, then its engine times out waiting for its workers (`shm_broadcast` `TimeoutError`).
 
 ### A fusion-shaped setting (a placeholder)
 
@@ -186,12 +231,14 @@ uv pip install --python .venv/bin/python -r requirements-ci.txt -e '.[test]'
 .venv/bin/rascal-launch --runtime local --agents 200 --sim-median 0.05 --no-burn
 ```
 
-Flowgentic is pinned by commit until its 0.5.0 release, in `requirements-ci.txt`. In a cluster's
+Flowgentic is pinned to its 0.5.1 release (the tag's commit), in `requirements-ci.txt`. In a cluster's
 environment (`RASCAL_VENV`), add it alone: rascal's own requirements bring what it needs.
+0.5.1 keys tool calls and names RHAPSODY tasks differently from 0.5.0, so change a cluster's
+environment between campaigns, not during one.
 
 ```bash
 uv pip install --python "$RASCAL_VENV/bin/python" --no-deps \
-    "flowgentic @ git+https://github.com/stride-research/flowgentic@bc90bf9e8e8b5086b9dbb94a8dc32360d698a779"
+    "flowgentic @ git+https://github.com/stride-research/flowgentic@f9e82b8e52d964a0327875e7e2ff99da45d3efb7"
 ```
 
 On a Slurm cluster, copy `jobs/local.env.example` to `jobs/local.env` (not committed) and fill in
@@ -232,7 +279,9 @@ A model server that goes away during a campaign is waited for, up to `--model-ou
 (default 1,800), and the calls go again once it is back. The model job restarts a server that
 dies, on its own port; a model job that is preempted and requeued comes back on new ports, which
 the campaign rereads from `FLEET/endpoints`. The summary counts the calls sent again
-(`results.model_retried_calls`) and the time replicas were down (`results.model_down_s_max`). Give
+(`results.model_retried_calls`), the time replicas were down (`results.model_down_s_max`), and the
+time the calls that met an outage spent waiting it out (`results.model_recovery_s`). Since
+Flowgentic 0.5.1 the admission wait (`results.model_admission_wait_s`) leaves that time out. Give
 long campaigns a `--timeout` (default 7,200 s) beyond their expected time: past it the run fails
 without a summary.
 
@@ -264,6 +313,26 @@ Every `summary.json` has a `characterization` section:
 - the prefix cache per call: how often an agent's context was still cached after a simulation and
   after a quick tool, what an evicted context cost, and how many agents' contexts a replica holds;
 - what ran out first.
+
+## Rates and sizing
+
+How many GPUs a setting needs depends on what one GPU sustains for its calls: their context
+lengths, reply lengths and thinking. Two tools measure that and size a run from it:
+
+- `rascal-launch --keep-conversations k` writes the conversations of agents 0 to k-1 to the run's
+  `raw/` directory.
+- `python -m rascal.launch.rate --run RUN --endpoints-file FLEET/endpoints --api-key-file
+  FLEET/api-key --ns 64,128 --modes cached,evicted --think-budgets 0,256` replays them against one
+  model server at N requests in flight, with the run's tools and a thinking budget on the decision
+  calls, and reports calls/s and generated tokens/s over a steady-state window, with tokens per
+  call, prefix-cache hits, latencies and the server's counters. `cached` walks each conversation
+  call by call, so the N agents' contexts can stay in the prefix cache; `evicted` takes many
+  conversations in first-come first-served order, so every call recomputes its context, as in a
+  campaign where thousands of agents wait.
+- `python -m rascal.launch.size sizing.json` gives, for A agents and target times, the GPUs
+  (model calls over T times a replica's rate, times its GPUs) and the cores (simulation
+  core-seconds over T), from settings measured by campaigns and rates measured by the probe or by
+  campaigns. A new machine's rates drop in as new entries.
 
 ## Reference lookups at scale
 

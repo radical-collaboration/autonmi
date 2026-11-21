@@ -13,7 +13,8 @@ endpoints and key files, asks the server's `/health`, and builds a new model whe
 came back on another port or with another key.
 
 This module keeps what the characterization needs from each call (Flowgentic hands it a
-`CallRecord`): the wait for admission, the time at the server, the tokens, how many prompt tokens
+`CallRecord`): the wait for admission, the time at the server, the time spent waiting out an outage
+(recovery, which Flowgentic 0.5.1 keeps out of the admission wait), the tokens, how many prompt tokens
 the server found in its prefix cache, the gap since the agent's previous call, and whether a
 simulation ran in between; and the deviations from a parsed tool call.
 
@@ -33,6 +34,7 @@ its usage, so `ReasoningChatOpenAI` counts them from the reasoning text, which i
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import functools
 import json
 import urllib.request
@@ -42,18 +44,18 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from flowgentic.fleet import (
-    TRANSIENT,  # noqa: F401 - re-exported: the errors waited out
-    CallRecord,
-    RequestAdmission,
-    TokenAdmission,
-)
+from flowgentic.fleet import CallRecord, RequestAdmission, TokenAdmission
 from flowgentic.fleet import Fleet as FlowgenticFleet
 from flowgentic.fleet import Recovery as FlowgenticRecovery
 from langchain_core.messages import AIMessage, BaseMessage
 
 from rascal.config import ModelConfig
 from rascal.telemetry import AgentStates, percentiles
+
+# Flowgentic 0.5.0's CallRecord has no recovery_s: every call would then fail in `_record`, after
+# the campaign's whole start-up. Stop here instead.
+if "recovery_s" not in {f.name for f in dataclasses.fields(CallRecord)}:
+    raise ImportError("rascal needs Flowgentic 0.5.1 or later: its CallRecord has no recovery_s")
 
 
 def message_chars(messages: list[BaseMessage]) -> int:
@@ -67,18 +69,27 @@ def message_chars(messages: list[BaseMessage]) -> int:
     return n
 
 
+def outage_percentiles(recoveries) -> dict | None:
+    """Percentiles of the calls' recovery times (the failed tries and the wait for a replica to come
+    back), over the calls that met an outage and then succeeded: a call that gave up leaves no
+    record. None when no call met one. The fleet's metrics and the campaign's summary both use it."""
+    return percentiles([x for x in recoveries if x > 0])
+
+
 def share_of(cap: int, share: float) -> int:
     """A process's share of a replica's cap: at least 1."""
     return max(1, int(cap * share))
 
 
-# Per call: when it ended, its replica, admission wait and service (s), tokens (prompt, of them in
-# the prefix cache, completion), the gap since the agent's previous call ended (s, -1 for a first
-# call), whether a simulation ran just before it, the admission estimate (tokens), and the agent's
-# previous prompt (tokens, -1 for a first call). With the reasoning knob, also the call's thinking
-# budget and its thinking tokens (`THINK_FIELDS`).
+# Per call: when it ended, its replica, admission wait, service and recovery (s: the failed tries and
+# the wait for a replica to come back, after an outage), tokens (prompt, of them in the prefix cache,
+# completion), the gap since the agent's previous call ended (s, -1 for a first call), whether a
+# simulation ran just before it, the admission estimate (tokens), and the agent's previous prompt
+# (tokens, -1 for a first call). With the reasoning knob, also the call's thinking budget and its
+# thinking tokens (`THINK_FIELDS`).
 CALL_FIELDS = (
-    "t_end", "replica", "wait", "service", "prompt", "cached", "completion", "gap", "after_sim", "estimate", "prev_prompt",
+    "t_end", "replica", "wait", "service", "recovery", "prompt", "cached", "completion", "gap", "after_sim", "estimate",
+    "prev_prompt",
 )  # fmt: skip
 THINK_FIELDS = ("budget", "thinking")
 _TYPES = {"replica": "h", "prompt": "l", "cached": "l", "completion": "l", "after_sim": "b", "estimate": "l", "prev_prompt": "l", "budget": "l", "thinking": "l"}  # fmt: skip
@@ -120,19 +131,23 @@ class Fleet:
         self.name = name
         self.waits = array("d")
         self.services = array("d")
+        self.recoveries = array("d")
         self.deviations: Counter[str] = Counter()
-        self.per_agent: dict[str, list] = {}  # thread id -> [calls, admission wait s, service s, thinking tokens]
+        # thread id -> [calls, model wait s (admission and recovery), service s, thinking tokens]
+        self.per_agent: dict[str, list] = {}
         self.rec = {f: array(_TYPES.get(f, "d")) for f in CALL_FIELDS}
         # the reasoning knob: what a call with a thinking budget sends (`budget -> kwargs`), and its record
         self.think_kwargs = think_kwargs or (lambda b: {"think_budget": b})
         self.think_on = False  # set by the first call that carries a budget
-        self.decision_calls = 0
-        self.decisions_without_tool_call = 0
         self.thinking_tokens = 0
         self.calls_with_thinking = 0
         self.over_budget = 0  # calls whose thinking tokens exceeded their budget
         self.over_budget_max = 0  # by how many tokens, at most
         self.thinking_counted = "usage"  # how the replicas count thinking tokens (`make_fleet` says)
+        # decision calls (`rascal.workflow.graph.decision_call`), with or without the knob, and those
+        # whose reply had no tool call: the agent then ends without its next simulation or report
+        self.decisions = 0
+        self.decisions_no_tool_call = 0
 
     @property
     def replicas(self) -> int:
@@ -145,6 +160,10 @@ class Fleet:
 
     def bind_tools(self, tools: list) -> None:
         self.bound = self.fleet.bind_tools(tools)
+
+    def agent_done(self, thread_id: str) -> None:
+        """An agent ended: Flowgentic's fleet forgets its size, and its gates hear it."""
+        self.fleet.agent_done(thread_id)
 
     def gate_snapshot(self) -> list[int]:
         """Per replica: tokens of live context in flight, then requests in flight, then requests waiting."""
@@ -163,15 +182,17 @@ class Fleet:
         if rec is None:
             rec = self.per_agent[c.agent_id] = [0, 0.0, 0.0, 0]
         rec[0] += 1
-        rec[1] += c.wait_s
+        rec[1] += c.wait_s + c.recovery_s  # an agent waits for the model through an outage too
         rec[2] += c.service_s
         self.waits.append(c.wait_s)
         self.services.append(c.service_s)
+        self.recoveries.append(c.recovery_s)
         r = self.rec
         r["t_end"].append(c.t_end)
         r["replica"].append(c.replica)
         r["wait"].append(c.wait_s)
         r["service"].append(c.service_s)
+        r["recovery"].append(c.recovery_s)
         r["prompt"].append(c.prompt_tokens)
         r["cached"].append(c.cached_tokens or 0)
         r["completion"].append(c.completion_tokens)
@@ -189,6 +210,12 @@ class Fleet:
         if c.meta is not None or self.think_on:  # `meta` is the call's thinking budget
             rec[3] += self._think(c.meta or 0, reply, c.reasoning_tokens or 0)
 
+    def decided(self, reply: AIMessage) -> None:
+        """Count a decision call's reply, and whether it had no tool call."""
+        self.decisions += 1
+        if not reply.tool_calls:
+            self.decisions_no_tool_call += 1
+
     def _think(self, budget: int, reply: AIMessage, thinking: int) -> int:
         """Record a knob call's budget and thinking tokens; returns the thinking tokens."""
         r = self.rec
@@ -199,10 +226,6 @@ class Fleet:
                 r[f] = array(_TYPES[f], bytes(array(_TYPES[f]).itemsize * n))
         r["budget"].append(budget)
         r["thinking"].append(thinking)
-        if budget > 0:
-            self.decision_calls += 1
-            if not reply.tool_calls:
-                self.decisions_without_tool_call += 1
         if thinking:
             self.calls_with_thinking += 1
             self.thinking_tokens += thinking
@@ -229,6 +252,7 @@ class Fleet:
             "calls_per_replica": s["calls_per_replica"],
             "admission_wait_s": percentiles(self.waits),
             "service_s": percentiles(self.services),
+            "recovery_s": outage_percentiles(self.recoveries),  # the calls that met an outage, as the summary
             "prompt_tokens": s["prompt_tokens"],
             "completion_tokens": s["completion_tokens"],
             "cached_tokens": s["cached_tokens"],
@@ -243,17 +267,19 @@ class Fleet:
             "deviations": dict(self.deviations),
             "errors": s["errors"],
             "retried_calls": s["retried_calls"],
+            "decision_calls": self.decisions,
+            "decision_calls_without_tool_call": self.decisions_no_tool_call,
             "recovery": self.recovery.metrics() if self.recovery is not None else None,
             **({"thinking": self.think_metrics()} if self.think_on else {}),
         }
 
     def think_metrics(self) -> dict:
-        """The reasoning knob's calls: decision calls (with a budget), thinking tokens, the budget held."""
+        """The reasoning knob's calls: thinking tokens, and per call with a budget its thinking and its
+        budget, and whether the budget held. The decision calls are counted with or without the knob
+        (`decided`, in `metrics`)."""
         r = self.rec
         decisions = [t for b, t in zip(r["budget"], r["thinking"]) if b > 0]
         return {
-            "decision_calls": self.decision_calls,
-            "decisions_without_tool_call": self.decisions_without_tool_call,
             "thinking_tokens": self.thinking_tokens,
             "calls_with_thinking": self.calls_with_thinking,
             "thinking_per_decision_call": percentiles(decisions, ps=(10, 50, 90, 99)) if decisions else None,
@@ -283,13 +309,16 @@ def http_health(url: str, timeout: float = 5.0) -> bool:
 class Recovery:
     """The check behind Flowgentic's recovery: is replica `i`'s server back, and on which URL and key?
 
-    Flowgentic waits out a replica whose calls failed with a transient error (`TRANSIENT`: a
-    connection error, a timeout, a 5xx, a 401 after a new key), for at most `cfg.outage_s`, with
-    one watch per replica that calls `check` every `poll_s`. The check rereads the model job's
-    endpoints and key files and asks the server's `/health`: a server restarted in place comes back
-    at the same URL, while a model job that was preempted and requeued comes back on new ports with
-    a new key. When the URL or the key changed, `generation` counts up and `build` makes a new
-    model for the replica.
+    Flowgentic waits out a replica whose calls failed with a transient error (a connection error,
+    a timeout, a 5xx, a 401 after a new key), for at most `cfg.outage_s`, with one watch per
+    replica that calls `check` every `poll_s`; a check that raises, or does not answer within
+    Flowgentic's `check_timeout_s` (30 s), counts as the replica still down. The check rereads the
+    model job's endpoints and key files and asks the server's `/health`: a server restarted in place
+    comes back at the same URL, while a model job that was preempted and requeued comes back on new
+    ports with a new key, for every replica at once. Each replica's model is rebuilt (`build`) the
+    first time its own check finds its URL or the key changed from those the model was built with,
+    and `generation` counts it: the other replicas' watches then get new models too, rather than
+    retrying their old URLs until `outage_s`.
     """
 
     def __init__(
@@ -308,6 +337,8 @@ class Recovery:
         self.health = health
         self.generation = [0] * len(self.endpoints)
         self.models: list = []  # each replica's model now; the fleet sets the first ones
+        # the URL and key each replica's model was built with
+        self.built = [(url, self.api_key) for url in self.endpoints]
         self.watch = FlowgenticRecovery(self.check, outage_s=cfg.outage_s, poll_s=poll_s)
 
     @property
@@ -338,10 +369,11 @@ class Recovery:
         if now is None or not await asyncio.to_thread(self.health, now[0][i]):
             return None
         endpoints, key = now
-        if endpoints[i] != self.endpoints[i] or key != self.api_key:
+        self.endpoints, self.api_key = endpoints, key
+        if (endpoints[i], key) != self.built[i]:
+            model = self.build(endpoints[i], key)  # if it raises, the next check builds again
+            self.models[i], self.built[i] = model, (endpoints[i], key)
             self.generation[i] += 1
-            self.endpoints, self.api_key = endpoints, key
-            self.models[i] = self.build(endpoints[i], key)
         return self.models[i]
 
     def _per_replica(self, counts) -> list:

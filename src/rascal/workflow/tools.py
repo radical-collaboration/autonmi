@@ -1,4 +1,4 @@
-"""The four tools.
+"""The tools: four, and `note` with notes on.
 
 - `simulate(temperature, doping)`: a Flowgentic task tool, a RHAPSODY function task in the agent
   process's session (see `rascal.host.compute`). Returns the RaDEX key of its result tensor. The
@@ -12,8 +12,16 @@
   (`physics.gain_budget`): the model node hands it to the agent host, which keeps it with the
   simulation's result key (`AgentRecord.sim_budgets`).
 - `report(temperature, doping, score)`: writes the agent's answer to RaDEX under `report/{cid}`.
+- `note(text)`: with `bench.plan_calls`, records a plan or a reflection; the agent's record counts
+  the notes, and the host counts them per decision point when the agent ends (`graph.note_runs`).
+  Model calls not tied to HPC work. Past the N-th note at a decision point, or after the report,
+  its answer says what to do next, as `analyze` does for a wrong key.
 
-`analyze` and `report` run inline and return a JSON object as text; their errors are JSON too
+With `bench.tool_result_tokens` K, `lookup_reference`'s data carries a reference document of about K
+tokens (from the server, `physics.lookup`), and `analyze` adds the simulation's spectrum, sampled to
+about K tokens of numbers (`physics.spectrum_sample`), after its other fields.
+
+`analyze`, `report` and `note` run inline and return a JSON object as text; their errors are JSON too
 (`{"error": ...}`), so the model reads them. `ctx` is the agent host
 (`rascal.host.agent_host.AgentHost`): its `bench`, `compute`, `store`, `records` and `candidates`.
 """
@@ -25,13 +33,15 @@ import time
 
 from flowgentic.langgraph import bind_tools
 from flowgentic.tools import mcp_tool
+from typing import Annotated
+
 from langchain_core.runnables import RunnableConfig
-from langchain_core.tools import tool
+from langchain_core.tools import InjectedToolCallId, tool
+from langgraph.prebuilt import InjectedState
 from pydantic import BaseModel, Field
 
 from rascal.workflow import physics
-
-TOOL_NAMES = ("simulate", "lookup_reference", "analyze", "report")
+from rascal.workflow.graph import trailing_notes
 
 
 class LookupArgs(BaseModel):
@@ -52,13 +62,13 @@ def _thread(config: RunnableConfig) -> str:
 
 
 def make_tools(ctx) -> list:
-    """The four tools, for the agent graph: `simulate` and `lookup_reference` run through the agent
+    """The tools, for the agent graph: `simulate` and `lookup_reference` run through the agent
     process's Flowgentic tool runtime."""
     return bind_tools(ctx.compute.runtime, [ctx.compute.tool(), LOOKUP, *inline_tools(ctx)])
 
 
 def inline_tools(ctx) -> list:
-    """`analyze` and `report`, which run in the agent process."""
+    """`analyze` and `report`, and `note` with `bench.plan_calls`, which run in the agent process."""
     bench = ctx.bench
 
     @tool
@@ -105,6 +115,10 @@ def inline_tools(ctx) -> list:
         }
         if nxt is not None:
             out["next"] = {"temperature": nxt[0], "doping": nxt[1]}
+        if bench.tool_result_tokens:
+            out["spectrum"] = physics.spectrum_sample(
+                tensor[2:], bench.tool_result_tokens, f"{bench.seed}/{result_key}"
+            )
         rec.analyses += 1
         rec.tool_s["analyze"] += time.perf_counter() - t
         return json.dumps(out)
@@ -130,4 +144,29 @@ def inline_tools(ctx) -> list:
         rec.tool_s["report"] += time.perf_counter() - t
         return json.dumps({"saved": f"report/{cid}"})
 
-    return [analyze, report]
+    @tool
+    async def note(
+        text: str,
+        config: RunnableConfig,
+        tool_call_id: Annotated[str, InjectedToolCallId],
+        state: Annotated[dict, InjectedState],
+    ) -> str:
+        """Record a note in your notebook: your plan, or your reflection on a result."""
+        cid = _thread(config)
+        rec = ctx.records[cid]
+        t = time.perf_counter()
+        messages = state.get("messages") or []
+        # this note's place at its decision point: the notes before it, and those before it in the same reply
+        asked = [c["id"] for c in (messages[-1].tool_calls if messages else []) if c["name"] == "note"]
+        k = trailing_notes(messages)[0] + 1 + (asked.index(tool_call_id) if tool_call_id in asked else 0)
+        rec.notes += 1
+        rec.note_chars += len(str(text))
+        rec.tool_s["note"] += time.perf_counter() - t
+        out = {"saved": f"note {k} of {bench.plan_calls}"}
+        if rec.report is not None:  # the work is done: a model can add closing notes before its answer
+            out["hint"] = "Your report is saved. Reply with the single word DONE."
+        elif k > bench.plan_calls:  # at temperature 0 a model can keep noting until the recursion limit
+            out["hint"] = "The notes for this step are written. Go on with the next step: call simulate or report."
+        return json.dumps(out)
+
+    return [analyze, report, note] if bench.plan_calls else [analyze, report]

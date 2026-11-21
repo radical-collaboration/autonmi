@@ -101,9 +101,11 @@ def test_local_campaign_with_the_reasoning_knob(tmp_path, lookups):
     # every decision call (after the lookup, or the first without one, and after each analysis) thinks for its budget
     t = summary["results"]["thinking"]
     sims = {i: physics.expected_sims(physics.candidate(i, bench), bench) for i in range(agents)}
-    assert t["decision_calls"] == sum(1 + n for n in sims.values())
+    assert summary["results"]["decision_calls"] == sum(1 + n for n in sims.values())
+    assert t["thinking_per_decision_call"]["count"] == sum(1 + n for n in sims.values())
     assert t["thinking_tokens"] == sum(physics.think_budget(i, bench) * (1 + n) for i, n in sims.items())
-    assert t["decisions_without_tool_call"] == 0 and t["over_budget_calls"] == 0
+    assert summary["results"]["decision_calls_without_tool_call"] == 0 and t["over_budget_calls"] == 0
+    assert "decision_calls" not in t  # counted once, in results
     assert t["policy"] == "proportional" and t["agent_budget"]["count"] == agents
     rows = [json.loads(line) for line in (tmp_path / "run" / "raw" / "agents-0.jsonl").read_text().splitlines()]
     for r in rows:
@@ -184,5 +186,5 @@ def test_local_campaign_with_the_gain_on_the_tokens_used(tmp_path):
         assert physics.expected_sims(c, bench) <= len(r["sims"]) <= physics.expected_sims(c, plain)
         assert all(b <= r["think_budget"] for b in r["sim_budgets"].values())
     t = summary["results"]["thinking"]
-    assert t["over_budget_calls"] == 0 and t["decisions_without_tool_call"] == 0
+    assert t["over_budget_calls"] == 0 and summary["results"]["decision_calls_without_tool_call"] == 0
     assert t["thinking_per_decision_call"]["p50"] < 300  # the stub's natural length, not the budgets
