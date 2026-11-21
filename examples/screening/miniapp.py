@@ -214,6 +214,13 @@ def main(argv=None) -> int:
     from autonmi.telemetry import configure
 
     shutdown = configure(run_dir, run_id=run_dir.name, interval_s=1.0)
+    import os
+
+    if float(os.environ.get("AUTONMI_STACKS") or 0) > 0:  # every thread's stack, every s seconds
+        import faulthandler
+
+        stacks = open(run_dir / "launcher-stacks.txt", "w")  # noqa: SIM115
+        faulthandler.dump_traceback_later(float(os.environ["AUTONMI_STACKS"]), repeat=True, file=stacks)
     try:
         rc = asyncio.run(run_miniapp(cfg, run_dir))
     finally:

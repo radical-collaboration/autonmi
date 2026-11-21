@@ -109,10 +109,11 @@ async def run_population(
         from rascal.store import open_store
 
         store = open_store(store_spec)
-    client = None
+    client, own_queues = None, ()
     if isinstance(service, tuple):  # (requests, replies, index): Dragon queues, for a client made here
         from flowgentic.tools.service import ToolServiceClient
 
+        own_queues = service[:2]
         client = service = ToolServiceClient(*service)
         client.start()
     if cfg.backend == "dragon":
@@ -229,6 +230,7 @@ async def run_population(
                 miniapp.verify()
             if client is not None:
                 client.stop()
+                _close_queues(own_queues)
             if otel_shutdown is not None:
                 otel_shutdown()  # every agent has ended: the export holds the population's final counts
     if miniapp is not None:
@@ -239,7 +241,41 @@ async def run_population(
     app.mkdir(parents=True, exist_ok=True)
     (app / f"agents-p{index:03d}.jsonl").write_text("".join(json.dumps(r, default=str) + "\n" for r in rows))
     (pdir / "population.json").write_text(json.dumps(stats, indent=1, default=str) + "\n")
+    _stacks_if_stuck(pdir / "stacks.txt")
     return PopulationResult(index, len(specs), rows, stats, stats["telemetry"])
+
+
+def _close_queues(queues, timeout: float = 30.0) -> None:
+    """Close the Dragon queues this process was handed, now, while the process runs.
+
+    A Dragon queue unpickled in a process holds a reference to its channels, and releases it (a
+    Global Services request) when closed, or else in `__del__` at the process's exit. That request
+    at interpreter exit can wait for good (job 34320), and RHAPSODY's native backend reports a
+    function task that runs as its own process only once the process exits, so the population's
+    task would never end. `close()` marks the queue closed before its request, so `__del__` at exit
+    does nothing. Each close runs in a daemon thread, bounded by `timeout`: one that hangs does not
+    hold the process, which has already used the queue for the last time."""
+    import threading
+
+    for q in queues:
+        close = getattr(q, "close", None)
+        if close is None:
+            continue
+        t = threading.Thread(target=close, name="close-dragon-queue", daemon=True)
+        t.start()
+        t.join(timeout)
+
+
+def _stacks_if_stuck(path: Path) -> None:
+    """With AUTONMI_STACKS=<s> set: every thread's stack into `path` every s seconds from now, while
+    this process lives. A population in a process of its own should exit right after it returns."""
+    import os
+
+    seconds = float(os.environ.get("AUTONMI_STACKS") or 0)
+    if seconds > 0:
+        import faulthandler
+
+        faulthandler.dump_traceback_later(seconds, repeat=True, file=open(path, "w"))  # noqa: SIM115
 
 
 def model_transports(model: dict) -> list:
