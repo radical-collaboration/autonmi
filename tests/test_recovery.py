@@ -183,11 +183,61 @@ def test_a_simulations_own_error_is_not_run_again(tmp_path):
     assert result.stats["runner"]["rerun"] == 0 and result.stats["lost_tasks"] == 0
 
 
+def test_max_retries_caps_the_runs_again_of_the_whole_population(tmp_path):
+    from recovery_toy import Toy
+
+    from autonmi.pools import lost
+
+    settings = {"workers": 2, "max_live": 1, "executor": "autonmi.pools:spawn_pool"}
+    result = _population(tmp_path / "zero", Toy(3, killer=1, marker=str(tmp_path / "once")), max_retries=0, **settings)
+    a1 = {r["agent_id"]: r for r in result.rows}["a1"]
+    assert a1["status"] == "failed" and "has run max_retries=0 again" in a1["error"] and lost(a1["error"]), a1
+    assert result.stats["runner"]["rerun"] == 0 and result.stats["runner"]["max_retries_spent"]
+    result = _population(tmp_path / "one", Toy(3, killer=1), max_retries=1, **settings)  # always dies
+    rows = {r["agent_id"]: r for r in result.rows}
+    assert [rows[f"a{i}"]["status"] for i in range(3)] == ["done", "failed", "done"]
+    assert result.stats["runner"]["rerun"] == 1 and result.stats["runner"]["max_retries_spent"]
+
+
+def test_each_new_run_goes_to_the_variant_with_the_fewest_in_flight():
+    """The runner's choice among a scripted agent's tool variants, one per GPU under Dragon."""
+    from concurrent.futures import Future
+
+    from autonmi.scripted import ScriptedAgent, ScriptRunner
+
+    class Runtime:
+        def __init__(self):
+            self.sent = []
+
+        def submit(self, tool, agent_id, call_id, args, scope=""):
+            self.sent.append((tool, Future()))
+            return self.sent[-1][1]
+
+    runtime = Runtime()
+    agent = ScriptedAgent(start=dict, step=None, simulate="gpu0")
+    runner = ScriptRunner(None, agent, runtime, None, variants=["gpu0", "gpu1"])
+    for c in range(3):
+        runner._submit("a0", f"c{c}", {}, "0")
+    runtime.sent[1][1].set_result(1)  # gpu1's only run ends
+    runner._submit("a0", "c3", {}, "0")
+    assert [tool for tool, _ in runtime.sent] == ["gpu0", "gpu1", "gpu0", "gpu1"]
+
+
+def test_several_gpus_for_tool_calling_agents_are_refused():
+    from autonmi.agent import ToolAgent
+    from autonmi.pools import on_dragon_gpus
+
+    with pytest.raises(ValueError, match="takes one GPU"):
+        on_dragon_gpus(ToolAgent(system_prompt="", tools=[]), [0, 1])
+
+
 def test_negative_retries_are_refused():
     from autonmi.scripted import ScriptedAgent, ScriptRunner
 
     with pytest.raises(ValueError, match="retries"):
         ScriptRunner(None, ScriptedAgent(start=dict, step=None, simulate=None), None, None, retries=-1)
+    with pytest.raises(ValueError, match="max_retries"):
+        ScriptRunner(None, ScriptedAgent(start=dict, step=None, simulate=None), None, None, max_retries=-1)
 
 
 # --- GPUs ---------------------------------------------------------------------------------------------
@@ -416,3 +466,23 @@ def test_under_dragon_simulations_run_on_the_population_gpu(tmp_path):
     assert {s["gpu"] for s in sims} == {gpu}, sims
     if report["cuda"]:
         assert all(s["devices"] == 1 for s in sims) and len({s["uuid"] for s in sims}) == 1
+
+
+@pytest.mark.dragon
+@dragon
+@pytest.mark.skipif(
+    not os.environ.get("AUTONMI_DRAGON_GPUS"),
+    reason="needs two GPUs Dragon lists: set AUTONMI_DRAGON_GPUS to their ids, as '0,1' (and AUTONMI_DRAGON_TEST=1)",
+)
+def test_under_dragon_a_scripted_population_spreads_its_simulations_over_its_gpus(tmp_path):
+    from recovery_toy import total
+
+    gpus = os.environ["AUTONMI_DRAGON_GPUS"]
+    report = _under_dragon(tmp_path, "gpu", gpus)
+    sims = []
+    for r in report["rows"]:
+        assert r["status"] == "done" and r["result"]["total"] == total(int(r["agent_id"][1:])), r
+        sims += r["result"]["sims"]
+    assert {s["gpu"] for s in sims} == set(gpus.split(",")), sims
+    if report["cuda"]:
+        assert all(s["devices"] == 1 for s in sims) and len({s["uuid"] for s in sims}) == len(gpus.split(","))

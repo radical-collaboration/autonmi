@@ -74,6 +74,9 @@ class PopulationConfig:
     # a scripted agent's simulation whose worker died runs again, with the same call, at most so
     # many times (every simulation must be safe to run again); its own errors are not retried
     retries: int = 2
+    # the runs again of the whole population, at most; past it a lost simulation fails its agent. None:
+    # no cap
+    max_retries: int | None = None
     # agents live at once, suspended ones included (Flowgentic's max_live_agents); None: all of them
     max_live: int | None = None
     # None: the application's stub. Otherwise an OpenAI-compatible fleet: `endpoints` (base URLs) or
@@ -157,8 +160,9 @@ async def run_population(
         )
         async with engine.miniapp if engine.miniapp is not None else contextlib.nullcontext():
             agent = definition.build(pop)
+            variants = None  # a scripted agent's simulation tool on each of the population's GPUs
             if cfg.gpus and cfg.backend == "dragon":
-                agent = pools.on_dragon_gpu(agent, cfg.gpus)
+                agent, variants = pools.on_dragon_gpus(agent, cfg.gpus)
             elif not cfg.gpus and (cfg.backend == "dragon" or isinstance(engine.executor, ProcessPoolExecutor)):
                 agent = pools.without_gpus(agent)  # CPU simulations in processes of their own see no GPU
             runtime = ToolRuntime(service=service, engine=engine.flow, telemetry=engine.telemetry, order=agent.order)
@@ -202,7 +206,14 @@ async def run_population(
             fleet.add_listener(on_call)
             if isinstance(agent, ScriptedAgent):
                 runner = ScriptRunner(
-                    fleet, agent, runtime, store, key_prefix=f"script/p{index:03d}/", retries=cfg.retries
+                    fleet,
+                    agent,
+                    runtime,
+                    store,
+                    key_prefix=f"script/p{index:03d}/",
+                    retries=cfg.retries,
+                    max_retries=cfg.max_retries,
+                    variants=variants,
                 )
             else:
                 runner = LoopRunner(

@@ -3,6 +3,7 @@
     python -m dragon -s dragon_recovery.py death REPORT
     python -m dragon -s dragon_recovery.py retry REPORT
     python -m dragon -s dragon_recovery.py gpu REPORT GPU
+    python -m dragon -s dragon_recovery.py gpu REPORT GPU,GPU
 
 `death`: six toy agents on a population with RHAPSODY's native backend, two pool workers, no retries;
 agent a2's second simulation kills its worker. `retry`: the same, but only its first run dies, and the
@@ -44,7 +45,8 @@ async def main(mode: str, report: Path, args: list[str]) -> dict:
     elif mode == "gpu":
         cuda = bool(os.environ.get("AUTONMI_DRAGON_CUDA", "1") == "1") and _has_torch()
         toy = recovery_toy.Toy(8, cuda=cuda)
-        cfg = PopulationConfig(backend="dragon", workers=0, gpus=[int(args[0])], gpu_slots=2, stagger_interval_s=0.0)
+        gpus = [int(g) for g in args[0].split(",")]
+        cfg = PopulationConfig(backend="dragon", workers=0, gpus=gpus, gpu_slots=2, stagger_interval_s=0.0)
     else:
         raise ValueError(f"unknown mode {mode!r}")
     result = await run_population(

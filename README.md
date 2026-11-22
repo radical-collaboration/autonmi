@@ -403,7 +403,9 @@ thinking off), the demo's admission caps (`--cap-tokens`, `--cap-requests`), and
     only their GPU, and each simulation goes to the GPU with the fewest in flight.
   - Under Dragon each population's task tools are pinned to its GPU on its node (`autonmi.pools.pinned`:
     a Dragon `Policy` with `gpu_affinity`), so RHAPSODY's native backend runs them on pool workers it
-    starts for that GPU, which see only it. A population takes one GPU for now. Set `workers=0` when
+    starts for that GPU, which see only it. A population of scripted agents may have several: its
+    runner gives each new run to the GPU with the fewest of its runs in flight. A population of
+    tool-calling agents takes one, until Flowgentic can place each call. Set `workers=0` when
     every simulation is on a GPU, so that no CPU workers start. Dragon must list the GPU (`Node.gpus`);
     where it finds none, it needs the CUDA runtime's unversioned `libcudart.so` on `LD_LIBRARY_PATH`.
   - Simulations on CPUs see no GPU when they run in processes of their own (under Dragon, and on a
@@ -420,7 +422,8 @@ thinking off), the demo's admission caps (`--cap-tokens`, `--cap-requests`), and
     the replacements).
   - A scripted agent's simulation whose worker died runs again, with the same call and arguments, up to
     `PopulationConfig.retries` times (2 by default), and the agent waits for that run; after the last, it
-    fails with "its worker died in each of its runs". Its own errors are not run again. Every simulation
+    fails with "its worker died in each of its runs". `PopulationConfig.max_retries` caps the runs again
+    of the whole population (none by default). Its own errors are not run again. Every simulation
     must be safe to run again for the same call. The runner's stats count the lost tasks (`lost`), the
     runs again (`rerun`) and those out of runs (`lost_for_good`); the rows' `tasks_failed` counts the lost
     runs. A tool-calling agent's model reads the failure instead, and may call again.

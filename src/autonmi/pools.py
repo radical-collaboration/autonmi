@@ -300,6 +300,26 @@ def is_task_tool(tool: Any) -> bool:
     return isinstance(tool, TaskTool)
 
 
+def on_dragon_gpus(agent: Any, gpus: list[int]) -> tuple[Any, list | None]:
+    """A population's agent on its GPUs of this Dragon node, and, for a scripted agent with several,
+    a variant of its simulation's tool per GPU, for its runner to choose from at each call.
+
+    A tool-calling agent's runner (Flowgentic's `LoopRunner`) cannot choose per call: it takes one
+    GPU per population until Flowgentic can place each call."""
+    from autonmi.scripted import ScriptedAgent
+
+    if len(gpus) == 1:
+        return on_dragon_gpu(agent, gpus), None
+    scripted = isinstance(agent, ScriptedAgent)
+    if not scripted:  # a setting to change, not a wrong type
+        raise ValueError(
+            f"under Dragon a population of tool-calling agents takes one GPU, not {len(gpus)} ({gpus}): "
+            "give the campaign at least as many populations as GPUs"
+        )
+    variants = [on_dragon_gpu(agent, [g]).simulate for g in gpus]
+    return dataclasses.replace(agent, simulate=variants[0]), variants
+
+
 def on_dragon_gpu(agent: Any, gpus: list[int]) -> Any:
     """A population's agent (a `ScriptedAgent` or a `ToolAgent`) with its task tools pinned to the
     population's GPU on this Dragon node. One GPU per population for now."""

@@ -15,7 +15,11 @@ and the event is their values, in order), `Lookup` (a tool call, inline; the eve
 A simulation whose worker died (killed for memory, a crash in native code: `autonmi.pools.lost`) is
 run again, with the same call and arguments, up to `retries` times (`PopulationConfig.retries`), and
 the agent waits for that run instead; the simulation's own errors are not. Every simulation must be
-safe to run again for the same call.
+safe to run again for the same call. `max_retries` (`PopulationConfig.max_retries`) caps the runs
+again of the whole population: past it, a lost simulation fails its agent at once.
+
+With `variants` (one copy of the simulation's tool per GPU of the population's node, under Dragon),
+each new run goes to the copy with the fewest of this runner's tasks in flight.
 
 A simulation that fails, or is cancelled, fails its agent (`SimulationFailed`): by default
 (`task_errors="raise"`), an application's code reads only values, as `asyncio.gather` would give
@@ -146,11 +150,24 @@ class ScriptRunner:
     """Runs scripted agents in Flowgentic's agent host (its `Runner` protocol)."""
 
     def __init__(
-        self, fleet, agent: ScriptedAgent, runtime, store, key_prefix: str = "script/", retries: int = 0
+        self,
+        fleet,
+        agent: ScriptedAgent,
+        runtime,
+        store,
+        key_prefix: str = "script/",
+        retries: int = 0,
+        max_retries: int | None = None,
+        variants: list | None = None,
     ) -> None:
         if retries < 0:
             raise ValueError(f"retries is {retries}: 0 or more")
+        if max_retries is not None and max_retries < 0:
+            raise ValueError(f"max_retries is {max_retries}: None, or 0 or more")
         self.retries = retries  # runs again of a simulation whose worker died, at most
+        self.max_retries = max_retries  # runs again of all of them, at most; None: no cap
+        self._variants = list(variants) if variants else None
+        self._flight = [0] * len(self._variants) if self._variants else []
         self.fleet = fleet
         self.agent = agent
         self.runtime = runtime
@@ -200,7 +217,23 @@ class ScriptRunner:
             "lost": self.lost,
             "rerun": self.rerun,
             "lost_for_good": self.lost_for_good,
+            "max_retries_spent": self.max_retries is not None and self.rerun >= self.max_retries,
         }
+
+    def _submit(self, agent_id: str, call_id: str, args: dict, scope: str):
+        """Submit a new run of a call: of the simulation's tool, or of its variant with the fewest of
+        this runner's tasks in flight."""
+        if not self._variants:
+            return self.runtime.submit(self.agent.simulate, agent_id, call_id, args, scope=scope)
+        i = min(range(len(self._variants)), key=self._flight.__getitem__)
+        job = self.runtime.submit(self._variants[i], agent_id, call_id, args, scope=scope)
+        self._flight[i] += 1
+
+        def ended(_job, i=i) -> None:
+            self._flight[i] -= 1
+
+        job.add_done_callback(ended)
+        return job
 
     def _run_lost_again(self, agent_id: str, calls: list, jobs: list, runs: dict) -> bool:
         """Submit again each ended task whose worker died, while its call has runs left: under a new
@@ -214,12 +247,12 @@ class ScriptRunner:
             base = scope.split("~", 1)[0]
             done = runs.get(f"{base}/{call_id}", 1)
             self.lost += 1
-            if done > self.retries:
+            if done > self.retries or (self.max_retries is not None and self.rerun >= self.max_retries):
                 self.lost_for_good += 1
                 continue
             runs[f"{base}/{call_id}"] = done + 1
             calls[i] = (call_id, args, f"{base}~r{done}")
-            jobs[i] = self.runtime.submit(self.agent.simulate, agent_id, call_id, args, scope=calls[i][2])
+            jobs[i] = self._submit(agent_id, call_id, args, calls[i][2])
             self.rerun += 1
             again = True
         return again
@@ -241,6 +274,8 @@ class ScriptRunner:
             n = max((v for k, v in (runs or {}).items() if k.endswith(f"/{call_id}")), default=1)
             if n > 1 and lost(exc):
                 error = f"its worker died in each of its {n} runs; the last: {error}"
+            elif lost(exc) and self.retries and self.max_retries is not None and self.rerun >= self.max_retries:
+                error = f"its worker died, and the population has run max_retries={self.max_retries} again: {error}"
             if as_value:
                 return TaskFailed(call_id, error[:2000], cancelled=isinstance(exc, TaskCancelled))
             raise SimulationFailed(f"the simulation's task failed: {error}") from exc
@@ -309,7 +344,7 @@ class ScriptRunner:
             ids.append(f"{scope}/{call_id}")
             if tool.suspends(agent_id, sim.args):  # asked of every call, as a suspend policy counts them
                 suspends = True
-            jobs.append(self.runtime.submit(tool, agent_id, call_id, sim.args, scope=scope))
+            jobs.append(self._submit(agent_id, call_id, sim.args, scope))
             calls.append((call_id, sim.args, scope))
             count["sims"] += 1
             self.simulations += 1
