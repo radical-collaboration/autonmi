@@ -398,6 +398,48 @@ thinking off), the demo's admission caps (`--cap-tokens`, `--cap-requests`), and
 | `tokens_match_the_servers` | with `--model openai`: the prompt and generated tokens and the successful calls the fleets counted, against the servers' own counters (`Export.check_servers`) |
 | the application's | for the screening benchmark: every agent verifies, the model calls are as scripted, the tensors go to the store and back |
 
+### Checking an application: the conformance kit
+
+`autonmi.conformance` checks an application's agent definition against what AUTONMI expects of it, so a
+new application can check itself before its first real run. The application gives a factory, a
+top-level function of a number of agents and a run directory that returns its definition, set up for
+its stub model, and the kit takes its name:
+
+```python
+from autonmi.conformance import conform
+
+report = conform("my_app.autonmi:conformance_definition", run_dir=tmp_path, stable=("result",))
+assert report.ok, report.text()
+```
+
+```bash
+python -m autonmi.conformance autonmi.conformance.toy:definition --stable result
+```
+
+Each step runs in a process of its own that imports the factory by its name, as Dragon's processes do:
+
+| Step | What it does |
+|---|---|
+| static | The definition's members; `agents()` gives the same unique ids on every call; the definition pickles and unpickles in a spawned process; `build` returns a `ToolAgent` or a `ScriptedAgent`; task functions live at a module's top level; the stub is a transport |
+| one | The application as a workflow mini-app, one population, with its stub |
+| two | The same in two populations |
+| suspended | One population; every task tool made to suspend its agent; at most a quarter of the agents live at once |
+| dragon | Two populations under Dragon, where Dragon is (`AUTONMI_DRAGON_TEST=1` on a node) |
+
+Each run's directory is then checked: one row per agent with `agent_id` and `finished`, and no field
+AUTONMI adds set by the application; under the stub, every agent ends `done` and `finished`;
+`simulations` equal to the agent's completed tasks; each population's engine ran exactly its agents'
+tasks; Flowgentic's export complete (`flowgentic.telemetry`), its successful calls equal to the rows';
+no agent in flight at the end; the run's `MiniApp` report complete, with a part per population, and
+workflow-mini-apps' offline verifier agreeing; the application's checks and AUTONMI's; after
+suspensions, nothing left in the store; and each agent's end and result (with the `stable` fields) the
+same in every run. A failure says what was found, which clause of the contract it checks, and who
+fixes it: the application, the framework, or either.
+
+It does not check real models, scale, resuming in another process, a worker that dies, or many nodes.
+`autonmi.conformance.toy` is a scripted application that conforms; `autonmi.apps.screening.conformance`
+is screening's factory.
+
 ### What it needs
 
 Flowgentic 0.6.0 (its loop, task tools on AsyncFlow, the public runner API and the telemetry reader;
@@ -411,8 +453,10 @@ separate environments.
 
 ### Tests
 
-`tests/test_autonmi.py`, `tests/test_autonmi_units.py` and `tests/test_scripted.py`, in CI's `framework`
-job; they skip without the framework's dependencies, as in the `unit` job. `tests/test_scripted.py` runs a
+`tests/test_autonmi.py`, `tests/test_autonmi_units.py`, `tests/test_scripted.py` and
+`tests/test_conformance.py`, in CI's `framework` job; they skip without the framework's dependencies, as
+in the `unit` job. `tests/test_conformance.py` runs the kit on the toy and on screening, which conform,
+and on definitions that each break one clause (`tests/broken_toys.py`), which it must catch. `tests/test_scripted.py` runs a
 toy scripted application through a population: the fan-out, steps that call the model, suspension, the
 cap on live agents, simulations on spawned processes, the runner's refusals, and a campaign whose
 populations fail or run out of time. The others run the example, the demo's tool path (4 MCP servers, a
