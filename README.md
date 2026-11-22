@@ -341,11 +341,79 @@ Flowgentic's loop, or a scripted agent whose code chooses each step.
 .venv/bin/python examples/fusion/miniapp.py --agents 100 --populations 2
 ```
 
-It needs what is not released yet: Flowgentic's loop and its task tools on an AsyncFlow engine
-(stride-research/flowgentic#153, on top of `main`, which has #154), AsyncFlow's joinable shutdown
-(`fix/joinable-shutdown`), workflow-mini-apps' `MiniApp` for runs of many engines (branch
-`MTU-193-miniapp-many-engines`, on top of `feature/miniapp-telemetry`) and
-`opentelemetry-sdk`; `fusion_miniapp` for the fusion example. `tests/test_autonmi.py` skips without them.
+### Where it runs
+
+| | `--runtime local` (default) | `--runtime dragon` |
+|---|---|---|
+| The mini-app's engine | RHAPSODY's Concurrent backend | RHAPSODY's native Dragon backend |
+| A population | an AsyncFlow block, in the mini-app's process | an AsyncFlow function task with `process_template={}`: a Dragon process of its own |
+| Its engine, for the simulations | a Concurrent backend (`--reuse-event-loop`: one event loop per worker thread, rhapsody#163) | a native backend of its own (`--workers` pool workers) |
+| The store | in memory | RaDEX, through RHAPSODY's `DragonDataBackend` |
+| Tool services | threads, one per population (at most `--toolservices`) | Dragon processes on Dragon queues, one per population |
+| MCP servers | `--mcp-servers` processes on 127.0.0.1 (4, as the demo) | the same |
+| Flowgentic's OpenTelemetry export | `RUN/otel/` | one per population process, `RUN/otel/p<index>/`, merged by the assembly |
+
+The services and the store are the demo's own (`rascal.launch.runtime`). Under Dragon, run the
+mini-app with `dragon -s`:
+
+```bash
+python -m dragon -s examples/screening/miniapp.py --runtime dragon --populations 2 --workers 52 \
+    --model openai --endpoints-file FLEET/endpoints --api-key-file FLEET/api-key
+```
+
+`--model openai` calls the demo's model job (`jobs/model.sh`), once every server in its `endpoints`
+answers: one Flowgentic `HTTPTransport` per server, with the demo's settings (temperature 0, 512 tokens,
+thinking off), the demo's admission caps (`--cap-tokens`, `--cap-requests`), and the demo's recovery
+(a server that goes away is waited for up to 30 minutes, its files read again after a requeue;
+`autonmi.models`). The mini-app samples the servers' counters over the campaign (the demo's
+`VllmSampler`) into `RUN/vllm/vllm.json`, and the run's checks compare them with Flowgentic's records.
+
+### The run's checks
+
+| Check | What it compares |
+|---|---|
+| `telemetry_complete` | every part (the mini-app's engine, each population's) and component (Flowgentic's export, the rows, the servers' counters) complete |
+| `simulation_tasks_match_the_application` | per population, the simulation tasks its engine completed and the simulations its agents counted |
+| `fleet_calls_match_the_rows` | the fleet's requests in Flowgentic's metrics and the model calls in the agents' rows |
+| `chat_spans_match_the_requests` | Flowgentic's `chat` spans, from every process, and its fleet's requests: no span lost |
+| `tokens_match_the_servers` | with `--model openai`: the prompt and generated tokens and the requests on Flowgentic's spans and the servers' own counters |
+| the application's | for the screening benchmark: every agent verifies, the model calls are as scripted, the tensors go to the store and back |
+
+### What it needs
+
+Not all released yet: Flowgentic's loop and task tools on AsyncFlow (Flowgentic `main`, 0.6.0's
+candidate: stride-research/flowgentic#153 and #154), AsyncFlow's joinable shutdown (radical.asyncflow#139,
+on `main`), workflow-mini-apps' `MiniApp` for runs of many engines
+(radical-cybertools/workflow-mini-apps#49), RHAPSODY's telemetry and `opentelemetry-sdk`;
+`fusion_miniapp` for the fusion example. `requirements-framework.txt` pins the commits; the `framework`
+extra names the packages. The demo stays on `requirements-ci.txt`: Flowgentic `main` changes the fleet
+API `rascal` uses, so the two need separate environments.
+
+### Tests
+
+`tests/test_autonmi.py` and `tests/test_autonmi_units.py`, in CI's `framework` job; they skip without
+the framework's dependencies, as in the `unit` job. They run both examples, the demo's tool path (4 MCP
+servers, a tool service per population), the vLLM path against two fake servers (`tests/fake_vllm.py`:
+the screening stub behind OpenAI's chat API, with vLLM's `/health` and counters), and workflow-mini-apps'
+contract check on the examples. The Dragon test starts its own runtime, so run it on a node with
+Dragon, outside `dragon`:
+
+```bash
+AUTONMI_DRAGON_TEST=1 python -m pytest -m dragon tests/test_autonmi.py
+```
+
+`AUTONMI_STACKS=<s>` writes every thread's stack every s seconds: in the mini-app's process
+(`RUN/launcher-stacks.txt`), and in a population's process once it has returned
+(`RUN/populations/p<index>/stacks.txt`), where it should exit at once. It found a population's process
+stuck at exit releasing a Dragon queue; populations now close their queues before they return.
+
+### Runs
+
+The first runs and their records: one process with the stub at 1K and 10K agents
+(claude-collab `autonmi/experiments/2026-11-21-framework-stress/`), and end to end under Dragon with
+vLLM at the demo's 1K setting, 1,000 of 1,000 agents identical to the demo's
+(`autonmi/experiments/2026-11-21-e2e-dragon-vllm/`). Their job scripts are in `jobs/framework/`, and
+`scripts/compare_e2e.py` puts the demo's and the framework's runs side by side.
+
 Not yet ported to the screening application: notes, the reasoning knob, the nudge, long tool results.
-Populations run as AsyncFlow blocks in one process on RHAPSODY's Concurrent backend; on Dragon they
-become tasks placed on nodes.
+Not yet built: the services as AsyncFlow services, populations placed across nodes.
