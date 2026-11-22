@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -27,7 +28,16 @@ def _missing(*modules: str) -> list[str]:
     return out
 
 
-NEEDS = _missing("flowgentic.loop", "wfMiniAPI.api", "radical.asyncflow")
+def _flowgentic_main() -> list[str]:
+    """Flowgentic main (0.6.0's candidate): its fleet has `HTTPTransport`."""
+    try:
+        from flowgentic.fleet import HTTPTransport  # noqa: F401
+    except ImportError:
+        return ["flowgentic main (flowgentic.fleet.HTTPTransport)"]
+    return []
+
+
+NEEDS = _missing("flowgentic.loop", "wfMiniAPI.api", "radical.asyncflow") or _flowgentic_main()
 pytestmark = pytest.mark.skipif(bool(NEEDS), reason=f"needs {NEEDS}")
 
 EXAMPLES = Path(__file__).resolve().parents[1] / "examples"
@@ -69,6 +79,106 @@ def test_screening_two_populations_verify_and_assemble(tmp_path):
         check=False,
     )
     assert again.returncode == 0, again.stdout[-2000:] + again.stderr[-2000:]
+
+
+def _summary(run_dir) -> dict:
+    return json.loads((run_dir / "summary.json").read_text())
+
+
+def _checks(summary: dict) -> dict:
+    return {c["name"]: c for c in summary["checks"]}
+
+
+@pytest.mark.live
+def test_screening_with_lookups_through_the_demos_services(tmp_path):
+    """The demo's tool path: 4 MCP servers on 127.0.0.1 and one tool service per population."""
+    rc = _run(
+        "screening", "--agents", "30", "--populations", "2", "--workers", "4", "--sim-median", "0.01",
+        "--no-burn", "--stagger-interval", "0.01", "--run-dir", str(tmp_path),
+    )  # fmt: skip
+    summary = _summary(tmp_path)
+    assert rc == 0 and summary["exit_hint"] == 0, summary["checks"]
+    assert len(list((tmp_path / "services").glob("mcp-server-*.log"))) == 4
+    done = sorted((tmp_path / "services").glob("toolservice-?.json"))
+    assert [p.name for p in done] == ["toolservice-0.json", "toolservice-1.json"]
+    assert sum(json.loads(p.read_text())["received"] for p in done) == 30  # one lookup per agent
+    assert _checks(summary)["chat_spans_match_the_requests"]["ok"]
+
+
+def _fleet(tmp_path, servers) -> tuple:
+    """The files the demo's model job writes for its servers: `endpoints` and `api-key`."""
+    (tmp_path / "fleet").mkdir()
+    endpoints, key = tmp_path / "fleet" / "endpoints", tmp_path / "fleet" / "api-key"
+    endpoints.write_text("".join(s.url + "\n" for s in servers))
+    key.write_text("secret\n")
+    return endpoints, key
+
+
+@pytest.mark.live
+def test_screening_against_model_servers(tmp_path):
+    """The vLLM path, with two fake servers: Flowgentic's transports with the demo's settings, the
+    servers' counters sampled over the campaign, and the tokens checked against them."""
+    from fake_vllm import FakeVllm
+
+    from autonmi.apps.screening.stub import ScreeningStub
+    from rascal.config import Benchmark
+
+    bench = Benchmark(agents=30, lookup_calls=0)
+    with FakeVllm(ScreeningStub(bench), key="secret") as a, FakeVllm(ScreeningStub(bench), key="secret") as b:
+        endpoints, key = _fleet(tmp_path, (a, b))
+        rc = _run(
+            "screening", "--agents", "30", "--populations", "2", "--workers", "4", "--lookup-calls", "0",
+            "--sim-median", "0.01", "--no-burn", "--stagger-interval", "0.01", "--model", "openai",
+            "--endpoints-file", str(endpoints), "--api-key-file", str(key), "--vllm-interval", "0.2",
+            "--run-dir", str(tmp_path / "run"),
+        )  # fmt: skip
+        served = a.counts["request_success_total"] + b.counts["request_success_total"]
+        sent = a.requests[0] if a.requests else {}
+        both = bool(a.requests) and bool(b.requests)
+    summary = _summary(tmp_path / "run")
+    checks = _checks(summary)
+    assert rc == 0 and summary["exit_hint"] == 0, summary["checks"]
+    assert checks["tokens_match_the_servers"]["ok"], checks["tokens_match_the_servers"]
+    assert summary["model_servers"]["requests"] == served == summary["model_calls"]
+    assert both  # both replicas served
+    assert sent["temperature"] == 0 and sent["max_tokens"] == 512
+    assert sent["chat_template_kwargs"] == {"enable_thinking": False}
+    assert "secret" not in (tmp_path / "run" / "campaign.json").read_text()
+
+
+@pytest.mark.dragon
+@pytest.mark.skipif(
+    not os.environ.get("AUTONMI_DRAGON_TEST"),
+    reason="needs Dragon on a node: set AUTONMI_DRAGON_TEST=1 (outside `dragon`: the test starts its own runtime)",
+)
+def test_screening_under_dragon(tmp_path):
+    """Under Dragon, as the demo runs: RaDEX, the tool services as Dragon processes, and each
+    population a Dragon process of its own, started by AsyncFlow on RHAPSODY's native backend; the
+    model calls to two fake servers, from the populations' processes."""
+    from fake_vllm import FakeVllm
+
+    from autonmi.apps.screening.stub import ScreeningStub
+    from rascal.config import Benchmark
+
+    agents = int(os.environ.get("AUTONMI_DRAGON_AGENTS", "100"))
+    bench = Benchmark(agents=agents)
+    with FakeVllm(ScreeningStub(bench), key="secret") as a, FakeVllm(ScreeningStub(bench), key="secret") as b:
+        endpoints, key = _fleet(tmp_path, (a, b))
+        run = tmp_path / "run"
+        cmd = [
+            sys.executable, "-m", "dragon", "-s", str(EXAMPLES / "screening" / "miniapp.py"),
+            "--runtime", "dragon", "--agents", str(agents), "--populations", "2", "--workers", "4",
+            "--sim-median", "0.05", "--no-burn", "--stagger-interval", "0.01", "--model", "openai",
+            "--endpoints-file", str(endpoints), "--api-key-file", str(key), "--vllm-interval", "0.5",
+            "--run-dir", str(run),
+        ]  # fmt: skip
+        proc = subprocess.run(cmd, check=False, timeout=900)
+    summary = _summary(run)  # `dragon` can exit 0 when its head process failed: the summary decides
+    checks = _checks(summary)
+    assert proc.returncode == 0 and summary["exit_hint"] == 0, summary["checks"]
+    assert checks["tokens_match_the_servers"]["ok"] and checks["chat_spans_match_the_requests"]["ok"]
+    assert sorted(p.parent.name for p in (run / "otel").glob("p*/metrics.jsonl")) == ["p000", "p001"]
+    assert len({json.loads(p.read_text())["index"] for p in run.glob("populations/p*/population.json")}) == 2
 
 
 @pytest.mark.skipif(bool(_missing("fusion_miniapp")), reason="needs fusion_miniapp")
