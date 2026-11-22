@@ -331,7 +331,9 @@ Flowgentic's loop, or a scripted agent whose code chooses each step.
 - Scripted agents (`autonmi.scripted`): the application's code chooses each step, and the model is one
   of its services. A step may be a coroutine that calls the model through the fleet (`ask`), and a
   `SimulateAll` submits several simulations at once and waits for all of them: a fan-out with a
-  barrier, suspended until the last one ends.
+  barrier, suspended until the last one ends. A simulation that fails fails its agent, unless the
+  agent asks to read failures as values (`ScriptedAgent(task_errors="value")`: a `TaskFailed` in the
+  task's place).
 - The fusion mini-app's layer for AUTONMI belongs in fusion's own repository (mattebaughman/fusion_miniapp,
   proposed as `fusion_miniapp/layer_autonmi.py`, beside its LangGraph and Academy layers): its campaigns
   are scripted agents, and their results equal the other two layers'.
@@ -346,9 +348,10 @@ Flowgentic's loop, or a scripted agent whose code chooses each step.
   scale by default: a tenth of the agents' spans, no exemplars, metrics every 10 s. A parity run keeps
   every span (`Telemetry.every_span()`, or the example's `--span-ratio 1`), and the export's check then
   compares each fleet's `chat` spans with its calls.
-- An application's rows carry `agent_id`, `finished` and `simulations`, the tasks its agent's task
-  tools completed (an agent that failed included); AUTONMI adds the agent's end and its model calls
-  (`AgentDefinition.rows`).
+- An application's rows carry `agent_id` and `finished`, and may carry `simulations`, its own count of
+  its agent's completed tasks. AUTONMI adds the agent's end, its model calls, and its tasks by how they
+  ended (`tasks_ok`, `tasks_failed`, `tasks_cancelled`, `tasks_refused`). The contract between an
+  application and AUTONMI is in `autonmi.agent`'s docstring.
 - The populations run as one. When one fails, or the run outlasts `CampaignConfig.timeout_s`, the
   campaign cancels the others, waits for them, records why (`RUN/app/failure.json`, and the check
   `every_population_ran` in the run's report) and raises; the services stop only after.
@@ -393,10 +396,14 @@ thinking off), the demo's admission caps (`--cap-tokens`, `--cap-requests`), and
 |---|---|
 | `telemetry_complete` | every part (the mini-app's engine, each population's) and component (Flowgentic's export, the rows, the servers' counters) complete |
 | `telemetry_complete`, for Flowgentic's export | also Flowgentic's own check (`Export.check`): every process's metrics, no file cut short, and each fleet's `chat` spans against its calls (with sampled spans, never more spans than calls) |
-| `simulation_tasks_match_the_application` | per population, the tasks its engine completed (it runs only its agents' task tools) and the simulations its agents counted |
+| `simulation_tasks_match_the_application` | per population, the tasks its engine completed and failed (it runs only its agents' task tools) against those recorded for its agents; and the application's own `simulations`, where it gives them, agent by agent |
 | `fleet_calls_match_the_rows` | the fleets' successful calls in Flowgentic's metrics and the model calls in the agents' rows: a call sent again after an outage counts once |
 | `tokens_match_the_servers` | with `--model openai`: the prompt and generated tokens and the successful calls the fleets counted, against the servers' own counters (`Export.check_servers`) |
 | the application's | for the screening benchmark: every agent verifies, the model calls are as scripted, the tensors go to the store and back |
+
+The rows' verifier also counts the agents by how they ended (finished, done without a result, failed,
+cancelled) into the run's report and `summary.json`; whether that fails the run is the application's
+checks' call.
 
 ### Checking an application: the conformance kit
 
@@ -429,9 +436,11 @@ Each step runs in a process of its own that imports the factory by its name, as 
 Each run's directory is then checked: one row per agent with `agent_id` and `finished`, and no field
 AUTONMI adds set by the application; under the stub, every agent ends `done` and `finished`;
 `simulations` equal to the agent's completed tasks; each population's engine ran exactly its agents'
-tasks; Flowgentic's export complete (`flowgentic.telemetry`), its successful calls equal to the rows';
+tasks, and the rows' task counts equal the kit's own records; two completed tasks run again with the
+same arguments (a task must be safe to run again); Flowgentic's export complete (`flowgentic.telemetry`), its successful calls equal to the rows';
 no agent in flight at the end; the run's `MiniApp` report complete, with a part per population, and
-workflow-mini-apps' offline verifier agreeing; the application's checks and AUTONMI's; after
+workflow-mini-apps' offline verifier agreeing; the report counting the agents by how they ended; the
+application's checks and AUTONMI's; after
 suspensions, nothing left in the store; and each agent's end and result (with the `stable` fields) the
 same in every run. A failure says what was found, which clause of the contract it checks, and who
 fixes it: the application, the framework, or either.
