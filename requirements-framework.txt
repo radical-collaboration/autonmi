@@ -19,4 +19,4 @@ cloudpickle>=3
 # clone, whose tests/equivalence/contract_check.py checks the examples' shape:
 #   git clone https://github.com/radical-cybertools/workflow-mini-apps ../workflow-mini-apps
 #   git -C ../workflow-mini-apps checkout d8056266d23b112b96b91ff42c48622f0b45f6ad
-#   pip install -r requirements-framework.txt -e ../workflow-mini-apps -e '.[test,framework]'
+#   pip install -r requirements-framework.txt -e ../workflow-mini-apps -e '.[test,framework]'   # no LangGraph

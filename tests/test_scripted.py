@@ -172,7 +172,7 @@ class Toy:
 
 def _run(tmp_path, asks: bool, suspend, executor: str | None = None, max_live: int | None = None, toy=None):
     from autonmi.population import PopulationConfig, run_population
-    from rascal.store import forget_store, open_store
+    from autonmi.store import forget_store, open_store
 
     toy = toy or Toy(12, asks, suspend)
     cfg = PopulationConfig(workers=4, stagger_interval_s=0.0, executor=executor, max_live=max_live)
@@ -331,3 +331,24 @@ def test_a_campaign_past_its_time_is_cancelled(tmp_path):
     failure = json.loads((tmp_path / "run" / "app" / "failure.json").read_text())
     assert failure["timed_out"] == ["p000", "p001"] and not failure["failed"]
     assert (tmp_path / "run" / "campaign-stacks.txt").stat().st_size > 0
+
+
+# --- the framework alone ---------------------------------------------------------------------------
+
+
+def test_the_framework_imports_neither_the_demo_nor_langgraph():
+    """Every framework module loads without `rascal` (the demo) and without LangGraph or LangChain."""
+    import subprocess
+    import sys
+
+    code = (
+        "import sys\n"
+        "import autonmi, autonmi.agent, autonmi.assemble, autonmi.campaign, autonmi.models, autonmi.population\n"
+        "import autonmi.runtime, autonmi.scripted, autonmi.store, autonmi.telemetry, autonmi.toolservice, autonmi.vllm\n"
+        "from autonmi import Campaign, CampaignConfig\n"
+        "bad = ('rascal', 'langgraph', 'langchain', 'langchain_core', 'langchain_openai')\n"
+        "print(sorted({m.split('.')[0] for m in sys.modules} & set(bad)))\n"
+    )
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=False)
+    assert out.returncode == 0, out.stderr[-2000:]
+    assert out.stdout.strip() == "[]"
