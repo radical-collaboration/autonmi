@@ -4,7 +4,8 @@
 A simulation's worker killed with SIGKILL fails the tasks it was running; the population counts them
 as lost, runs them again (`PopulationConfig.retries`), and goes on. Locally that needs the framework's
 pools, which replace themselves: a plain `ProcessPoolExecutor` fails every later task too. Simulations
-given GPUs see one each.
+given GPUs see one each, a campaign shares its simulation GPUs among its populations, and simulations on
+CPUs see none.
 """
 
 from __future__ import annotations
@@ -192,7 +193,15 @@ def test_negative_retries_are_refused():
 # --- GPUs ---------------------------------------------------------------------------------------------
 
 
-def test_gpu_pools_give_each_task_one_gpu_and_spread_them():
+def _no_gpu_variables(monkeypatch) -> None:
+    from autonmi.pools import GPU_VARIABLES
+
+    for name in GPU_VARIABLES:
+        monkeypatch.delenv(name, raising=False)
+
+
+def test_gpu_pools_give_each_task_one_gpu_and_spread_them(monkeypatch):
+    _no_gpu_variables(monkeypatch)
     from recovery_toy import simulate
 
     from autonmi.pools import GpuPools, SpawnPool
@@ -229,6 +238,100 @@ def test_a_population_on_gpus_runs_each_simulation_on_one_of_them(tmp_path):
         assert all(s["devices"] == 1 for s in sims)
         assert len({s["uuid"] for s in sims}) == len(gpus)
     assert os.getpid() not in {s["pid"] for s in sims}
+
+
+def test_gpu_ids_are_positions_in_the_jobs_list(monkeypatch):
+    from recovery_toy import simulate
+
+    from autonmi.pools import GpuPools, gpu_env, local_gpus, split_gpus
+
+    _no_gpu_variables(monkeypatch)
+    assert gpu_env(3) == {"CUDA_VISIBLE_DEVICES": "3"} and local_gpus() in ([], list(range(len(local_gpus()))))
+    assert gpu_env("") == {"CUDA_VISIBLE_DEVICES": "", "ROCR_VISIBLE_DEVICES": "", "HIP_VISIBLE_DEVICES": ""}
+    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "4,6")
+    assert gpu_env(1) == {"CUDA_VISIBLE_DEVICES": "6"} and local_gpus() == [0, 1]
+    with pytest.raises(ValueError, match="not one of this job's"):
+        gpu_env(2)
+    pools = GpuPools([0, 1])
+    try:
+        assert {f.result(timeout=60)["gpu"] for f in [pools.submit(simulate, i) for i in range(4)]} == {"4", "6"}
+    finally:
+        pools.shutdown()
+    monkeypatch.setenv("ROCR_VISIBLE_DEVICES", "1,3")  # AMD: only ROCR's, so that HIP numbers from 0
+    assert gpu_env(1) == {"ROCR_VISIBLE_DEVICES": "3"}
+    assert split_gpus([0, 1, 2, 3], 1, 2) == [1, 3] and split_gpus([0, 1], 2, 3) == [0]
+
+
+def test_cpu_simulations_in_worker_processes_see_no_gpu(tmp_path, monkeypatch):
+    """Even when this process sees GPUs, as a job shared with model servers does."""
+    from recovery_toy import Toy
+
+    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "0,1")
+    for executor in ("autonmi.pools:spawn_pool", f"{__name__}:plain_spawn_pool"):
+        result = _population(tmp_path / executor.split(":")[1], Toy(3), workers=2, executor=executor)
+        assert {s["gpu"] for r in result.rows for s in r["result"]["sims"]} == {""}, executor
+
+
+def _campaign(tmp_path, toy, **settings):
+    """The toy as a campaign in this process, with the campaign's settings."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    from radical.asyncflow import WorkflowEngine
+    from rhapsody.backends import ConcurrentExecutionBackend
+
+    from autonmi import Campaign, CampaignConfig
+    from autonmi.population import PopulationConfig
+
+    async def run():
+        flow = await WorkflowEngine.create(
+            backend=await ConcurrentExecutionBackend(ThreadPoolExecutor(2)), work_dir=str(tmp_path)
+        )
+        cfg = CampaignConfig(
+            run_dir=str(tmp_path / "run"),
+            telemetry=None,
+            population=PopulationConfig(workers=2, stagger_interval_s=0.0),
+            **settings,
+        )
+        campaign = Campaign(flow, toy, cfg)
+        try:
+            await campaign.start_services()
+            try:
+                await campaign.run()
+            finally:
+                await campaign.stop_services()
+                await campaign.close()
+        finally:
+            await flow.shutdown()
+        return campaign
+
+    return asyncio.run(run())
+
+
+def _gpus_by_population(campaign) -> list[set]:
+    return [{s["gpu"] for r in p.rows for s in r["result"]["sims"]} for p in campaign.results]
+
+
+def test_a_campaign_shares_its_simulation_gpus_among_its_populations(tmp_path, monkeypatch):
+    from recovery_toy import Toy
+
+    _no_gpu_variables(monkeypatch)
+    campaign = _campaign(tmp_path / "list", Toy(8), populations=2, simulation_gpus=[0, 1, 2])
+    assert _gpus_by_population(campaign) == [{"0", "2"}, {"1"}]
+    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "5,7")  # "all": the job's GPUs, numbered from 0
+    campaign = _campaign(tmp_path / "all", Toy(8), populations=3, simulation_gpus="all")
+    assert _gpus_by_population(campaign) == [{"5"}, {"7"}, {"5"}]
+
+
+def test_a_campaign_refuses_simulation_gpus_it_cannot_read(tmp_path, monkeypatch):
+    from recovery_toy import Toy
+
+    from autonmi import Campaign, CampaignConfig
+
+    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "")
+    for bad, match in (("most", "None, 'all' or a list"), ("all", "no GPU")):
+        campaign = Campaign(None, Toy(2), CampaignConfig(run_dir=str(tmp_path / bad), simulation_gpus=bad))
+        with pytest.raises(ValueError, match=match):
+            campaign._simulation_gpus()
 
 
 def test_a_population_with_gpus_and_an_executor_is_refused(tmp_path):
@@ -278,6 +381,8 @@ def test_under_dragon_a_dead_worker_fails_only_its_task(tmp_path):
     for i in (0, 1, 3, 4, 5):
         assert rows[f"a{i}"]["status"] == "done" and rows[f"a{i}"]["result"]["total"] == total(i), rows[f"a{i}"]
     assert report["stats"]["lost_tasks"] == 1 and list(report["stats"]["lost_tasks_by_agent"]) == ["a2"]
+    sims = [s for r in report["rows"] if r["result"] for s in r["result"]["sims"]]
+    assert {s["gpu"] for s in sims} == {""}  # Dragon's CPU workers see the job's GPUs; the task hides them
 
 
 @pytest.mark.dragon

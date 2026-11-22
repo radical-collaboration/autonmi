@@ -48,6 +48,7 @@ from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
+from autonmi import pools
 from autonmi.agent import AgentDefinition, Check
 from autonmi.population import PopulationConfig, PopulationResult, run_population
 from autonmi.telemetry import Telemetry
@@ -76,6 +77,10 @@ class CampaignConfig:
     # the store under Dragon: RaDEX's managers, and each one's memory (at most 2 GiB)
     store_managers: int = 4
     store_manager_gib: float = 2.0
+    # the GPUs of the node the simulations run on, as the job numbers them, shared among the
+    # populations (autonmi.pools.split_gpus): None, CPUs; "all", every GPU of the job, when the model
+    # servers run in a job of their own; or a list, the GPUs the model servers leave in this job
+    simulation_gpus: list[int] | str | None = None
 
 
 class Campaign:
@@ -238,16 +243,37 @@ class Campaign:
             parts.append(specs[first : first + count])
             first += count
         pcfg = replace(self.config.population, share=1.0 / n)
+        gpus = self._simulation_gpus()
+        pcfgs = [pcfg if gpus is None else replace(pcfg, gpus=pools.split_gpus(gpus, i, n)) for i in range(n)]
         refs = [self.app.part(f"p{i:03d}") for i in range(n)] if self.app is not None else [None] * n
         if self.config.runtime == "dragon":
-            results = await self._run_in_processes(parts, pcfg, refs)
+            results = await self._run_in_processes(parts, pcfgs, refs)
         else:
-            results = await self._run_in_blocks(parts, pcfg, refs)
+            results = await self._run_in_blocks(parts, pcfgs, refs)
         self.results = sorted(results, key=lambda r: r.index)
         from autonmi.telemetry import flush
 
         flush()  # every agent has ended: the OpenTelemetry export now holds the run's final counts
         return self.results
+
+    def _simulation_gpus(self) -> list[int] | None:
+        """`simulation_gpus` as a list of the job's GPUs on this node, or None for CPUs."""
+        want = self.config.simulation_gpus
+        if want is None:
+            return None
+        if self.config.population.gpus is not None:
+            raise ValueError("give simulation_gpus or population.gpus, not both")
+        if want == "all":
+            if self.config.runtime == "dragon":
+                found = pools.dragon_gpus(pools.dragon_host())
+            else:
+                found = pools.local_gpus()
+            if not found:
+                raise ValueError("simulation_gpus='all', but this job has no GPU that can be found here")
+            return found
+        if isinstance(want, str) or not want:
+            raise ValueError(f"simulation_gpus is {want!r}: None, 'all' or a list of GPU ids")
+        return [int(g) for g in want]
 
     async def _all_or_none(self, runs: list) -> list:
         """Every population's run to its end. When one fails, or `timeout_s` passes, cancel the
@@ -291,7 +317,7 @@ class Campaign:
             raise RuntimeError(f"population p{i:03d} failed: {type(exc).__name__}: {exc}") from exc
         raise TimeoutError(f"the populations ran past timeout_s={self.config.timeout_s}: {unfinished} cancelled")
 
-    async def _run_in_blocks(self, parts, pcfg, refs) -> list[PopulationResult]:
+    async def _run_in_blocks(self, parts, pcfgs, refs) -> list[PopulationResult]:
         results: list[PopulationResult] = []
 
         @self.flow.block
@@ -305,7 +331,7 @@ class Campaign:
                     index,
                     parts[index],
                     self.run_dir,
-                    pcfg,
+                    pcfgs[index],
                     self.store,
                     self._store_spec,
                     client,
@@ -320,11 +346,12 @@ class Campaign:
         await self._all_or_none([population(i) for i in range(len(parts))])
         return results
 
-    async def _run_in_processes(self, parts, pcfg, refs) -> list[PopulationResult]:
+    async def _run_in_processes(self, parts, pcfgs, refs) -> list[PopulationResult]:
         """Each population as a function task that RHAPSODY's native backend starts as a Dragon
         process of its own. Only plain values cross: the definition, the agents' specs, the
         population's settings, the store's spec, the tool service's queues and the part's ref."""
         definition, run_dir, store_spec = self.definition, str(self.run_dir), self._store_spec
+        pcfg = pcfgs[0]
         if pcfg.executor is not None or pcfg.reuse_event_loop:
             log.warning(
                 "under Dragon a population's simulations run on RHAPSODY's native backend: "
@@ -332,11 +359,12 @@ class Campaign:
                 pcfg.executor,
                 pcfg.reuse_event_loop,
             )
-        pcfg = replace(pcfg, backend="dragon", otel=self.config.telemetry)
+        pcfgs = [replace(c, backend="dragon", otel=self.config.telemetry) for c in pcfgs]
 
         @self.flow.function_task
         async def population(index, specs, service, ref, task_description={"process_template": {}}):  # noqa: B006
-            return await run_population(definition, index, specs, run_dir, pcfg, None, store_spec, service, part=ref)
+            cfg = pcfgs[index]
+            return await run_population(definition, index, specs, run_dir, cfg, None, store_spec, service, part=ref)
 
         return await self._all_or_none(
             [population(i, parts[i], self._service_of(i), refs[i]) for i in range(len(parts))]
