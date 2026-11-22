@@ -20,7 +20,7 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from flowgentic import _agents  # current_agent(): the agent an inline tool runs for (no public accessor yet)
+from flowgentic.host import current_agent  # the agent an inline tool runs for
 from flowgentic.tools import TaskRecord, mcp_tool, task_tool
 from pydantic import BaseModel, Field
 
@@ -135,7 +135,7 @@ class Screening:
 
         async def analyze(result_key: str) -> str:
             """Analyze a simulation's result: its score, whether it has converged, and the next conditions to try."""
-            cid = _agents.current_agent()
+            cid = current_agent()
             rec = records[cid]
             written = {s[2] for s in rec.sims}
             try:
@@ -176,7 +176,7 @@ class Screening:
 
         async def report(temperature: float, doping: float, score: float) -> str:
             """Report the final answer: the best synthesis temperature, dopant fraction and score found."""
-            cid = _agents.current_agent()
+            cid = current_agent()
             rec = records[cid]
             c = candidates[cid]
             value = {

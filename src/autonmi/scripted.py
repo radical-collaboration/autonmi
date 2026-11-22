@@ -22,8 +22,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any
 
-from flowgentic import _agents
-from flowgentic.host import AgentState, Finished, Suspended
+from flowgentic.host import AgentState, Finished, Suspended, activity, wait
 
 
 @dataclass(frozen=True)
@@ -145,11 +144,11 @@ class ScriptRunner:
                     )
                     self.suspensions += 1
                     return Suspended(((call_id, self.runtime.key(agent_id, call_id, scope)),))
-                with _agents.activity(AgentState.TOOL_WAIT):
-                    await _agents.wait((job,))
+                with activity(AgentState.TOOL_WAIT):
+                    await wait((job,))
                 event = self._value(job)
             elif isinstance(action, Lookup):
-                with _agents.activity(AgentState.TOOL_CALL):
+                with activity(AgentState.TOOL_CALL):
                     event = await a.lookup(agent_id, action.what)
                 self.lookups += 1
             elif isinstance(action, Remember):

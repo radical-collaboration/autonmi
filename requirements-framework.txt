@@ -5,8 +5,9 @@ mcp==2.3.0
 mcp-types==2.3.0
 # RHAPSODY at rhapsody#121's head, as the demo's, with its telemetry (the engines' checkpoints)
 rhapsody-py[telemetry] @ git+https://github.com/radical-cybertools/rhapsody@2523ead4a182987b7094b4c6584b57f80d7de6fc
-# Flowgentic main with #153 (its loop) and #154 (task tools on AsyncFlow): 0.6.0's candidate
-flowgentic[rhapsody,mcp] @ git+https://github.com/stride-research/flowgentic@e3bc29ccfc622d00ff1db2e376d4524f97f3c177
+# Flowgentic main with #153 (its loop), #154 (task tools on AsyncFlow) and #156 (the runner API: current_agent,
+# activity, wait, per-call model arguments): 0.6.0's candidate
+flowgentic[rhapsody,mcp] @ git+https://github.com/stride-research/flowgentic@4979bbc82c4f825eb2c3d7f0da48cf881c4ca123
 # AsyncFlow main with radical.asyncflow#139 (the joinable shutdown)
 radical.asyncflow @ git+https://github.com/radical-cybertools/radical.asyncflow@612fc25d1ebbcc62ec9f49f1ccfe18405740a196
 opentelemetry-sdk>=1.30
