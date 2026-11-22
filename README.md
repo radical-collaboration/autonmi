@@ -389,19 +389,24 @@ thinking off), the demo's admission caps (`--cap-tokens`, `--cap-requests`), and
 
 ### GPUs, and workers that die
 
-- **Simulations on GPUs.** `PopulationConfig.gpus` lists the GPUs a population's simulations run on, as
-  the job numbers them, one GPU per simulation; `gpu_slots` is how many run at once on each.
+- **Simulations on GPUs.** `CampaignConfig.simulation_gpus` names the GPUs of the node the simulations
+  run on: None for CPUs; `"all"`, every GPU of the job, when the model servers run in a job of their own;
+  or a list, the GPUs the model servers leave when they share the job. Ids are the job's: positions in
+  its `CUDA_VISIBLE_DEVICES` (or `ROCR_VISIBLE_DEVICES`), from 0, as Dragon lists them. The campaign
+  shares them among its populations (`autonmi.pools.split_gpus`): each population gets every P-th GPU,
+  or, with more populations than GPUs, one GPU that others share. `PopulationConfig.gpu_slots` is how
+  many simulations run at once on each GPU.
   - Locally they run on `autonmi.pools.GpuPools`: a pool of spawned processes per GPU, whose workers see
-    only their GPU (`CUDA_VISIBLE_DEVICES`, and AMD's variables), and each simulation goes to the GPU with
-    the fewest in flight.
-  - Under Dragon a population takes one GPU of its node for now. Its task tools are pinned to it
-    (`autonmi.pools.pinned`: a Dragon `Policy` with `gpu_affinity`), so RHAPSODY's native backend runs
-    them on pool workers it starts for that GPU, which see only it. Set `workers=0` when every
-    simulation is on a GPU, so that no CPU workers start. Dragon must list the GPU (`Node.gpus`); where
-    it finds none, it needs the CUDA runtime's unversioned `libcudart.so` on `LD_LIBRARY_PATH`.
-  - Keep the model servers' GPUs out of `gpus`. In a job of its own a model server's GPUs are not the
-    campaign's anyway; in one job with the campaign, name only the others. CPU simulations still see
-    every GPU of the job, under Dragon too.
+    only their GPU, and each simulation goes to the GPU with the fewest in flight.
+  - Under Dragon each population's task tools are pinned to its GPU on its node (`autonmi.pools.pinned`:
+    a Dragon `Policy` with `gpu_affinity`), so RHAPSODY's native backend runs them on pool workers it
+    starts for that GPU, which see only it. A population takes one GPU for now. Set `workers=0` when
+    every simulation is on a GPU, so that no CPU workers start. Dragon must list the GPU (`Node.gpus`);
+    where it finds none, it needs the CUDA runtime's unversioned `libcudart.so` on `LD_LIBRARY_PATH`.
+  - Simulations on CPUs see no GPU when they run in processes of their own (under Dragon, and on a
+    process pool): each task empties the GPU variables in its worker first (`autonmi.pools.without_gpus`),
+    as Dragon gives its CPU workers every GPU of the job. On a thread pool they run in the agents'
+    process, which the framework leaves as it is.
 - **A worker that dies** (killed for memory, a crash in native code) fails the simulations it was
   running; the population counts them (`lost_tasks` in `population.json`), and its agents fail with
   the error (`autonmi.pools.lost` tells it from a simulation's own).

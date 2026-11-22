@@ -15,11 +15,17 @@ Under Dragon, RHAPSODY's native backend fails only a dead worker's task and repl
 that host and GPU, and that sees only that GPU.
 
 `lost` tells a task that failed because its worker died from one that failed in its own code.
+
+GPU ids are the job's: positions in the list of GPUs it sees (`CUDA_VISIBLE_DEVICES`, or
+`ROCR_VISIBLE_DEVICES` on AMD), from 0, as Dragon lists them. CPU simulations see no GPU:
+`without_gpus` empties the variables in the worker that runs them, before the simulation starts.
 """
 
 from __future__ import annotations
 
 import dataclasses
+import functools
+import inspect
 import multiprocessing
 import os
 import threading
@@ -27,7 +33,8 @@ from concurrent.futures import Future, ProcessPoolExecutor
 from concurrent.futures.process import BrokenProcessPool
 from typing import Any
 
-# The variables that choose the GPUs a process sees: NVIDIA's, then AMD's.
+# The variables that choose the GPUs a process sees: NVIDIA's, then AMD's (HIP also reads
+# CUDA_VISIBLE_DEVICES, as an index into what ROCR_VISIBLE_DEVICES leaves).
 GPU_VARIABLES = ("CUDA_VISIBLE_DEVICES", "ROCR_VISIBLE_DEVICES", "HIP_VISIBLE_DEVICES")
 
 # How RHAPSODY's native backend (rhapsody#121) words a pool task whose worker died: "Dragon worker
@@ -66,36 +73,124 @@ def lost(error: BaseException | str | None) -> bool:
 # --- local pools ------------------------------------------------------------------------------------
 
 
-def _see(gpu: str) -> None:
+def _see(env: dict) -> None:
     """A worker's initializer: the GPUs it may see, set before anything in it can start CUDA."""
-    for name in GPU_VARIABLES:
-        os.environ[name] = gpu
+    os.environ.update(env)
+
+
+def _visible(name: str) -> list[str] | None:
+    """The entries of this process's GPU variable `name`; None when it is not set."""
+    value = os.environ.get(name)
+    if value is None:
+        return None
+    return [v.strip() for v in value.split(",") if v.strip()]
+
+
+def gpu_env(gpu: int | str) -> dict:
+    """The variables that make a process see only the job's GPU `gpu`, or none with `""`.
+
+    Pinning sets one variable: `ROCR_VISIBLE_DEVICES` when this process has it (AMD; HIP then numbers
+    what is left from 0), else `CUDA_VISIBLE_DEVICES`, to the entry of this process's list at position
+    `gpu`, or to `gpu` itself when the variable is not set."""
+    if gpu == "":
+        return dict.fromkeys(GPU_VARIABLES, "")
+    gpu = int(gpu)
+    name = "ROCR_VISIBLE_DEVICES" if _visible("ROCR_VISIBLE_DEVICES") else "CUDA_VISIBLE_DEVICES"
+    listed = _visible(name)
+    if listed is None:
+        return {name: str(gpu)}
+    if not 0 <= gpu < len(listed):
+        raise ValueError(f"GPU {gpu} is not one of this job's: {name}={','.join(listed)}")
+    return {name: listed[gpu]}
+
+
+def local_gpus() -> list[int]:
+    """The job's GPUs on this machine, for `simulation_gpus="all"` without Dragon: the entries of
+    `ROCR_VISIBLE_DEVICES` or `CUDA_VISIBLE_DEVICES`, else what PyTorch counts, if it is here."""
+    for name in ("ROCR_VISIBLE_DEVICES", "CUDA_VISIBLE_DEVICES"):
+        listed = _visible(name)
+        if listed is not None:
+            return list(range(len(listed)))
+    try:
+        import torch
+    except ImportError:
+        return []
+    return list(range(torch.cuda.device_count())) if torch.cuda.is_available() else []
+
+
+def split_gpus(gpus: list[int], index: int, populations: int) -> list[int]:
+    """Population `index`'s share of a node's simulation GPUs: every `populations`-th GPU when
+    there are at least as many GPUs as populations, else one GPU, shared with other populations."""
+    if not gpus:
+        raise ValueError("no simulation GPUs to share")
+    if populations <= len(gpus):
+        return list(gpus[index::populations])
+    return [gpus[index % len(gpus)]]
+
+
+def without_gpus(agent: Any) -> Any:
+    """A population's agent (a `ScriptedAgent` or a `ToolAgent`) whose task tools run with no GPU
+    visible: each task empties the GPU variables in the worker that runs it, before the simulation
+    starts, so that a simulation meant for CPUs cannot reach the model servers' GPUs. For workers
+    that are processes of their own: in a thread it would change the agents' process."""
+    from autonmi.scripted import ScriptedAgent
+
+    if isinstance(agent, ScriptedAgent):
+        return dataclasses.replace(agent, simulate=_hidden(agent.simulate))
+    return dataclasses.replace(agent, tools=[_hidden(t) if is_task_tool(t) else t for t in agent.tools])
+
+
+def _hidden(tool: Any) -> Any:
+    fn = tool.fn
+    if inspect.iscoroutinefunction(fn):
+
+        @functools.wraps(fn)
+        async def run(*args, **kwargs):
+            import os
+
+            for name in ("CUDA_VISIBLE_DEVICES", "ROCR_VISIBLE_DEVICES", "HIP_VISIBLE_DEVICES"):
+                os.environ[name] = ""
+            return await fn(*args, **kwargs)
+
+    else:
+
+        @functools.wraps(fn)
+        def run(*args, **kwargs):
+            import os
+
+            for name in ("CUDA_VISIBLE_DEVICES", "ROCR_VISIBLE_DEVICES", "HIP_VISIBLE_DEVICES"):
+                os.environ[name] = ""
+            return fn(*args, **kwargs)
+
+    return dataclasses.replace(tool, fn=run)
 
 
 class SpawnPool(ProcessPoolExecutor):
     """A pool of `workers` spawned processes that replaces itself when a worker dies.
 
     The tasks in flight in the broken pool fail with `BrokenProcessPool` (`lost` says so); the next
-    task starts a new pool. `gpu`: the GPU id each worker sees, `""` for none, or None to leave the
-    variables as the parent has them. `replaced`: how many times the pool was replaced."""
+    task starts a new pool. `gpu`: the job's GPU each worker sees (`gpu_env`), `""` for none (the
+    default), or None to leave the variables as they are. `replaced`: how many times the pool was
+    replaced."""
 
-    def __init__(self, workers: int, gpu: int | str | None = None) -> None:
+    def __init__(self, workers: int, gpu: int | str | None = "") -> None:
         if workers < 1:
             raise ValueError("a SpawnPool needs at least one worker")
         context = multiprocessing.get_context("spawn")
         # The executor RHAPSODY sees: it never starts a process (see the module's docstring).
         super().__init__(max_workers=workers, mp_context=context)
         self.workers = workers
-        self.gpu = None if gpu is None else str(gpu)
+        self.gpu = gpu
+        self._env = None if gpu is None else gpu_env(gpu)  # read here, in the parent
         self.replaced = 0
         self._context = context
         self._lock = threading.Lock()
         self._pool = self._new()
 
     def _new(self) -> ProcessPoolExecutor:
-        if self.gpu is None:
+        if self._env is None:
             return ProcessPoolExecutor(self.workers, mp_context=self._context)
-        return ProcessPoolExecutor(self.workers, mp_context=self._context, initializer=_see, initargs=(self.gpu,))
+        return ProcessPoolExecutor(self.workers, mp_context=self._context, initializer=_see, initargs=(self._env,))
 
     def submit(self, fn, /, *args, **kwargs) -> Future:
         with self._lock:
@@ -151,7 +246,8 @@ class GpuPools(ProcessPoolExecutor):
 
 
 def spawn_pool(workers: int) -> SpawnPool:
-    """An executor factory for `PopulationConfig.executor` ("autonmi.pools:spawn_pool")."""
+    """An executor factory for `PopulationConfig.executor` ("autonmi.pools:spawn_pool"): workers
+    that see no GPU."""
     return SpawnPool(workers)
 
 

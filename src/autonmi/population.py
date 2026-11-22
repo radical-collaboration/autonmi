@@ -22,7 +22,7 @@ from __future__ import annotations
 import contextlib
 import json
 import time
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -146,6 +146,8 @@ async def run_population(
             agent = definition.build(pop)
             if cfg.gpus and cfg.backend == "dragon":
                 agent = pools.on_dragon_gpu(agent, cfg.gpus)
+            elif not cfg.gpus and (cfg.backend == "dragon" or isinstance(engine.executor, ProcessPoolExecutor)):
+                agent = pools.without_gpus(agent)  # CPU simulations in processes of their own see no GPU
             runtime = ToolRuntime(service=service, engine=engine.flow, telemetry=engine.telemetry, order=agent.order)
             lost_tasks: dict[str, int] = {}  # agent -> its tasks whose worker died
 
