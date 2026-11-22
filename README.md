@@ -387,6 +387,32 @@ thinking off), the demo's admission caps (`--cap-tokens`, `--cap-requests`), and
 `autonmi.models`). The mini-app samples the servers' counters over the campaign (the demo's
 `VllmSampler`) into `RUN/vllm/vllm.json`, and the run's checks compare them with Flowgentic's records.
 
+### GPUs, and workers that die
+
+- **Simulations on GPUs.** `PopulationConfig.gpus` lists the GPUs a population's simulations run on, as
+  the job numbers them, one GPU per simulation; `gpu_slots` is how many run at once on each.
+  - Locally they run on `autonmi.pools.GpuPools`: a pool of spawned processes per GPU, whose workers see
+    only their GPU (`CUDA_VISIBLE_DEVICES`, and AMD's variables), and each simulation goes to the GPU with
+    the fewest in flight.
+  - Under Dragon a population takes one GPU of its node for now. Its task tools are pinned to it
+    (`autonmi.pools.pinned`: a Dragon `Policy` with `gpu_affinity`), so RHAPSODY's native backend runs
+    them on pool workers it starts for that GPU, which see only it. Set `workers=0` when every
+    simulation is on a GPU, so that no CPU workers start. Dragon must list the GPU (`Node.gpus`); where
+    it finds none, it needs the CUDA runtime's unversioned `libcudart.so` on `LD_LIBRARY_PATH`.
+  - Keep the model servers' GPUs out of `gpus`. In a job of its own a model server's GPUs are not the
+    campaign's anyway; in one job with the campaign, name only the others. CPU simulations still see
+    every GPU of the job, under Dragon too.
+- **A worker that dies** (killed for memory, a crash in native code) fails the simulations it was
+  running; the population counts them (`lost_tasks` in `population.json`), and its agents fail with
+  the error (`autonmi.pools.lost` tells it from a simulation's own).
+  - Under Dragon, RHAPSODY's native backend fails only the dead worker's task, and replaces the worker.
+  - Locally, a plain `ProcessPoolExecutor` breaks for good: every task in flight fails, and so does every
+    later one. The framework's pools replace themselves: `autonmi.pools.GpuPools`, and
+    `PopulationConfig.executor="autonmi.pools:spawn_pool"` for simulations on CPUs (`pool_replaced` counts
+    the replacements).
+  - Rerunning a lost simulation is not built yet. Every simulation must be safe to run again for the
+    same call.
+
 ### The run's checks
 
 | Check | What it compares |
@@ -411,18 +437,21 @@ separate environments.
 
 ### Tests
 
-`tests/test_autonmi.py`, `tests/test_autonmi_units.py` and `tests/test_scripted.py`, in CI's `framework`
-job; they skip without the framework's dependencies, as in the `unit` job. `tests/test_scripted.py` runs a
+`tests/test_autonmi.py`, `tests/test_autonmi_units.py`, `tests/test_scripted.py` and `tests/test_recovery.py`,
+in CI's `framework` job; they skip without the framework's dependencies, as in the `unit` job. `tests/test_scripted.py` runs a
 toy scripted application through a population: the fan-out, steps that call the model, suspension, the
 cap on live agents, simulations on spawned processes, the runner's refusals, and a campaign whose
 populations fail or run out of time. The others run the example, the demo's tool path (4 MCP servers, a
 tool service per population), the vLLM path against two fake servers (`tests/fake_vllm.py`: the
 screening stub behind OpenAI's chat API, with vLLM's `/health` and counters), a model outage the fleet
-waits out, and workflow-mini-apps' contract check on the example. The Dragon test starts its own
-runtime, so run it on a node with Dragon, outside `dragon`:
+waits out, and workflow-mini-apps' contract check on the example. `tests/test_recovery.py` kills a
+simulation's worker, and runs simulations on GPUs (this machine's, or made-up ids when CUDA sees none),
+with a toy application (`tests/recovery_toy.py`). The Dragon tests start their own runtime, so run them
+on a node with Dragon, outside `dragon`; `AUTONMI_DRAGON_GPU=<id>` adds the GPU test, on a GPU Dragon
+lists:
 
 ```bash
-AUTONMI_DRAGON_TEST=1 python -m pytest -m dragon tests/test_autonmi.py
+AUTONMI_DRAGON_TEST=1 python -m pytest -m dragon tests/test_autonmi.py tests/test_recovery.py
 ```
 
 `AUTONMI_STACKS=<s>` writes every thread's stack every s seconds: in the mini-app's process

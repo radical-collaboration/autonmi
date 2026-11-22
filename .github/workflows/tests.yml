@@ -44,4 +44,4 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements-framework.txt -e ../workflow-mini-apps -e '.[test,framework]'
       - name: Test
-        run: pytest -q tests/test_autonmi.py tests/test_autonmi_units.py tests/test_scripted.py -rs
+        run: pytest -q tests/test_autonmi.py tests/test_autonmi_units.py tests/test_scripted.py tests/test_recovery.py -rs

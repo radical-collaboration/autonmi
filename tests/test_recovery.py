@@ -1,0 +1,246 @@
+"""Where simulations run, and what a dead worker costs (`autonmi.pools`), with the toy application in
+`recovery_toy.py`: locally, and under Dragon on a node, by hand.
+
+A simulation's worker killed with SIGKILL fails the tasks it was running; the population counts them
+as lost, and goes on. Locally that needs the framework's pools, which replace themselves: a plain
+`ProcessPoolExecutor` fails every later task too. Simulations given GPUs see one each.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import importlib.util
+import json
+import multiprocessing
+import os
+import subprocess
+import sys
+from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures.process import BrokenProcessPool
+from pathlib import Path
+
+import pytest
+
+HERE = Path(__file__).parent
+
+
+def _missing(*modules: str) -> list[str]:
+    out = []
+    for m in modules:
+        try:
+            if importlib.util.find_spec(m) is None:
+                out.append(m)
+        except ModuleNotFoundError:
+            out.append(m)
+    return out
+
+
+NEEDS = _missing("flowgentic.loop", "wfMiniAPI.api", "radical.asyncflow", "cloudpickle")
+pytestmark = [
+    pytest.mark.skipif(bool(NEEDS), reason=f"needs {NEEDS}"),
+    pytest.mark.skipif(sys.platform == "win32", reason="kills workers with SIGKILL"),
+]
+
+
+def plain_spawn_pool(workers: int) -> ProcessPoolExecutor:
+    """The executor before the framework's pools: a plain pool of spawned processes."""
+    return ProcessPoolExecutor(max_workers=workers, mp_context=multiprocessing.get_context("spawn"))
+
+
+def _cuda_gpus() -> list[int]:
+    """This machine's GPUs, if PyTorch is here and sees any; else none."""
+    if _missing("torch"):
+        return []
+    import torch
+
+    return list(range(torch.cuda.device_count())) if torch.cuda.is_available() else []
+
+
+def _population(tmp_path, toy, **settings):
+    from autonmi.population import PopulationConfig, run_population
+    from rascal.store import forget_store, open_store
+
+    cfg = PopulationConfig(stagger_interval_s=0.0, **settings)
+    spec = f"memory:recovery-{tmp_path.name}"
+    try:
+        return asyncio.run(run_population(toy, 0, list(toy.agents()), tmp_path, cfg, open_store(spec), spec))
+    finally:
+        forget_store(spec)
+
+
+# --- lost workers ------------------------------------------------------------------------------------
+
+
+def test_lost_tells_a_dead_worker_from_the_tasks_own_error():
+    from autonmi.pools import lost
+
+    dragon = RuntimeError("Dragon worker 3 on node1 exited with code -9 while running task.000009")
+    assert lost(dragon)
+    assert lost(RuntimeError("no Dragon worker for ('node1', (1,)): worker 4 could not start"))
+    assert lost(BrokenProcessPool("A process in the process pool was terminated abruptly"))
+    wrapped = RuntimeError("the simulation's task failed")
+    wrapped.__cause__ = dragon
+    assert lost(wrapped)
+    assert lost(f"RuntimeError: {dragon}")  # as Flowgentic's task records keep it
+    assert lost(f"SimulationFailed: the simulation's task failed: RuntimeError: {dragon}")  # as a row does
+    assert lost("BrokenProcessPool: A process in the process pool was terminated abruptly")
+    assert not lost(ValueError("Dragon worker 3 on node1 exited with code -9 while running task.000009"))
+    assert not lost(RuntimeError("the simulation diverged"))
+    assert not lost("ValueError: no double of -1")
+    assert not lost(None)
+
+
+def test_a_spawn_pool_replaces_itself_when_a_worker_dies():
+    from recovery_toy import simulate
+
+    from autonmi.pools import SpawnPool
+
+    pool = SpawnPool(2)
+    try:
+        with pytest.raises(BrokenProcessPool):
+            pool.submit(simulate, 1, True).result(timeout=60)
+        assert pool.submit(simulate, 2).result(timeout=60)["y"] == 4
+        assert pool.replaced == 1
+    finally:
+        pool.shutdown()
+
+
+def test_a_dead_worker_fails_only_the_tasks_it_ran_and_the_population_goes_on(tmp_path):
+    """One agent at a time, so the broken pool held only the killer's tasks."""
+    from recovery_toy import Toy, total
+
+    from autonmi.pools import lost
+
+    result = _population(tmp_path, Toy(6, killer=2), workers=2, max_live=1, executor="autonmi.pools:spawn_pool")
+    rows = {r["agent_id"]: r for r in result.rows}
+    assert rows["a2"]["status"] == "failed" and lost(rows["a2"]["error"]), rows["a2"]
+    for i in (0, 1, 3, 4, 5):
+        assert rows[f"a{i}"]["status"] == "done" and rows[f"a{i}"]["result"]["total"] == total(i), rows[f"a{i}"]
+    stats = result.stats
+    assert list(stats["lost_tasks_by_agent"]) == ["a2"] and stats["lost_tasks"] in (1, 2), stats
+    assert stats["pool_replaced"] == 1
+
+
+def test_a_plain_process_pool_fails_every_task_after_a_death(tmp_path):
+    """Why the framework's pools replace themselves."""
+    from recovery_toy import Toy
+
+    from autonmi.pools import lost
+
+    result = _population(tmp_path, Toy(6, killer=2), workers=2, max_live=1, executor=f"{__name__}:plain_spawn_pool")
+    rows = {r["agent_id"]: r for r in result.rows}
+    assert [rows[f"a{i}"]["status"] for i in range(6)] == ["done", "done"] + ["failed"] * 4
+    assert all(lost(rows[f"a{i}"]["error"]) for i in range(2, 6))
+    assert result.stats["pool_replaced"] is None
+
+
+# --- GPUs ---------------------------------------------------------------------------------------------
+
+
+def test_gpu_pools_give_each_task_one_gpu_and_spread_them():
+    from recovery_toy import simulate
+
+    from autonmi.pools import GpuPools, SpawnPool
+
+    pools = GpuPools([3, 5], slots=2)
+    try:
+        seen = [f.result(timeout=60)["gpu"] for f in [pools.submit(simulate, i) for i in range(8)]]
+    finally:
+        pools.shutdown()
+    assert set(seen) == {"3", "5"}, seen
+    hidden = SpawnPool(1, gpu="")
+    try:
+        assert hidden.submit(simulate, 1).result(timeout=60)["gpu"] == ""
+    finally:
+        hidden.shutdown()
+
+
+def test_a_population_on_gpus_runs_each_simulation_on_one_of_them(tmp_path):
+    """With this machine's GPUs if CUDA sees any (and then CUDA sees one per simulation), or with
+    made-up ids, which only the variable carries."""
+    from recovery_toy import Toy, total
+
+    gpus = _cuda_gpus()
+    cuda = bool(gpus)
+    gpus = gpus or [0, 1]
+    result = _population(tmp_path, Toy(8, cuda=cuda), gpus=gpus, gpu_slots=2)
+    sims = []
+    for r in result.rows:
+        i = int(r["agent_id"][1:])
+        assert r["status"] == "done" and r["result"]["total"] == total(i), r
+        sims += r["result"]["sims"]
+    assert {s["gpu"] for s in sims} == {str(g) for g in gpus}, sims
+    if cuda:
+        assert all(s["devices"] == 1 for s in sims)
+        assert len({s["uuid"] for s in sims}) == len(gpus)
+    assert os.getpid() not in {s["pid"] for s in sims}
+
+
+def test_a_population_with_gpus_and_an_executor_is_refused(tmp_path):
+    from recovery_toy import Toy
+
+    with pytest.raises(ValueError, match="give no executor"):
+        _population(tmp_path, Toy(1), gpus=[0], executor="autonmi.pools:spawn_pool")
+
+
+# --- under Dragon, by hand ----------------------------------------------------------------------------
+
+
+def _under_dragon(tmp_path, mode: str, *args: str) -> dict:
+    """`dragon_recovery.py` under `dragon -s`; its report. `dragon` can exit 0 when its head process
+    failed, so the report decides."""
+    out = tmp_path / "report.json"
+    env = {**os.environ, "PYTHONPATH": os.pathsep.join([str(HERE), os.environ.get("PYTHONPATH", "")])}
+    subprocess.run(
+        [sys.executable, "-m", "dragon", "-s", str(HERE / "dragon_recovery.py"), mode, str(out), *args],
+        env=env,
+        timeout=600,
+        check=False,
+    )
+    assert out.exists(), "the Dragon run wrote no report"
+    report = json.loads(out.read_text())
+    assert "error" not in report, report["error"]
+    return report
+
+
+dragon = pytest.mark.skipif(
+    not os.environ.get("AUTONMI_DRAGON_TEST"),
+    reason="needs Dragon on a node: set AUTONMI_DRAGON_TEST=1 (outside `dragon`: the test starts its own runtime)",
+)
+
+
+@pytest.mark.dragon
+@dragon
+def test_under_dragon_a_dead_worker_fails_only_its_task(tmp_path):
+    """RHAPSODY's native backend fails the dead worker's task only, and replaces the worker."""
+    from recovery_toy import total
+
+    from autonmi.pools import lost
+
+    report = _under_dragon(tmp_path, "death")
+    rows = {r["agent_id"]: r for r in report["rows"]}
+    assert rows["a2"]["status"] == "failed" and lost(rows["a2"]["error"]), rows["a2"]
+    for i in (0, 1, 3, 4, 5):
+        assert rows[f"a{i}"]["status"] == "done" and rows[f"a{i}"]["result"]["total"] == total(i), rows[f"a{i}"]
+    assert report["stats"]["lost_tasks"] == 1 and list(report["stats"]["lost_tasks_by_agent"]) == ["a2"]
+
+
+@pytest.mark.dragon
+@dragon
+@pytest.mark.skipif(
+    not os.environ.get("AUTONMI_DRAGON_GPU"),
+    reason="needs a GPU Dragon lists: set AUTONMI_DRAGON_GPU to its id (and AUTONMI_DRAGON_TEST=1)",
+)
+def test_under_dragon_simulations_run_on_the_population_gpu(tmp_path):
+    """Pool workers that Dragon starts for the population's GPU, seeing only it, and no CPU workers."""
+    from recovery_toy import total
+
+    gpu = os.environ["AUTONMI_DRAGON_GPU"]
+    report = _under_dragon(tmp_path, "gpu", gpu)
+    sims = []
+    for r in report["rows"]:
+        assert r["status"] == "done" and r["result"]["total"] == total(int(r["agent_id"][1:])), r
+        sims += r["result"]["sims"]
+    assert {s["gpu"] for s in sims} == {gpu}, sims
+    if report["cuda"]:
+        assert all(s["devices"] == 1 for s in sims) and len({s["uuid"] for s in sims}) == 1
