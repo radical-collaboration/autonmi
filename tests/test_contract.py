@@ -1,0 +1,123 @@
+"""The agent contract's behaviour in the framework: a failed simulation in a scripted agent (fails the
+agent, or is read as a value when the agent asks for it), and the task counts AUTONMI adds to rows."""
+
+from __future__ import annotations
+
+import asyncio
+import importlib.util
+import time
+
+import pytest
+
+
+def _missing(*modules: str) -> list[str]:
+    out = []
+    for m in modules:
+        try:
+            if importlib.util.find_spec(m) is None:
+                out.append(m)
+        except ModuleNotFoundError:
+            out.append(m)
+    return out
+
+
+NEEDS = _missing("flowgentic.loop", "flowgentic.telemetry", "wfMiniAPI.api", "radical.asyncflow")
+pytestmark = pytest.mark.skipif(bool(NEEDS), reason=f"needs {NEEDS}")
+
+
+def halve(x: float) -> float:
+    """A simulation that fails for a negative input."""
+    time.sleep(0.01)
+    if x < 0:
+        raise ValueError(f"no half of {x}")
+    return x / 2
+
+
+class Halves:
+    """Each agent halves 1, -1 and 2 at once (the second fails), then reports what it read."""
+
+    name = "halves"
+
+    def __init__(self, n: int, task_errors: str, suspend: bool) -> None:
+        self.n, self.task_errors, self.suspend = n, task_errors, suspend
+        self.knobs: dict = {}
+
+    def agents(self):
+        from autonmi.agent import AgentSpec
+
+        return [AgentSpec(f"a{i}", {}) for i in range(self.n)]
+
+    def stub(self, replica):
+        from autonmi.conformance.toy import ToyStub
+
+        return ToyStub()
+
+    def build(self, pop):
+        from flowgentic.tools import task_tool
+
+        from autonmi.scripted import Done, Report, ScriptedAgent, Simulate, SimulateAll, TaskFailed
+
+        results = pop.state.setdefault("results", {})
+
+        def step(s, event):
+            if s["phase"] == "start":
+                calls = tuple(Simulate({"x": x}, call_id=f"c{j}") for j, x in enumerate((1, -1, 2)))
+                return {"phase": "read"}, SimulateAll(calls)
+            if s["phase"] == "read":
+                seen = [("failed", v.call_id, v.error.split(":")[0]) if isinstance(v, TaskFailed) else v for v in event]
+                return {"phase": "done", "seen": seen}, Report(seen)
+            return s, Done(s["seen"])
+
+        return ScriptedAgent(
+            start=lambda agent_id, spec: {"phase": "start"},
+            step=step,
+            simulate=task_tool(halve, name="halve", suspend=self.suspend),
+            report=lambda agent_id, seen: results.__setitem__(agent_id, seen),
+            task_errors=self.task_errors,
+        )
+
+    def rows(self, pop):
+        results = pop.state.get("results", {})
+        return [{"agent_id": a, "finished": a in results, "seen": results.get(a)} for a in pop.agent_ids]
+
+    def verify(self, rows, store):
+        return []
+
+
+def _run(tmp_path, definition):
+    from autonmi.population import PopulationConfig, run_population
+    from rascal.store import forget_store, open_store
+
+    spec = f"memory:contract-{tmp_path.name}"
+    cfg = PopulationConfig(workers=4, stagger_interval_s=0.0)
+    try:
+        return asyncio.run(
+            run_population(definition, 0, list(definition.agents()), tmp_path, cfg, open_store(spec), spec)
+        )
+    finally:
+        forget_store(spec)
+
+
+@pytest.mark.parametrize("suspend", [False, True])
+def test_a_failed_simulation_fails_a_scripted_agent_by_default(tmp_path, suspend):
+    result = _run(tmp_path, Halves(4, "raise", suspend))
+    for r in result.rows:
+        assert r["status"] == "failed" and not r["finished"], r
+        assert r["error"].startswith("SimulationFailed: the simulation's task failed: ValueError: no half of -1")
+
+
+@pytest.mark.parametrize("suspend", [False, True])
+def test_an_agent_may_read_a_failed_simulation_as_a_value(tmp_path, suspend):
+    result = _run(tmp_path, Halves(4, "value", suspend))
+    for r in result.rows:
+        assert r["status"] == "done" and r["finished"], r
+        assert r["seen"] == [0.5, ("failed", "c1", "ValueError"), 1.0], r  # in its slot of the fan-out
+        assert r["suspensions"] == (1 if suspend else 0)
+
+
+def test_task_errors_must_be_raise_or_value():
+    from autonmi.scripted import ScriptedAgent, ScriptRunner
+
+    agent = ScriptedAgent(start=lambda a, i: {}, step=lambda s, e: (s, None), simulate=None, task_errors="ignore")
+    with pytest.raises(ValueError, match="task_errors is 'ignore'"):
+        ScriptRunner(None, agent, None, None)
