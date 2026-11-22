@@ -14,14 +14,13 @@ client on the Dragon queues it was given, and writes its own OpenTelemetry expor
 (`<run>/otel/p<index>/`). The demo's agent processes run the same way, started by its launcher.
 
 The fleet is the application's stub, or (`model`) one Flowgentic `HTTPTransport` per vLLM server of
-the model job, with the demo's settings (`model_transports`).
+the model job, with the demo's settings (`autonmi.models.model_transports`).
 """
 
 from __future__ import annotations
 
 import contextlib
 import json
-import queue
 import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
@@ -34,6 +33,7 @@ from flowgentic.loop import LoopRunner
 from flowgentic.tools import ToolRuntime
 
 from autonmi.agent import AgentDefinition, AgentSpec, PopulationContext
+from autonmi.models import model_recovery, model_transports
 from autonmi.scripted import ScriptedAgent, ScriptRunner
 
 
@@ -59,7 +59,7 @@ class PopulationConfig:
     backend: str = "concurrent"
     # None: the application's stub. Otherwise an OpenAI-compatible fleet: `endpoints` (base URLs) or
     # `endpoints_file`, `api_key` or `api_key_file`, `name`, `max_tokens`, `timeout_s`,
-    # `thinking_off` (chat-template arguments sent with every call); see `model_transports`
+    # `thinking_off` (chat-template arguments sent with every call); see `autonmi.models`
     model: dict | None = None
     # configure OpenTelemetry in this process, into <run>/otel/p<index>/ (a population in a process
     # of its own; locally the mini-app's process configures it once)
@@ -147,15 +147,19 @@ async def run_population(
             runtime = ToolRuntime(service=service, engine=engine, telemetry=telemetry, order=agent.order)
             if agent.on_task is not None:
                 runtime.add_listener(agent.on_task)
+            if cfg.model:  # the model job's servers, waited out when one goes away
+                replicas = model_transports(cfg.model)
+                recovery = model_recovery(cfg.model, replicas)
+            else:
+                replicas, recovery = [definition.stub(r) for r in range(cfg.stub_replicas)], None
             fleet = Fleet(
-                model_transports(cfg.model)
-                if cfg.model
-                else [definition.stub(r) for r in range(cfg.stub_replicas)],
+                replicas,
                 admission=TokenAdmission(cfg.cap_tokens, cfg.cap_requests)
                 if cfg.cap_tokens
                 else RequestAdmission(cfg.cap_requests),
                 share=cfg.share,
                 reply_reserve=cfg.reply_reserve,
+                recovery=recovery,
                 name=f"p{index:03d}",
             )
             calls: dict[str, list] = {}  # agent -> [calls, admission wait s, service s]
@@ -220,6 +224,7 @@ async def run_population(
                 "runner": runner.stats(),
                 "tasks": runtime.stats(),
                 "fleet_calls": sum(c[0] for c in calls.values()),
+                "model_outages": recovery.stats() if recovery is not None else None,
             }
     finally:
         try:
@@ -278,39 +283,6 @@ def _stacks_if_stuck(path: Path) -> None:
         faulthandler.dump_traceback_later(seconds, repeat=True, file=open(path, "w"))  # noqa: SIM115
 
 
-def model_transports(model: dict) -> list:
-    """One Flowgentic `HTTPTransport` per vLLM server of the model job, with the demo's settings
-    (`rascal.fleet.openai_model`): temperature 0, `max_tokens` (512), a 600 s timeout, and the
-    model's thinking off (Qwen3's `enable_thinking: False`) as chat-template arguments of every call.
-    The endpoints file holds one base URL per server, without `/v1`, as the demo's `jobs/model.sh`
-    writes it."""
-    from flowgentic.fleet import HTTPTransport
-
-    urls = list(model.get("endpoints") or [])
-    if not urls:
-        text = Path(model["endpoints_file"]).read_text()
-        urls = [u.strip() for u in text.splitlines() if u.strip()]
-    if not urls:
-        raise ValueError("the model fleet has no endpoints")
-    key = model.get("api_key")
-    if not key and model.get("api_key_file"):
-        key = Path(model["api_key_file"]).read_text().strip()
-    params: dict[str, Any] = {"temperature": 0, "max_tokens": int(model.get("max_tokens", 512))}
-    thinking_off = model.get("thinking_off", {"enable_thinking": False})
-    if thinking_off:
-        params["extra_body"] = {"chat_template_kwargs": dict(thinking_off)}
-    return [
-        HTTPTransport(
-            model.get("name", "Qwen3-8B"),
-            base_url=u.rstrip("/") + "/v1",
-            api_key=key or None,
-            timeout=float(model.get("timeout_s", 600.0)),
-            **params,
-        )
-        for u in urls
-    ]
-
-
 def _verify(checkpoint_dir: Path, session_id: str) -> dict:
     """The population checkpoint's completeness, with workflow-mini-apps' own check."""
     try:
@@ -319,7 +291,3 @@ def _verify(checkpoint_dir: Path, session_id: str) -> dict:
         return {"checked": False, "why": "wfMiniAPI is not installed"}
     report = verify_checkpoint(checkpoint_dir, session_id)
     return {"checked": True, **report.to_dict()}
-
-
-def queues(n: int, maxsize: int = 4096) -> list[queue.Queue]:
-    return [queue.Queue(maxsize) for _ in range(n)]

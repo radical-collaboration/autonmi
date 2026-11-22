@@ -16,6 +16,7 @@ run's telemetry is complete and every check passes.
 from __future__ import annotations
 
 import glob
+import itertools
 import json
 import sys
 from collections import defaultdict
@@ -177,7 +178,7 @@ def verify_vllm(files):
             vals = [v for v in s.get(name, []) if v is not None]
             if len(vals) < 2:
                 continue
-            if any(b < a for a, b in zip(vals, vals[1:])):
+            if any(b < a for a, b in itertools.pairwise(vals)):
                 reasons.append(f"{url}: {name} went down (a server restarted in the run)")
             totals[key] += vals[-1] - vals[0]
     counts = {k: int(v) for k, v in totals.items()}

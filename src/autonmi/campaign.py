@@ -110,7 +110,6 @@ class Campaign:
         self._mcp_procs = procs
         if not urls:
             return
-        from rascal.launch.campaign import Control
         from rascal.toolservice.service import service_main
 
         n = self.config.populations
@@ -118,7 +117,7 @@ class Campaign:
         rt = self.runtime
         req_qs = [rt.queue(8192) for _ in range(services)]
         reply_qs = [rt.queue(4096) for _ in range(n)]
-        control = Control(rt.queue(256))
+        control = _Control(rt.queue(256))
         for k in range(services):
             turn = k % len(urls)
             svc_cfg = {
@@ -157,6 +156,12 @@ class Campaign:
     async def close(self) -> None:
         """Stop the runtime: join its processes, shut the store down (RaDEX under Dragon)."""
         await self.runtime.stop()
+
+    @property
+    def store_spec(self) -> str:
+        """How another process opens the campaign's store (`rascal.store.open_store`): a task that
+        reads the agents' reports, for example."""
+        return self._store_spec
 
     def _service_of(self, index: int):
         """Population `index`'s tool-service client: made here for a population in this process,
@@ -280,6 +285,39 @@ class Campaign:
             app.check("tokens_match_the_servers", verify="autonmi.assemble:tokens_match_the_servers")
         for c in checks:  # the application's own, computed in the run
             app.check(c.name, ok=c.ok, detail=c.detail)
+
+
+class _Control:
+    """Reads the control queue the tool services report on: `(kind, ...)` messages (the demo's
+    `rascal.launch.campaign.Control`, kept here so that the framework does not import the demo's
+    launcher)."""
+
+    def __init__(self, q) -> None:
+        self.q = q
+
+    async def expect(self, kind: str, count: int, timeout: float) -> list[tuple]:
+        import queue as _queue
+        import time
+
+        got: list[tuple] = []
+        end = time.monotonic() + timeout
+        while len(got) < count:
+            left = end - time.monotonic()
+            if left <= 0:
+                raise TimeoutError(f"waited {timeout:.0f} s for {count} {kind!r}, got {len(got)}")
+            try:
+                msg = await asyncio.to_thread(self.q.get, True, min(left, 5.0))
+            except _queue.Empty:
+                continue
+            except Exception as exc:  # Dragon's queues raise their own Empty
+                if "Empty" in type(exc).__name__:
+                    continue
+                raise
+            if msg[0].endswith("-failed"):
+                raise RuntimeError(f"{msg[0]} {msg[1:]}"[:5000])
+            if msg[0] == kind:
+                got.append(msg)
+        return got
 
 
 def _complete(result: PopulationResult) -> bool:

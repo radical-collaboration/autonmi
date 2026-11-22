@@ -39,6 +39,7 @@ from wfMiniAPI.api import MiniApp
 
 from autonmi import Campaign, CampaignConfig
 from autonmi.apps.screening import Screening
+from autonmi.models import api_key, wait_for_servers
 from autonmi.population import PopulationConfig
 from rascal.config import Benchmark
 
@@ -79,21 +80,21 @@ def parse(argv=None) -> argparse.Namespace:
     return p.parse_args(argv)
 
 
-async def make_engine(cfg: argparse.Namespace):
+async def make_backend(cfg: argparse.Namespace):
+    """The mini-app's own backend: RHAPSODY's native one under Dragon, a thread pool locally."""
     if cfg.runtime == "dragon":
         from rhapsody.backends import DragonNativeExecutionBackend
 
-        backend = await DragonNativeExecutionBackend(workers_per_node=2)
-    else:
-        from rhapsody.backends import ConcurrentExecutionBackend
+        return await DragonNativeExecutionBackend(workers_per_node=2)
+    from rhapsody.backends import ConcurrentExecutionBackend
 
-        backend = await ConcurrentExecutionBackend(ThreadPoolExecutor(max_workers=4))
-    return await WorkflowEngine.create(backend=backend)
+    return await ConcurrentExecutionBackend(ThreadPoolExecutor(max_workers=4))
 
 
 async def run_miniapp(cfg: argparse.Namespace, run_dir: Path) -> int:
     logger = logging.getLogger("screening")
-    flow = await make_engine(cfg)
+    backend = await make_backend(cfg)
+    flow = await WorkflowEngine.create(backend=backend)
     telemetry = await flow.start_telemetry(checkpoint_path=str(run_dir / "launcher"))
     app = MiniApp(flow, telemetry)
     ok = False
@@ -115,28 +116,6 @@ async def run_miniapp(cfg: argparse.Namespace, run_dir: Path) -> int:
     return 0 if ok and report.exit_hint == 0 else 1
 
 
-async def wait_for_models(cfg: argparse.Namespace) -> dict:
-    """The model job's servers, once every one answers `/health`: the fleet's settings (the demo's)."""
-    from rascal.launch.campaign import _healthy
-
-    path, end = Path(cfg.endpoints_file), time.monotonic() + cfg.model_wait
-    while True:
-        urls = [u.strip() for u in path.read_text().splitlines() if u.strip()] if path.exists() else []
-        if urls and all([await asyncio.to_thread(_healthy, u) for u in urls]):
-            break
-        if time.monotonic() > end:
-            raise TimeoutError(f"no healthy servers in {path} after {cfg.model_wait} s (last read: {urls})")
-        await asyncio.sleep(5)
-    return {  # the key stays in its file: these settings go into the run's records
-        "endpoints": urls,
-        "api_key_file": cfg.api_key_file,
-        "name": cfg.model_name,
-        "max_tokens": cfg.max_tokens,
-        "timeout_s": 600.0,
-        "thinking_off": {"enable_thinking": False},
-    }
-
-
 async def miniapp_workflow(cfg, flow, run_dir: Path, logger, app) -> bool:
     bench = Benchmark(
         agents=cfg.agents,
@@ -147,7 +126,11 @@ async def miniapp_workflow(cfg, flow, run_dir: Path, logger, app) -> bool:
         sim_burn=cfg.burn,
         suspend_fraction=cfg.suspend_fraction,
     )
-    model = await wait_for_models(cfg) if cfg.model == "openai" else None
+    model = None
+    if cfg.model == "openai":  # the model job's servers, once all answer: the fleet's settings
+        model = await wait_for_servers(
+            cfg.endpoints_file, cfg.api_key_file, wait_s=cfg.model_wait, name=cfg.model_name, max_tokens=cfg.max_tokens
+        )
     campaign = Campaign(
         flow,
         Screening(bench, stub_latency_s=cfg.stub_latency),
@@ -175,8 +158,7 @@ async def miniapp_workflow(cfg, flow, run_dir: Path, logger, app) -> bool:
         if model is not None:
             from rascal.telemetry.vllm import VllmSampler
 
-            key = Path(cfg.api_key_file).read_text().strip() if cfg.api_key_file else None
-            sampler = VllmSampler(model["endpoints"], key, cfg.vllm_interval)
+            sampler = VllmSampler(model["endpoints"], api_key(model), cfg.vllm_interval)
             sampler.start()
         try:
             t0 = time.time()
@@ -196,7 +178,7 @@ async def miniapp_workflow(cfg, flow, run_dir: Path, logger, app) -> bool:
 
             return rank(read_reports(open_store(store_spec), agents))
 
-        ranking = await rank_candidates(campaign._store_spec, bench.agents)
+        ranking = await rank_candidates(campaign.store_spec, bench.agents)
         (run_dir / "app" / "ranking.json").write_text(json.dumps(ranking, indent=1) + "\n")
         return campaign.check()
     finally:
