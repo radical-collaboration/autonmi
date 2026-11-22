@@ -1,5 +1,6 @@
 """The agent contract's behaviour in the framework: a failed simulation in a scripted agent (fails the
-agent, or is read as a value when the agent asks for it), and the task counts AUTONMI adds to rows."""
+agent, or is read as a value when the agent asks for it); the task counts AUTONMI adds to rows, and
+the run's checks on them; the agents counted by how they ended."""
 
 from __future__ import annotations
 
@@ -121,3 +122,58 @@ def test_task_errors_must_be_raise_or_value():
     agent = ScriptedAgent(start=lambda a, i: {}, step=lambda s, e: (s, None), simulate=None, task_errors="ignore")
     with pytest.raises(ValueError, match="task_errors is 'ignore'"):
         ScriptRunner(None, agent, None, None)
+
+
+def _rows(tmp_path, rows: list[dict]):
+    import json
+
+    (tmp_path / "agents-p000.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+    from autonmi.assemble import verify_rows
+
+    return verify_rows(tmp_path)
+
+
+ROW = {"status": "done", "finished": True, "model_calls": 1, "tasks_ok": 3, "tasks_failed": 0}
+
+
+def test_the_run_counts_agents_by_how_they_ended(tmp_path):
+    report = _rows(
+        tmp_path,
+        [
+            {**ROW, "agent_id": "a0"},
+            {**ROW, "agent_id": "a1", "finished": False},
+            {**ROW, "agent_id": "a2", "status": "failed", "finished": False},
+            {**ROW, "agent_id": "a3", "status": "cancelled", "finished": False},
+        ],
+    )
+    assert report.complete
+    assert report.counts["ends"] == {"finished": 1, "done_without_result": 1, "failed": 1, "cancelled": 1}
+
+
+def test_the_engines_tasks_match_autonmis_records(tmp_path):
+    from types import SimpleNamespace
+
+    from autonmi.assemble import simulations_match
+
+    app = _rows(tmp_path, [{**ROW, "agent_id": "a0"}, {**ROW, "agent_id": "a1", "tasks_failed": 1}]).counts
+    parts = {"p000": {"completed_by_executable": {"anything": 6}, "tasks": {"failed": 1}}}
+    run = SimpleNamespace(parts=parts, components={"application": {"counts": app}})
+    ok, detail = simulations_match(run)
+    assert ok, detail  # no `simulations` in the rows: the application need not count anything
+    parts["p000"]["tasks"]["failed"] = 0
+    assert not simulations_match(run)[0]
+
+
+def test_an_applications_own_count_must_agree_agent_by_agent(tmp_path):
+    from types import SimpleNamespace
+
+    from autonmi.assemble import simulations_match
+
+    rows = [{**ROW, "agent_id": "a0", "simulations": 4}, {**ROW, "agent_id": "a1", "simulations": 2}]
+    app = _rows(tmp_path, rows).counts  # 6 in all, as the engine's: only agent by agent do they differ
+    assert app["simulations_differ"] == ["a0: 4 counted, 3 completed", "a1: 2 counted, 3 completed"]
+    run = SimpleNamespace(
+        parts={"p000": {"completed_by_executable": {"f": 6}}}, components={"application": {"counts": app}}
+    )
+    ok, detail = simulations_match(run)
+    assert not ok and detail["agents_whose_count_differs"], detail
