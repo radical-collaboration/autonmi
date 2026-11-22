@@ -352,7 +352,9 @@ RASCAL_LIVE=LIVE jobs/submit campaign RUN FLEET --cpus-per-task=112 --mem=200G -
 ```
 
 The live job's output names its node and Grafana's port; reach Grafana with an SSH tunnel to that
-node, as `ssh -L 3000:127.0.0.1:<port> <node>` through the login node. `jobs/submit stub-model FLEET`
+node, as `ssh -L 3000:127.0.0.1:<port> <node>` through the login node. Its first start pulls the three
+images into `~/.cache/autonmi-live` (`LIVE_IMAGES`), which takes a few minutes; Prometheus's data stay
+in `LIVE` (15 days), so a later live job shows earlier runs too. `jobs/submit stub-model FLEET`
 starts stub servers in place of the model job, to try it on CPUs.
 
 **On a shared node.** A port on 127.0.0.1 is open to every user of the node, not only to the one who
