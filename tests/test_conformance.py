@@ -81,6 +81,7 @@ BROKEN = [
     ("local_task_function", ("one",), "static", "task tools' functions live at a module's top level", "A1", "application"),
     ("unpicklable_state", ("one", "suspended"), "suspended", "every agent ends done and finished", "G1", "application"),
     ("population_stub", ("one", "two"), "two vs one", "each agent's end and result are the same", "A6", "application"),
+    ("not_rerunnable", ("one",), "one", "a completed task runs again for the same call", "F5.4", "application"),
 ]  # fmt: skip
 
 

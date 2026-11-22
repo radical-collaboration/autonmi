@@ -193,6 +193,8 @@ def conform(
             "--timeout", str(timeout_s),
             "--population", json.dumps(population or {}),
         ]  # fmt: skip
+        if name == "one":
+            args += ["--rerun", "2"]
         if name == "suspended":
             args += ["--suspend-all", "--max-live", str(max(1, agents // 4))]
         if name == "dragon":
@@ -211,6 +213,16 @@ def conform(
                 report.findings.append(compare(base, other, tuple(stable)))
     if script is not None:
         report.findings.append(_shape(Path(script)))
+    report.findings.append(
+        Finding(
+            "contract",
+            "an agent can resume in another process",
+            True,
+            "not checked: a should until populations are recovered elsewhere",
+            "F5.5",
+            skipped=True,
+        )
+    )
     (root / "conformance.json").write_text(json.dumps(report.to_dict(), indent=1, default=str) + "\n")
     return report
 

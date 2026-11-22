@@ -34,7 +34,16 @@ CLAUSES = {
     "done), and rows serialise to JSON.",
     "R2": "A row's simulations counts its agent's tasks that completed, a failed agent's included.",
     "R3": "The fields AUTONMI adds to a row (status, error, t_start, t_end, suspensions, model_calls, "
-    "model_wait_s, model_service_s) are AUTONMI's.",
+    "model_wait_s, model_service_s, and the task counts tasks_ok, tasks_failed, tasks_cancelled, "
+    "tasks_refused) are AUTONMI's.",
+    "F5.2": "AUTONMI counts each agent's tasks, by how they ended, from the tool runtime's records, and "
+    "adds the counts to its row.",
+    "F5.4": "A task's function is safe to run again for the same call: AUTONMI may run it again, as after a "
+    "worker dies.",
+    "F5.5": "An agent should keep what it needs to go on in its saved state and the store, so that it can "
+    "resume in another process; not required until populations are recovered elsewhere.",
+    "F5.6": "The run's report counts the agents by how they ended (finished, done without a result, failed, "
+    "cancelled); the application's checks decide whether that fails the run.",
     "G1": "Every agent runs to an end; under the stub, every agent ends done and finished.",
     "G3": "An agent that suspends is saved to the store and resumed when its tasks end; nothing of it "
     "is left in the store.",
@@ -43,7 +52,19 @@ CLAUSES = {
     "G7": "Each component's telemetry is complete, and the run's MiniApp report says so.",
 }
 
-RESERVED = ("status", "error", "t_start", "t_end", "suspensions", "model_calls", "model_wait_s", "model_service_s")
+TASK_FIELDS = ("tasks_ok", "tasks_failed", "tasks_cancelled", "tasks_refused")
+OUTCOMES = {"tasks_ok": "ok", "tasks_failed": "error", "tasks_cancelled": "cancelled", "tasks_refused": "refused"}
+RESERVED = (
+    "status",
+    "error",
+    "t_start",
+    "t_end",
+    "suspensions",
+    "model_calls",
+    "model_wait_s",
+    "model_service_s",
+    *TASK_FIELDS,
+)
 CAMPAIGN_CHECKS = ("every_agent_has_a_row", "every_population_ran")  # the campaign's own, among the app's
 
 
@@ -97,7 +118,7 @@ class RunResult:
     """What a run's checks need of it, and what the comparisons across runs use."""
 
     label: str
-    rows: dict  # agent id -> its row, with the kit's `tasks_ok`
+    rows: dict  # agent id -> its row, with the kit's own count of its completed tasks, `kit_tasks_ok`
     findings: list
 
 
@@ -194,7 +215,29 @@ def check_run(
         found("every row has agent_id and finished, and serialises", False, "no rows reached the kit", "R1", "either")
 
     for a, r in rows.items():
-        r["tasks_ok"] = (tasks.get(a) or {}).get("ok", 0)
+        r["kit_tasks_ok"] = (tasks.get(a) or {}).get("ok", 0)
+    if rows:
+        if not any("tasks_ok" in r for r in rows.values()):
+            found(
+                "AUTONMI's task counts in each row equal the kit's records",
+                False,
+                "the rows carry none",
+                "F5.2",
+                "framework",
+            )
+        else:
+            wrong = [
+                f"{a}: {', '.join(f'{k} {r.get(k)} vs {(tasks.get(a) or {}).get(o, 0)}' for k, o in OUTCOMES.items() if r.get(k) != (tasks.get(a) or {}).get(o, 0))}"
+                for a, r in rows.items()
+                if any(r.get(k) != (tasks.get(a) or {}).get(o, 0) for k, o in OUTCOMES.items())
+            ]
+            found(
+                "AUTONMI's task counts in each row equal the kit's records",
+                not wrong,
+                f"{len(wrong)} agents differ (row vs kit): {_some(wrong, 3)}" if wrong else "",
+                "F5.2",
+                "framework",
+            )
 
     # --- each agent's end ---
     if rows:
@@ -219,9 +262,9 @@ def check_run(
         )
         if any("simulations" in r for r in raw_rows):
             wrong = [
-                f"{a}: {r.get('simulations')} counted, {r['tasks_ok']} completed"
+                f"{a}: {r.get('simulations')} counted, {r['kit_tasks_ok']} completed"
                 for a, r in rows.items()
-                if r.get("simulations") != r["tasks_ok"]
+                if r.get("simulations") != r["kit_tasks_ok"]
             ]
             found(
                 "simulations counts the agent's tasks that completed",
@@ -327,6 +370,17 @@ def check_run(
             "G7",
             "framework",
         )
+        ends = ((components.get("application") or {}).get("counts") or {}).get("ends")
+        mine_ends = Counter(_end(r) for r in rows.values())
+        found(
+            "the run's report counts the agents by how they ended",
+            ends is not None and Counter(ends) == mine_ends,
+            "the report counts no ends"
+            if ends is None
+            else ("" if Counter(ends) == mine_ends else f"report {ends}, rows {dict(mine_ends)}"),
+            "F5.6",
+            "framework",
+        )
         own = {c["name"] for c in (_json(run / "app" / "checks.json") or [])} - set(CAMPAIGN_CHECKS)
         failing = [c for c in report.get("checks") or [] if not c.get("ok")]
         mine = [c for c in failing if c.get("name") in own]
@@ -363,6 +417,24 @@ def check_run(
                 "framework",
             )
 
+    # --- tasks run again ---
+    reruns = [r for name in expected for r in (_json(kit / f"rerun-{name}.json") or [])]
+    if (kit / "run.json").exists() and (_json(kit / "run.json") or {}).get("args", {}).get("rerun"):
+        failed = [f"{r['agent_id']}/{r['call_id']} ({r['tool']}): {r.get('error')}" for r in reruns if not r.get("ok")]
+        same = sum(1 for r in reruns if r.get("same"))
+        detail = (
+            f"{len(failed)} of {len(reruns)} failed when run again: {_some(failed, 2)}"
+            if failed
+            else f"{len(reruns)} tasks ran again; {same} gave the same value"
+            + ("" if same == len(reruns) else " (the others differ, as timings in a value do)")
+        )
+        found(
+            "a completed task runs again for the same call",
+            bool(reruns) and not failed,
+            detail if reruns else "no completed task to run again",
+            "F5.4",
+        )
+
     # --- suspension and the store ---
     store = _json(kit / "store.json")
     if store and store.get("checked"):
@@ -396,7 +468,7 @@ def check_run(
 
 def compare(base: RunResult, other: RunResult, stable: tuple[str, ...]) -> Finding:
     """Each agent's end and result are the same in `other` as in `base`."""
-    fields = ("status", "finished", "model_calls", "simulations", "tasks_ok", *stable)
+    fields = ("status", "finished", "model_calls", "simulations", "kit_tasks_ok", *TASK_FIELDS, *stable)
     diffs: dict[str, list[str]] = {}
     for a, b in base.rows.items():
         o = other.rows.get(a)
@@ -421,3 +493,11 @@ def compare(base: RunResult, other: RunResult, stable: tuple[str, ...]) -> Findi
         detail if base.rows else f"no rows in {base.label} to compare with",
         clause,
     )
+
+
+def _end(row: dict) -> str:
+    """How an agent ended, as the run's report counts it (`autonmi.assemble`)."""
+    status = row.get("status")
+    if status == "done":
+        return "finished" if row.get("finished") else "done_without_result"
+    return status or "unknown"

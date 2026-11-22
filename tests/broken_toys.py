@@ -132,3 +132,31 @@ def local_task_function(agents, run_dir):
 
 def population_stub(agents, run_dir):
     return PopulationStub(agents)
+
+
+def double_once(x: float, path: str) -> dict:
+    """The toy's simulation, which refuses to run twice for one call: it claims a file of its own."""
+    from autonmi.conformance.toy import double
+
+    with open(path, "x") as f:  # a second run for the same call raises FileExistsError
+        f.write("claimed")
+    return double(x)
+
+
+class NotRerunnable(Toy):
+    """F5.4: a task that cannot run again for the same call."""
+
+    def build(self, pop):
+        agent = super().build(pop)
+        marks = pop.run_dir / "marks"
+        marks.mkdir(parents=True, exist_ok=True)
+
+        def prepare(agent_id, call_id, args):
+            return {**args, "path": str(marks / f"{agent_id}-{call_id}")}
+
+        agent.simulate = dataclasses.replace(agent.simulate, fn=double_once, prepare=prepare)
+        return agent
+
+
+def not_rerunnable(agents, run_dir):
+    return NotRerunnable(agents)

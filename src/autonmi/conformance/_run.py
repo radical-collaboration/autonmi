@@ -43,6 +43,7 @@ def parse(argv=None) -> argparse.Namespace:
     p.add_argument("--workers", type=int, default=4, help="simulation workers per population")
     p.add_argument("--suspend-all", action="store_true", help="every task tool suspends its agent")
     p.add_argument("--max-live", type=int, default=None)
+    p.add_argument("--rerun", type=int, default=0, help="run so many completed tasks again, per population")
     p.add_argument("--mcp-servers", type=int, default=2)
     p.add_argument("--timeout", type=float, default=None, help="seconds the populations may run")
     p.add_argument("--population", default="{}", help="more PopulationConfig fields, as JSON")
@@ -256,7 +257,7 @@ async def miniapp_workflow(a: argparse.Namespace, flow, run_dir: Path, app) -> b
     from autonmi.population import PopulationConfig
     from autonmi.telemetry import Telemetry
 
-    definition = Instrumented(load(a.definition)(a.agents, run_dir), suspend_all=a.suspend_all)
+    definition = Instrumented(load(a.definition)(a.agents, run_dir), suspend_all=a.suspend_all, rerun=a.rerun)
     extra = json.loads(a.population)
     campaign = Campaign(
         flow,
