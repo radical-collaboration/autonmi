@@ -91,7 +91,7 @@ the collector listens on the cluster's network, so that campaigns on other nodes
 The dashboard reads only metrics that both Flowgentic 0.5.1, which the demo pins, and Flowgentic 0.6.0
 send. So it also shows the processes of a Flowgentic 0.6.0 application that call
 `flowgentic.otlp.configure()` with the same names: `run` the run, `service` `agents`, `instance` the
-process. `tests/test_live_dashboard.py` ties every query to the instruments' names, and to what a
+process (`agents-<i>`; `local` in a local run, whose agent hosts are threads of one process). `tests/test_live_dashboard.py` ties every query to the instruments' names, and to what a
 campaign streamed with `--otlp` sends.
 
 ## Files

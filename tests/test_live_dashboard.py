@@ -262,7 +262,7 @@ def test_a_campaign_streamed_with_otlp_sends_every_metric_the_dashboard_queries(
     # tasks_failed_total comes only with a failed simulation; the rest come from every campaign
     assert ours - {"tasks_failed_total"} <= names, (ours - names, sorted(names))
     assert {(r["service.namespace"], r["service.name"], r["service.instance.id"]) for r in resources} == {
-        ("campaign-7", "agents", "agents-0")  # a local run's agent processes are threads of one process
+        ("campaign-7", "agents", "local")  # a local run's agent hosts are threads of one process
     }
     assert set(Receiver.headers) == {"Bearer test-token"}
     summary = json.loads((tmp_path / "streamed" / "summary.json").read_text())

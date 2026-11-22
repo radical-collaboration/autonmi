@@ -15,7 +15,8 @@ The model servers' own metrics do not pass through here: the stack's Prometheus 
 Flowgentic 0.6.0 has this as `flowgentic.otlp.configure()`; the demo stays on 0.5.1, which has none,
 so this sets the SDK up the same way, with the same defaults (spans sampled per agent, at 0.1; no
 exemplars; cumulative metrics every 5 s) and the same resource: `service.namespace` the run,
-`service.name` the process's role (`agents`), `service.instance.id` the process (`agents-<i>`). A
+`service.name` the process's role (`agents`), `service.instance.id` the process (`agents-<i>`; in
+a local run, whose agent hosts are threads of one process, `local`). A
 dashboard built on these names also reads the framework's processes, which use Flowgentic's.
 
     telemetry = configure(LiveConfig(endpoint="http://localhost:4318", run="campaign-7"), "agents-0")

@@ -129,7 +129,9 @@ class AgentHost:
         self.store = open_store(self.cfg.store_spec)
         self.saver = KeyValueSaver(self.store)
         if self.cfg.live is not None:
-            self.telemetry = live.configure(self.cfg.live, f"agents-{self.cfg.index}")
+            # One SDK per process: a local run's agent hosts are threads of one process, named for it.
+            instance = "local" if self.cfg.compute == "local" else f"agents-{self.cfg.index}"
+            self.telemetry = live.configure(self.cfg.live, instance)
         self.session, self.backend = await make_session(self.cfg.compute, self.cfg.workers)
         if self.telemetry is not None and self.cfg.live.rhapsody:
             await self.session.start_telemetry(**self.telemetry.rhapsody_options())
