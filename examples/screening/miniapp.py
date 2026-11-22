@@ -19,7 +19,8 @@ so the run's checks can compare Flowgentic's token counts with the servers'.
 
 Writes `<run-dir>/`: `launcher/` (the mini-app's checkpoint and MiniApp's report), `populations/`
 (each population's checkpoint and stats), `app/` (per-agent rows, checks, ranking), `otel/`
-(Flowgentic's export, one directory per population process under Dragon), `services/`, `vllm/`.
+(Flowgentic's export, one directory per population process under Dragon; a tenth of the agents'
+spans unless `--span-ratio 1`), `services/`, `vllm/`.
 Exit status 0 when every check passes and the telemetry is complete.
 """
 
@@ -29,6 +30,7 @@ import argparse
 import asyncio
 import json
 import logging
+import os
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -41,6 +43,7 @@ from autonmi import Campaign, CampaignConfig
 from autonmi.apps.screening import Screening
 from autonmi.models import api_key, wait_for_servers
 from autonmi.population import PopulationConfig
+from autonmi.telemetry import Telemetry
 from rascal.config import Benchmark
 
 
@@ -76,6 +79,11 @@ def parse(argv=None) -> argparse.Namespace:
     p.add_argument("--cap-requests", type=int, default=96, help="admitted requests per replica")
     p.add_argument("--model-wait", type=float, default=1800.0, help="seconds to wait for the model servers")
     p.add_argument("--vllm-interval", type=float, default=2.0, help="seconds between samples of the servers")
+    p.add_argument(
+        "--span-ratio", type=float, default=0.1, help="share of the agents whose spans are exported (1: every span)"
+    )
+    p.add_argument("--metrics-interval", type=float, default=10.0, help="seconds between metric exports")
+    p.add_argument("--timeout", type=float, default=None, help="seconds the populations may run, all together")
     p.add_argument("--run-dir", default=None)
     return p.parse_args(argv)
 
@@ -140,6 +148,8 @@ async def miniapp_workflow(cfg, flow, run_dir: Path, logger, app) -> bool:
             runtime=cfg.runtime,
             mcp_servers=cfg.mcp_servers,
             toolservices=cfg.toolservices,
+            telemetry=Telemetry(span_ratio=cfg.span_ratio, interval_s=cfg.metrics_interval),
+            timeout_s=cfg.timeout,
             population=PopulationConfig(
                 workers=cfg.workers,
                 stagger_batch=cfg.stagger_batch,
@@ -193,20 +203,13 @@ def main(argv=None) -> int:
     run_dir = Path(cfg.run_dir or f"runs/screening-{cfg.agents}-{time.strftime('%Y%m%dT%H%M%S')}")
     run_dir.mkdir(parents=True, exist_ok=True)
     from autonmi.assemble import assemble
-    from autonmi.telemetry import configure
-
-    shutdown = configure(run_dir, run_id=run_dir.name, interval_s=1.0)
-    import os
 
     if float(os.environ.get("AUTONMI_STACKS") or 0) > 0:  # every thread's stack, every s seconds
         import faulthandler
 
         stacks = open(run_dir / "launcher-stacks.txt", "w")  # noqa: SIM115
         faulthandler.dump_traceback_later(float(os.environ["AUTONMI_STACKS"]), repeat=True, file=stacks)
-    try:
-        rc = asyncio.run(run_miniapp(cfg, run_dir))
-    finally:
-        shutdown()
+    rc = asyncio.run(run_miniapp(cfg, run_dir))  # the campaign configures Flowgentic's export, and shuts it down
     summary = assemble(run_dir)
     print(
         f"[screening] assembled: {summary['agents']} agents, {summary['simulations']} simulations, "

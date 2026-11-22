@@ -1,7 +1,9 @@
-# rascal
+# AUTONMI
 
-RASCAL runs LangGraph agents at HPC scale on RHAPSODY (task execution), RaDEX (in-memory data on
-Dragon's distributed dictionary) and Dragon. This repository holds its benchmark: an
+AUTONMI runs agents at HPC scale on RHAPSODY (task execution), RaDEX (in-memory data on Dragon's
+distributed dictionary) and Dragon. Its first code, the `rascal` package, runs LangGraph agents and
+keeps its name until the repository's rename; the framework grows beside it (`src/autonmi`, below).
+This repository holds its benchmark: an
 application-independent, parameterized workload of agent workflows, not a mini-app. Each agent has
 a local model, tools (simulations and MCP) and memory, and a run reports how many agents are
 working, waiting and making model requests over time, with time to solution, throughput and
@@ -335,10 +337,21 @@ Flowgentic's loop, or a scripted agent whose code chooses each step.
   are scripted agents, and their results equal the other two layers'.
 - The run's telemetry: the run's `MiniApp` assembles and verifies it. Each population's engine is a
   part of the run, with a `MiniApp` of its own; Flowgentic's OpenTelemetry export and the
-  application's rows are components with verifiers (`autonmi.telemetry.verify_export`,
-  `autonmi.assemble.verify_rows`); the checks across them are in `autonmi.assemble`. The report is
-  `RUN/launcher/*.wfminiapi.report.json`; `python -m wfMiniAPI.verify RUN/launcher` verifies the run
-  again from its files. `autonmi.assemble` then writes the summary, `summary.json`.
+  application's rows are components with verifiers (`autonmi.telemetry.verify_export`, on Flowgentic's
+  own reader `flowgentic.telemetry.read_export`, and `autonmi.assemble.verify_rows`); the checks across
+  them are in `autonmi.assemble`. The report is `RUN/launcher/*.wfminiapi.report.json`;
+  `python -m wfMiniAPI.verify RUN/launcher` verifies the run again from its files. `autonmi.assemble`
+  then writes the summary, `summary.json`.
+- The export (`CampaignConfig.telemetry`, `autonmi.telemetry.Telemetry`) is Flowgentic's setup for
+  scale by default: a tenth of the agents' spans, no exemplars, metrics every 10 s. A parity run keeps
+  every span (`Telemetry.every_span()`, or the example's `--span-ratio 1`), and the export's check then
+  compares each fleet's `chat` spans with its calls.
+- An application's rows carry `agent_id`, `finished` and `simulations`, the tasks its agent's task
+  tools completed (an agent that failed included); AUTONMI adds the agent's end and its model calls
+  (`AgentDefinition.rows`).
+- The populations run as one. When one fails, or the run outlasts `CampaignConfig.timeout_s`, the
+  campaign cancels the others, waits for them, records why (`RUN/app/failure.json`, and the check
+  `every_population_ran` in the run's report) and raises; the services stop only after.
 
 ```bash
 .venv/bin/python examples/screening/miniapp.py --agents 200 --populations 2 --sim-median 0.05 --no-burn
@@ -356,8 +369,11 @@ Flowgentic's loop, or a scripted agent whose code chooses each step.
 | MCP servers | `--mcp-servers` processes on 127.0.0.1 (4, as the demo) | the same |
 | Flowgentic's OpenTelemetry export | `RUN/otel/` | one per population process, `RUN/otel/p<index>/`, merged by the assembly |
 
-The services and the store are the demo's own (`rascal.launch.runtime`). Under Dragon, run the
-mini-app with `dragon -s`:
+The services and the store are the demo's own (`rascal.launch.runtime`); under Dragon the store is
+`CampaignConfig.store_managers` RaDEX managers of `store_manager_gib` each (4 of 2 GiB by default).
+Under Dragon a campaign runs on one node, and refuses more: populations are not placed on nodes yet,
+and each one's native backend would start its workers on every node. Run the mini-app with
+`dragon -s`:
 
 ```bash
 python -m dragon -s examples/screening/miniapp.py --runtime dragon --populations 2 --workers 52 \
@@ -376,33 +392,34 @@ thinking off), the demo's admission caps (`--cap-tokens`, `--cap-requests`), and
 | Check | What it compares |
 |---|---|
 | `telemetry_complete` | every part (the mini-app's engine, each population's) and component (Flowgentic's export, the rows, the servers' counters) complete |
-| `simulation_tasks_match_the_application` | per population, the simulation tasks its engine completed and the simulations its agents counted |
-| `fleet_calls_match_the_rows` | the fleet's requests in Flowgentic's metrics and the model calls in the agents' rows |
-| `chat_spans_match_the_requests` | Flowgentic's `chat` spans, from every process, and its fleet's requests: no span lost |
-| `tokens_match_the_servers` | with `--model openai`: the prompt and generated tokens and the requests on Flowgentic's spans and the servers' own counters |
+| `telemetry_complete`, for Flowgentic's export | also Flowgentic's own check (`Export.check`): every process's metrics, no file cut short, and each fleet's `chat` spans against its calls (with sampled spans, never more spans than calls) |
+| `simulation_tasks_match_the_application` | per population, the tasks its engine completed (it runs only its agents' task tools) and the simulations its agents counted |
+| `fleet_calls_match_the_rows` | the fleets' successful calls in Flowgentic's metrics and the model calls in the agents' rows: a call sent again after an outage counts once |
+| `tokens_match_the_servers` | with `--model openai`: the prompt and generated tokens and the successful calls the fleets counted, against the servers' own counters (`Export.check_servers`) |
 | the application's | for the screening benchmark: every agent verifies, the model calls are as scripted, the tensors go to the store and back |
 
 ### What it needs
 
-Not all released yet: Flowgentic's loop and task tools on AsyncFlow (Flowgentic `main`, 0.6.0's
-candidate: stride-research/flowgentic#153 and #154), AsyncFlow's joinable shutdown (radical.asyncflow#139,
-on `main`), workflow-mini-apps' `MiniApp` for runs of many engines
-(radical-cybertools/workflow-mini-apps#49), RHAPSODY's telemetry, `opentelemetry-sdk`, and
+Flowgentic 0.6.0 (its loop, task tools on AsyncFlow, the public runner API and the telemetry reader;
+tagged `v0.6.0`, not on PyPI), AsyncFlow with its joinable shutdown (radical.asyncflow#139, merged on
+`main`), workflow-mini-apps' `MiniApp` for runs of many engines (radical-cybertools/workflow-mini-apps#49,
+not merged yet), RHAPSODY with rhapsody#121's native backend and its telemetry, `opentelemetry-sdk`, and
 `cloudpickle` for simulations on spawned processes (`PopulationConfig.executor`).
-`requirements-framework.txt` pins the commits; the `framework`
-extra names the packages. The demo stays on `requirements-ci.txt`: Flowgentic `main` changes the fleet
-API `rascal` uses, so the two need separate environments.
+`requirements-framework.txt` pins the commits; the `framework` extra names the packages. The demo stays
+on `requirements-ci.txt`: Flowgentic 0.6.0 changes the fleet API `rascal` uses, so the two need
+separate environments.
 
 ### Tests
 
 `tests/test_autonmi.py`, `tests/test_autonmi_units.py` and `tests/test_scripted.py`, in CI's `framework`
 job; they skip without the framework's dependencies, as in the `unit` job. `tests/test_scripted.py` runs a
 toy scripted application through a population: the fan-out, steps that call the model, suspension, the
-cap on live agents, and simulations on spawned processes. The others run the example, the demo's tool path (4 MCP
-servers, a tool service per population), the vLLM path against two fake servers (`tests/fake_vllm.py`:
-the screening stub behind OpenAI's chat API, with vLLM's `/health` and counters), and workflow-mini-apps'
-contract check on the example. The Dragon test starts its own runtime, so run it on a node with
-Dragon, outside `dragon`:
+cap on live agents, simulations on spawned processes, the runner's refusals, and a campaign whose
+populations fail or run out of time. The others run the example, the demo's tool path (4 MCP servers, a
+tool service per population), the vLLM path against two fake servers (`tests/fake_vllm.py`: the
+screening stub behind OpenAI's chat API, with vLLM's `/health` and counters), a model outage the fleet
+waits out, and workflow-mini-apps' contract check on the example. The Dragon test starts its own
+runtime, so run it on a node with Dragon, outside `dragon`:
 
 ```bash
 AUTONMI_DRAGON_TEST=1 python -m pytest -m dragon tests/test_autonmi.py
@@ -411,15 +428,17 @@ AUTONMI_DRAGON_TEST=1 python -m pytest -m dragon tests/test_autonmi.py
 `AUTONMI_STACKS=<s>` writes every thread's stack every s seconds: in the mini-app's process
 (`RUN/launcher-stacks.txt`), and in a population's process once it has returned
 (`RUN/populations/p<index>/stacks.txt`), where it should exit at once. It found a population's process
-stuck at exit releasing a Dragon queue; populations now close their queues before they return.
+stuck at exit releasing a Dragon queue; populations now close their queues before they return,
+whatever fails before, and RHAPSODY's native backend reports a function task on its result
+(rhapsody#121).
 
 ### Runs
 
-The first runs and their records: one process with the stub at 1K and 10K agents
-(claude-collab `autonmi/experiments/2026-11-21-framework-stress/`), and end to end under Dragon with
-vLLM at the demo's 1K setting, 1,000 of 1,000 agents identical to the demo's
-(`autonmi/experiments/2026-11-21-e2e-dragon-vllm/`). Their job scripts are in `jobs/framework/`, and
-`scripts/compare_e2e.py` puts the demo's and the framework's runs side by side.
+The first runs: one process with the stub at 1K and 10K agents, and end to end under Dragon with vLLM
+at the demo's 1K setting, 1,000 of 1,000 agents identical to the demo's. Their records, with their job
+scripts, are kept with the project's experiment records. `scripts/parity_screening.py` compares a run's
+agents with the demo's, and `scripts/compare_e2e.py` puts the demo's and the framework's runs side by
+side.
 
 Not yet ported to the screening application: notes, the reasoning knob, the nudge, long tool results.
 Not yet built: the services as AsyncFlow services, populations placed across nodes.

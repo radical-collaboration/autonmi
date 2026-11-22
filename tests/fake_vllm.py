@@ -7,6 +7,9 @@ It answers what the framework and the demo's sampler ask a vLLM server: `GET /he
 
     with FakeVllm(stub, key="secret") as server:
         server.url    # http://127.0.0.1:<port>
+
+With `refuse=N` it answers its first N chat requests 503, as a server that is not ready yet does:
+the fleet waits it out (`autonmi.models.ServerRecovery`) and sends them again.
 """
 
 from __future__ import annotations
@@ -35,10 +38,12 @@ class _Server(ThreadingHTTPServer):
 
 
 class FakeVllm:
-    def __init__(self, stub, key: str | None = None, model: str = "fake-model") -> None:
+    def __init__(self, stub, key: str | None = None, model: str = "fake-model", refuse: int = 0) -> None:
         self.stub = stub
         self.key = key
         self.model = model
+        self.refuse = refuse  # chat requests still to refuse
+        self.refused = 0
         self.counts = dict.fromkeys(COUNTERS, 0)
         self.requests: list[dict] = []  # the request bodies, in order
         self._lock = threading.Lock()
@@ -123,6 +128,14 @@ class FakeVllm:
                     self._send(401, b'{"error": {"message": "bad key", "code": 401}}')
                     return
                 body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))))
+                with fake._lock:
+                    refuse = fake.refuse > 0
+                    if refuse:
+                        fake.refuse -= 1
+                        fake.refused += 1
+                if refuse:
+                    self._send(503, b'{"error": {"message": "not ready", "code": 503}}')
+                    return
                 try:
                     out = fake.complete(body)
                 except Exception as exc:  # noqa: BLE001 - the stub's failure is the server's 500

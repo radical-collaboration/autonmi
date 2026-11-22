@@ -1,15 +1,17 @@
 # AUTONMI's framework (src/autonmi), for CI's `framework` job and for runs: the commits it needs until
-# they are released. The demo (src/rascal) stays on requirements-ci.txt: Flowgentic main changes the
+# they are released. The demo (src/rascal) stays on requirements-ci.txt: Flowgentic 0.6.0 changes the
 # fleet API that rascal uses, so the two run in separate environments.
 mcp==2.3.0
 mcp-types==2.3.0
-# RHAPSODY at rhapsody#121's head, as the demo's, with its telemetry (the engines' checkpoints)
-rhapsody-py[telemetry] @ git+https://github.com/radical-cybertools/rhapsody@2523ead4a182987b7094b4c6584b57f80d7de6fc
-# Flowgentic main with #153 (its loop), #154 (task tools on AsyncFlow) and #156 (the runner API: current_agent,
-# activity, wait, per-call model arguments): 0.6.0's candidate
-flowgentic[rhapsody,mcp] @ git+https://github.com/stride-research/flowgentic@4979bbc82c4f825eb2c3d7f0da48cf881c4ca123
-# AsyncFlow main with radical.asyncflow#139 (the joinable shutdown)
-radical.asyncflow @ git+https://github.com/radical-cybertools/radical.asyncflow@612fc25d1ebbcc62ec9f49f1ccfe18405740a196
+# RHAPSODY at rhapsody#121's head (41da6a8: a function task that runs as its own Dragon process is
+# reported on its result, not on its process's exit), with its telemetry (the engines' checkpoints);
+# the demo stays on 2523ead
+rhapsody-py[telemetry] @ git+https://github.com/radical-cybertools/rhapsody@41da6a8c451b33cc86a55f66d82a06f6cd06bfcb
+# Flowgentic 0.6.0, the tag v0.6.0 (not on PyPI): its loop, task tools on AsyncFlow, the runner API
+# (current_agent, activity, wait, per-call model arguments) and the telemetry reader (read_export)
+flowgentic[rhapsody,mcp] @ git+https://github.com/stride-research/flowgentic@22434ac9bb8e75b8b4aedd6256e57ecddd393a34
+# AsyncFlow main's merge of radical.asyncflow#139 (the joinable shutdown), as wfMiniAPI 0.2.0 pins it
+radical.asyncflow @ git+https://github.com/radical-cybertools/radical.asyncflow@3f18cc86596aaafa6a7efff20b7fefb8e11e9fc9
 opentelemetry-sdk>=1.30
 # simulations on spawned processes (PopulationConfig.executor): RHAPSODY's process pools pickle with it
 cloudpickle>=3

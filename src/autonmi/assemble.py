@@ -22,8 +22,6 @@ import sys
 from collections import defaultdict
 from pathlib import Path
 
-SIM_FUNCTIONS = ("run_simulation", "evaluate", "evaluate_fixture")
-
 
 def _jsonl(path: Path):
     with open(path) as f:
@@ -39,7 +37,9 @@ def _checkpoint(directory: Path) -> Path | None:
 
 
 def tasks_of(path: Path) -> dict:
-    """Task events of one checkpoint: completed simulations' end times, and counts by type."""
+    """Task events of one population's checkpoint: completed tasks' end times, and counts by type.
+    A population's engine runs only its agents' task tools, so every completed task is one of
+    theirs (the `simulations` of the rows)."""
     counts: dict[str, int] = defaultdict(int)
     sim_ends, sim_runs, first = [], [], None
     for rec in _jsonl(path):
@@ -50,102 +50,11 @@ def tasks_of(path: Path) -> dict:
         if first is None and t is not None:
             first = t
         counts[et] += 1
-        if et == "TaskCompleted" and (rec.get("attributes") or {}).get("executable") in SIM_FUNCTIONS:
+        if et == "TaskCompleted":
             sim_ends.append(t)
             if rec.get("duration_seconds") is not None:
                 sim_runs.append(rec["duration_seconds"])
     return {"counts": dict(counts), "sim_ends": sorted(sim_ends), "sim_run_s": sim_runs, "t0": first}
-
-
-def metrics_of(path: Path) -> dict:
-    """Flowgentic's metrics over time: agents by state, the fleet's requests (cumulative counts)."""
-    agents: dict[float, dict[str, float]] = defaultdict(dict)
-    requests: dict[float, float] = defaultdict(float)
-    agent_time: dict[float, dict[str, float]] = defaultdict(dict)  # cumulative counter, by export
-    for export in _jsonl(path):
-        for rm in export.get("resource_metrics", []):
-            for sm in rm.get("scope_metrics", []):
-                for m in sm.get("metrics", []):
-                    name, points = m.get("name"), (m.get("data") or {}).get("data_points", [])
-                    for p in points:
-                        t = p.get("time_unix_nano", 0) / 1e9
-                        attrs = p.get("attributes") or {}
-                        if name == "flowgentic.agents":
-                            state = attrs.get("flowgentic.agent.state", "?")
-                            agents[t][state] = agents[t].get(state, 0) + p.get("value", 0)
-                        elif name == "flowgentic.fleet.request.duration":
-                            requests[t] += p.get("count", 0)
-                        elif name == "flowgentic.agent.time":
-                            cat = attrs.get("flowgentic.agent.category", "?")
-                            agent_time[t][cat] = agent_time[t].get(cat, 0.0) + p.get("value", 0.0)
-    last = agent_time[max(agent_time)] if agent_time else {}
-    cats = {k: round(v, 3) for k, v in last.items()}
-    times = sorted(agents)
-    return {
-        "agents_by_state": {"t": times, "series": [agents[t] for t in times]},
-        "requests": {"t": sorted(requests), "count": [requests[t] for t in sorted(requests)]},
-        "agent_seconds_by_category": cats,
-    }
-
-
-def metrics_of_dir(root: Path) -> dict:
-    """`metrics_of` over every process's export under `root` (`metrics.jsonl`, and one per
-    population in a process of its own, `p<index>/metrics.jsonl`), merged: at each export time, each
-    process's latest values (its gauges and cumulative counters) summed over the processes."""
-    per_file = [metrics_of(p) for p in sorted(Path(root).rglob("metrics.jsonl"))]
-    per_file = [m for m in per_file if m["agents_by_state"]["t"] or m["requests"]["t"]]
-    if len(per_file) == 1:
-        return {**per_file[0], "exports": len(per_file[0]["agents_by_state"]["t"])}
-
-    def merged(key: str, field: str, empty, add):
-        times = sorted({t for m in per_file for t in m[key]["t"]})
-        out, idx, last = [], [0] * len(per_file), [empty() for _ in per_file]
-        for t in times:
-            for i, m in enumerate(per_file):
-                ts = m[key]["t"]
-                while idx[i] < len(ts) and ts[idx[i]] <= t:
-                    last[i] = m[key][field][idx[i]]
-                    idx[i] += 1
-            out.append(add(last))
-        return times, out
-
-    def add_states(points):
-        total: dict[str, float] = defaultdict(float)
-        for p in points:
-            for k, v in p.items():
-                total[k] += v
-        return dict(total)
-
-    st, series = merged("agents_by_state", "series", dict, add_states)
-    rt, counts = merged("requests", "count", float, sum)
-    cats: dict[str, float] = defaultdict(float)
-    for m in per_file:
-        for k, v in m["agent_seconds_by_category"].items():
-            cats[k] += v
-    return {
-        "agents_by_state": {"t": st, "series": series},
-        "requests": {"t": rt, "count": counts},
-        "agent_seconds_by_category": {k: round(v, 3) for k, v in cats.items()},
-        "exports": sum(len(m["agents_by_state"]["t"]) for m in per_file),
-    }
-
-
-def spans_of_dir(root: Path) -> dict:
-    """Flowgentic's `chat` spans (one per model call it sent), with their token usage, from every
-    process's `spans.jsonl` under `root`; and the calls that ended in an error."""
-    out = {"chat_spans": 0, "chat_errors": 0, "input_tokens": 0, "output_tokens": 0, "cache_read_input_tokens": 0}
-    for path in sorted(Path(root).rglob("spans.jsonl")):
-        for span in _jsonl(path):
-            attrs = span.get("attributes") or {}
-            if attrs.get("gen_ai.operation.name") != "chat":
-                continue
-            out["chat_spans"] += 1
-            if (span.get("status") or {}).get("status_code") == "ERROR" or "error.type" in attrs:
-                out["chat_errors"] += 1
-            out["input_tokens"] += int(attrs.get("gen_ai.usage.input_tokens") or 0)
-            out["output_tokens"] += int(attrs.get("gen_ai.usage.output_tokens") or 0)
-            out["cache_read_input_tokens"] += int(attrs.get("gen_ai.usage.cache_read.input_tokens") or 0)
-    return out
 
 
 VLLM_COUNTERS = {
@@ -186,28 +95,26 @@ def verify_vllm(files):
     return ComponentReport(not reasons, counts=counts, reasons=tuple(reasons))
 
 
-def chat_spans_match_the_requests(run):
-    """Flowgentic's `chat` spans (from every process) equal its fleet's requests (its metrics): no
-    span was dropped or lost between the processes and the run's files."""
-    c = run.components["flowgentic"]["counts"]
-    return c.get("chat_spans") == c.get("fleet_requests"), {
-        "chat_spans": c.get("chat_spans"),
-        "fleet_requests": c.get("fleet_requests"),
-        "chat_errors": c.get("chat_errors"),
-    }
-
-
 def tokens_match_the_servers(run):
-    """The tokens Flowgentic recorded on its `chat` spans equal the model servers' own counters over
-    the run: prompt tokens, generated tokens, and successful requests."""
-    f = run.components["flowgentic"]["counts"]
+    """The tokens and successful calls Flowgentic's fleets counted equal the model servers' own
+    counters over the run (`flowgentic.telemetry`'s `check_servers`): prompt tokens, generated
+    tokens, and successful requests."""
+    from autonmi.telemetry import read
+
     v = run.components["vllm"]["counts"]
-    pairs = {
-        "prompt_tokens": (f.get("input_tokens"), v.get("prompt_tokens")),
-        "generated_tokens": (f.get("output_tokens"), v.get("generation_tokens")),
-        "requests": (f.get("chat_spans", 0) - f.get("chat_errors", 0), v.get("requests")),
+    problems = read(run.components["flowgentic"]["files"]).check_servers(
+        prompt_tokens=v.get("prompt_tokens"), completion_tokens=v.get("generation_tokens"), requests=v.get("requests")
+    )
+    f = run.components["flowgentic"]["counts"]
+    ours = {
+        "prompt_tokens": f.get("input_tokens"),
+        "generated_tokens": f.get("output_tokens"),
+        "requests": f.get("fleet_calls", 0) - f.get("failed_calls", 0),
     }
-    return all(a == b for a, b in pairs.values()), {k: {"flowgentic": a, "servers": b} for k, (a, b) in pairs.items()}
+    theirs = {"prompt_tokens": v.get("prompt_tokens"), "generated_tokens": v.get("generation_tokens")}
+    theirs["requests"] = v.get("requests")
+    detail = {k: {"flowgentic": ours[k], "servers": theirs[k]} for k in ours}
+    return not problems, {**detail, "problems": problems}
 
 
 CATEGORY = {
@@ -241,21 +148,27 @@ def verify_rows(files):
 
 
 def simulations_match(run):
-    """Per population, the simulation tasks its engine completed equal the simulations its agents
-    counted."""
+    """Per population, the tasks its engine completed equal the simulations its agents counted. A
+    population's engine runs only its agents' task tools, so every completed task counts."""
     app = run.components["application"]["counts"]["simulations"]
-    tasks = {
-        name: sum(n for exe, n in part.get("completed_by_executable", {}).items() if exe in SIM_FUNCTIONS)
-        for name, part in run.parts.items()
-    }
+    tasks = {name: sum(part.get("completed_by_executable", {}).values()) for name, part in run.parts.items()}
     return tasks == app, {"tasks": tasks, "application": app}
 
 
 def fleet_calls_match(run):
-    """The fleet's model calls in Flowgentic's export equal the calls in the agents' rows."""
-    otel = run.components["flowgentic"]["counts"].get("fleet_requests")
+    """The fleets' successful model calls in Flowgentic's export equal the calls in the agents' rows
+    (a call that took several requests, as after an outage, is one call)."""
+    f = run.components["flowgentic"]["counts"]
+    calls = f.get("fleet_calls")
+    ok = None if calls is None else calls - f.get("failed_calls", 0)
     rows = run.components["application"]["counts"].get("model_calls")
-    return otel == rows, {"otel": otel, "rows": rows}
+    return ok == rows, {
+        "otel": ok,
+        "rows": rows,
+        "failed_calls": f.get("failed_calls"),
+        "requests": f.get("requests"),
+        "retries": f.get("retries"),
+    }
 
 
 def assemble(run_dir: str | Path) -> dict:
@@ -290,20 +203,25 @@ def assemble(run_dir: str | Path) -> dict:
         if tasks["t0"] is not None:
             t0 = tasks["t0"] if t0 is None else min(t0, tasks["t0"])
 
-    met = metrics_of_dir(run / "otel") if any((run / "otel").rglob("metrics.jsonl")) else None
+    export = None
+    if any((run / "otel").rglob("metrics.jsonl")):
+        from autonmi.telemetry import read
+
+        try:
+            export = read(run / "otel")
+        except (OSError, ValueError):
+            export = None
     calls = rows.get("model_calls")
     ends = sorted(all_sim_ends)
     span = (ends[-1] - t0) if ends and t0 else None
     states = None
-    if met and met["agents_by_state"]["t"]:
-        ts = met["agents_by_state"]["t"]
-        base = ts[0]
-        states = {"t_s": [round(t - base, 2) for t in ts]}
+    if export is not None and export.agents:
+        base = export.agents[0][0]
+        points = [point for _, point in export.agents]
+        states = {"t_s": [round(t - base, 2) for t, _ in export.agents]}
         for cat in ("working", "waiting", "model_request"):
-            states[cat] = [
-                sum(v for s, v in point.items() if CATEGORY.get(s) == cat) for point in met["agents_by_state"]["series"]
-            ]
-        states["done"] = [point.get("done", 0) for point in met["agents_by_state"]["series"]]
+            states[cat] = [sum(v for s, v in point.items() if CATEGORY.get(s) == cat) for point in points]
+        states["done"] = [point.get("done", 0) for point in points]
     summary = {
         "application": campaign["application"],
         "populations": len(per_pop),
@@ -313,7 +231,7 @@ def assemble(run_dir: str | Path) -> dict:
         "simulations_span_s": round(span, 3) if span else None,
         "simulations_per_s": round(len(ends) / span, 2) if span else None,
         "model_calls_per_s": round(calls / span, 2) if span and calls is not None else None,
-        "agent_seconds_by_category": met and met["agent_seconds_by_category"],
+        "agent_seconds_by_state": export and {k: round(v, 3) for k, v in export.agent_seconds.items()},
         "flowgentic_export": (report.get("components", {}).get("flowgentic") or {}).get("counts"),
         "model_servers": (report.get("components", {}).get("vllm") or {}).get("counts"),
         "agent_states_over_time": states,

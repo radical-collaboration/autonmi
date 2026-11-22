@@ -35,6 +35,7 @@ from flowgentic.tools import ToolRuntime
 from autonmi.agent import AgentDefinition, AgentSpec, PopulationContext
 from autonmi.models import model_recovery, model_transports
 from autonmi.scripted import ScriptedAgent, ScriptRunner
+from autonmi.telemetry import Telemetry
 
 
 @dataclass
@@ -64,12 +65,13 @@ class PopulationConfig:
     # agents live at once, suspended ones included (Flowgentic's max_live_agents); None: all of them
     max_live: int | None = None
     # None: the application's stub. Otherwise an OpenAI-compatible fleet: `endpoints` (base URLs) or
-    # `endpoints_file`, `api_key` or `api_key_file`, `name`, `max_tokens`, `timeout_s`,
-    # `thinking_off` (chat-template arguments sent with every call); see `autonmi.models`
+    # `endpoints_file`, `api_key_file` (never the key itself: the settings go into the run's
+    # records), `name`, `max_tokens`, `timeout_s`, `thinking_off` (chat-template arguments sent with
+    # every call), `outage_s`, `poll_s`; see `autonmi.models`
     model: dict | None = None
-    # configure OpenTelemetry in this process, into <run>/otel/p<index>/ (a population in a process
-    # of its own; locally the mini-app's process configures it once)
-    otel: bool = False
+    # configure OpenTelemetry in this process with these settings, into <run>/otel/p<index>/ (a
+    # population in a process of its own; locally the campaign configures it once, in its process)
+    otel: Telemetry | None = None
 
 
 @dataclass
@@ -97,60 +99,44 @@ async def run_population(
     With `part` (the `PartRef` the run's `MiniApp` handed out), the population's engine gets a
     `MiniApp` of its own that reports into the run's, as workflow-mini-apps' runs of many engines
     do; without it, the population verifies its checkpoint alone.
+
+    Whatever fails, the population shuts down what it started, in order: the engine (with its
+    telemetry and its `MiniApp`), the fleet's transports, the OpenTelemetry export, the tool-service
+    client, and last the Dragon queues it was handed, so that its process can exit.
     """
-    from radical.asyncflow import WorkflowEngine
-
-    if part is not None:
-        from wfMiniAPI.api import MiniApp
-
     run_dir = Path(run_dir)
     pdir = run_dir / "populations" / f"p{index:03d}"
     pdir.mkdir(parents=True, exist_ok=True)
-    otel_shutdown = None
-    if cfg.otel:
-        from autonmi.telemetry import configure
+    async with contextlib.AsyncExitStack() as stack:
+        if isinstance(service, tuple):  # (requests, replies, index): Dragon queues, for a client made here
+            stack.callback(_close_queues, service[:2])  # first in, so it runs last, whatever fails
+            from flowgentic.tools.service import ToolServiceClient
 
-        otel_shutdown = configure(run_dir, run_id=run_dir.name, interval_s=1.0, name=f"p{index:03d}")
-    if store is None:  # a population in its own process opens the store by its spec
-        from rascal.store import open_store
+            service = ToolServiceClient(*service)
+            service.start()
+            stack.callback(service.stop)
+        if cfg.otel is not None:
+            from autonmi.telemetry import configure
 
-        store = open_store(store_spec)
-    client, own_queues = None, ()
-    if isinstance(service, tuple):  # (requests, replies, index): Dragon queues, for a client made here
-        from flowgentic.tools.service import ToolServiceClient
+            # every agent has ended when it runs: the export holds the population's final counts
+            stack.callback(configure(run_dir, run_id=run_dir.name, settings=cfg.otel, name=f"p{index:03d}"))
+        if store is None:  # a population in its own process opens the store by its spec
+            from rascal.store import open_store
 
-        own_queues = service[:2]
-        client = service = ToolServiceClient(*service)
-        client.start()
-    if cfg.backend == "dragon":
-        from rhapsody.backends import DragonNativeExecutionBackend
-
-        backend = await DragonNativeExecutionBackend(workers_per_node=cfg.workers)
-    elif cfg.backend == "concurrent":
-        from rhapsody.backends import ConcurrentExecutionBackend
-
-        options = {"reuse_event_loop": True} if cfg.reuse_event_loop else {}
-        backend = await ConcurrentExecutionBackend(_executor(cfg), **options)
-    else:
-        raise ValueError(f"unknown population backend {cfg.backend!r}")
-    engine = await WorkflowEngine.create(backend=backend)
-    telemetry = await engine.start_telemetry(
-        checkpoint_path=str(pdir / "rhapsody"), resource_poll_interval=cfg.resource_poll_interval
-    )
-    pop = PopulationContext(
-        index=index,
-        agent_ids=[s.id for s in specs],
-        store=store,
-        store_spec=store_spec,
-        run_dir=run_dir,
-        knobs=definition.knobs,
-    )
-    t0 = time.time()
-    miniapp = MiniApp(engine, telemetry, part_of=part) if part is not None else None
-    try:
-        async with miniapp if miniapp is not None else contextlib.nullcontext():
+            store = open_store(store_spec)
+        engine = await _start_engine(stack, cfg, pdir, part)
+        t0 = time.time()
+        pop = PopulationContext(
+            index=index,
+            agent_ids=[s.id for s in specs],
+            store=store,
+            store_spec=store_spec,
+            run_dir=run_dir,
+            knobs=definition.knobs,
+        )
+        async with engine.miniapp if engine.miniapp is not None else contextlib.nullcontext():
             agent = definition.build(pop)
-            runtime = ToolRuntime(service=service, engine=engine, telemetry=telemetry, order=agent.order)
+            runtime = ToolRuntime(service=service, engine=engine.flow, telemetry=engine.telemetry, order=agent.order)
             if agent.on_task is not None:
                 runtime.add_listener(agent.on_task)
             if cfg.model:  # the model job's servers, waited out when one goes away
@@ -158,6 +144,7 @@ async def run_population(
                 recovery = model_recovery(cfg.model, replicas)
             else:
                 replicas, recovery = [definition.stub(r) for r in range(cfg.stub_replicas)], None
+            stack.push_async_callback(_close_transports, replicas, recovery)
             fleet = Fleet(
                 replicas,
                 admission=TokenAdmission(cfg.cap_tokens, cfg.cap_requests)
@@ -232,28 +219,85 @@ async def run_population(
                 "fleet_calls": sum(c[0] for c in calls.values()),
                 "model_outages": recovery.stats() if recovery is not None else None,
             }
-    finally:
-        try:
-            await engine.shutdown()
-        finally:
-            await telemetry.stop()
-            if miniapp is not None:
-                miniapp.verify()
-            if client is not None:
-                client.stop()
-                _close_queues(own_queues)
-            if otel_shutdown is not None:
-                otel_shutdown()  # every agent has ended: the export holds the population's final counts
-    if miniapp is not None:
-        stats["telemetry"] = {"checked": True, **miniapp.report.to_dict()}
+    if engine.miniapp is not None:
+        stats["telemetry"] = {"checked": True, **engine.miniapp.report.to_dict()}
     else:
-        stats["telemetry"] = _verify(pdir / "rhapsody", engine.uid)
+        stats["telemetry"] = _verify(pdir / "rhapsody", engine.flow.uid)
     app = run_dir / "app"
     app.mkdir(parents=True, exist_ok=True)
     (app / f"agents-p{index:03d}.jsonl").write_text("".join(json.dumps(r, default=str) + "\n" for r in rows))
     (pdir / "population.json").write_text(json.dumps(stats, indent=1, default=str) + "\n")
     _stacks_if_stuck(pdir / "stacks.txt")
     return PopulationResult(index, len(specs), rows, stats, stats["telemetry"])
+
+
+@dataclass
+class _Engine:
+    """A population's engine, as far as it started: its backend, engine, telemetry and `MiniApp`."""
+
+    backend: Any = None
+    flow: Any = None
+    telemetry: Any = None
+    miniapp: Any = None
+
+    async def stop(self) -> None:
+        """Shut the engine down (or its backend, if the engine never started), then stop its
+        telemetry, then verify its `MiniApp` part: each step runs whatever failed before it."""
+        try:
+            if self.flow is not None:
+                await self.flow.shutdown()
+            elif self.backend is not None:
+                await self.backend.shutdown()
+        finally:
+            try:
+                if self.telemetry is not None:
+                    await self.telemetry.stop()
+            finally:
+                if self.miniapp is not None:
+                    self.miniapp.verify()
+
+
+async def _start_engine(stack: contextlib.AsyncExitStack, cfg: PopulationConfig, pdir: Path, part: Any) -> _Engine:
+    """The population's engine on its backend, with its telemetry and its `MiniApp`; the stack stops
+    whatever of it started. Its working files (AsyncFlow's session directory) go under `pdir`."""
+    from radical.asyncflow import WorkflowEngine
+
+    engine = _Engine()
+    stack.push_async_callback(engine.stop)
+    if cfg.backend == "dragon":
+        from rhapsody.backends import DragonNativeExecutionBackend
+
+        engine.backend = await DragonNativeExecutionBackend(workers_per_node=cfg.workers)
+    elif cfg.backend == "concurrent":
+        from rhapsody.backends import ConcurrentExecutionBackend
+
+        options = {"reuse_event_loop": True} if cfg.reuse_event_loop else {}
+        engine.backend = await ConcurrentExecutionBackend(_executor(cfg), **options)
+    else:
+        raise ValueError(f"unknown population backend {cfg.backend!r}")
+    engine.flow = await WorkflowEngine.create(backend=engine.backend, work_dir=str(pdir))
+    engine.telemetry = await engine.flow.start_telemetry(
+        checkpoint_path=str(pdir / "rhapsody"), resource_poll_interval=cfg.resource_poll_interval
+    )
+    if part is not None:
+        from wfMiniAPI.api import MiniApp
+
+        engine.miniapp = MiniApp(engine.flow, engine.telemetry, part_of=part)
+    return engine
+
+
+async def _close_transports(replicas: list, recovery: Any) -> None:
+    """Close the fleet's transports (an `HTTPTransport` holds an httpx client), those a recovery
+    rebuilt included."""
+    rebuilt = getattr(getattr(getattr(recovery, "check", None), "__self__", None), "transports", [])
+    seen: set[int] = set()
+    for t in [*replicas, *rebuilt]:
+        close = getattr(t, "aclose", None)
+        if close is None or id(t) in seen:
+            continue
+        seen.add(id(t))
+        with contextlib.suppress(Exception):
+            await close()
 
 
 def _executor(cfg: PopulationConfig):
@@ -273,9 +317,9 @@ def _close_queues(queues, timeout: float = 30.0) -> None:
 
     A Dragon queue unpickled in a process holds a reference to its channels, and releases it (a
     Global Services request) when closed, or else in `__del__` at the process's exit. That request
-    at interpreter exit can wait for good (job 34320), and RHAPSODY's native backend reports a
-    function task that runs as its own process only once the process exits, so the population's
-    task would never end. `close()` marks the queue closed before its request, so `__del__` at exit
+    at interpreter exit can wait for good, and RHAPSODY's native backend before rhapsody#121's
+    `41da6a8` reported a function task that runs as its own process only once the process exited,
+    so the population's task would never end. `close()` marks the queue closed before its request, so `__del__` at exit
     does nothing. Each close runs in a daemon thread, bounded by `timeout`: one that hangs does not
     hold the process, which has already used the queue for the last time."""
     import threading

@@ -1,8 +1,8 @@
 """AUTONMI's framework: the screening mini-app end to end, locally, with stub models.
 
-They need Flowgentic's loop and task tools on an AsyncFlow engine (stride-research/flowgentic#153
-and #154, not released yet), AsyncFlow with the joinable shutdown, and workflow-mini-apps' MiniApp;
-they are skipped where those are missing, as in CI on Flowgentic 0.5.1.
+They need Flowgentic 0.6.0 (its loop, task tools on an AsyncFlow engine, and its telemetry reader),
+AsyncFlow with the joinable shutdown, and workflow-mini-apps' MiniApp; they are skipped where those
+are missing, as in the `unit` CI job on Flowgentic 0.5.1.
 """
 
 from __future__ import annotations
@@ -28,16 +28,7 @@ def _missing(*modules: str) -> list[str]:
     return out
 
 
-def _flowgentic_main() -> list[str]:
-    """Flowgentic main (0.6.0's candidate): its fleet has `HTTPTransport`."""
-    try:
-        from flowgentic.fleet import HTTPTransport  # noqa: F401
-    except ImportError:
-        return ["flowgentic main (flowgentic.fleet.HTTPTransport)"]
-    return []
-
-
-NEEDS = _missing("flowgentic.loop", "wfMiniAPI.api", "radical.asyncflow") or _flowgentic_main()
+NEEDS = _missing("flowgentic.loop", "flowgentic.telemetry", "wfMiniAPI.api", "radical.asyncflow")
 pytestmark = pytest.mark.skipif(bool(NEEDS), reason=f"needs {NEEDS}")
 
 EXAMPLES = Path(__file__).resolve().parents[1] / "examples"
@@ -91,10 +82,12 @@ def _checks(summary: dict) -> dict:
 
 @pytest.mark.live
 def test_screening_with_lookups_through_the_demos_services(tmp_path):
-    """The demo's tool path: 4 MCP servers on 127.0.0.1 and one tool service per population."""
+    """The demo's tool path: 4 MCP servers on 127.0.0.1 and one tool service per population; every
+    span kept, as in a parity run, so the export's check compares each fleet's spans with its calls."""
     rc = _run(
         "screening", "--agents", "30", "--populations", "2", "--workers", "4", "--sim-median", "0.01",
-        "--no-burn", "--stagger-interval", "0.01", "--run-dir", str(tmp_path),
+        "--no-burn", "--stagger-interval", "0.01", "--span-ratio", "1", "--metrics-interval", "1",
+        "--run-dir", str(tmp_path),
     )  # fmt: skip
     summary = _summary(tmp_path)
     assert rc == 0 and summary["exit_hint"] == 0, summary["checks"]
@@ -102,7 +95,8 @@ def test_screening_with_lookups_through_the_demos_services(tmp_path):
     done = sorted((tmp_path / "services").glob("toolservice-?.json"))
     assert [p.name for p in done] == ["toolservice-0.json", "toolservice-1.json"]
     assert sum(json.loads(p.read_text())["received"] for p in done) == 30  # one lookup per agent
-    assert _checks(summary)["chat_spans_match_the_requests"]["ok"]
+    export = summary["flowgentic_export"]
+    assert export["chat_spans"] == export["fleet_calls"] == summary["model_calls"] and not export["spans_sampled"]
 
 
 def _fleet(tmp_path, servers) -> tuple:
@@ -146,6 +140,41 @@ def test_screening_against_model_servers(tmp_path):
     assert "secret" not in (tmp_path / "run" / "campaign.json").read_text()
 
 
+@pytest.mark.live
+def test_a_model_outage_the_fleet_waits_out_passes(tmp_path):
+    """A server refuses its first 3 requests (503, not ready); the fleet waits it out and sends them
+    again. Every call is counted once: the rows, the export's calls and the servers' requests agree,
+    and the run passes."""
+    from fake_vllm import FakeVllm
+
+    from autonmi.apps.screening.stub import ScreeningStub
+    from rascal.config import Benchmark
+
+    bench = Benchmark(agents=30, lookup_calls=0)
+    with (
+        FakeVllm(ScreeningStub(bench), key="secret", refuse=3) as a,
+        FakeVllm(ScreeningStub(bench), key="secret") as b,
+    ):
+        endpoints, key = _fleet(tmp_path, (a, b))
+        rc = _run(
+            "screening", "--agents", "30", "--populations", "2", "--workers", "4", "--lookup-calls", "0",
+            "--sim-median", "0.01", "--no-burn", "--stagger-interval", "0.01", "--model", "openai",
+            "--endpoints-file", str(endpoints), "--api-key-file", str(key), "--vllm-interval", "0.2",
+            "--span-ratio", "1", "--run-dir", str(tmp_path / "run"),
+        )  # fmt: skip
+        served = a.counts["request_success_total"] + b.counts["request_success_total"]
+        refused = a.refused
+    summary = _summary(tmp_path / "run")
+    checks = _checks(summary)
+    assert refused == 3
+    assert rc == 0 and summary["exit_hint"] == 0, summary["checks"]
+    assert checks["fleet_calls_match_the_rows"]["ok"] and checks["tokens_match_the_servers"]["ok"]
+    export = summary["flowgentic_export"]
+    assert export["retries"] == 3 and export["requests"] == export["fleet_calls"] + 3
+    assert export["fleet_calls"] - export["failed_calls"] == summary["model_calls"] == served
+    assert export["chat_spans"] == export["fleet_calls"]  # one span per call, not per try
+
+
 @pytest.mark.dragon
 @pytest.mark.skipif(
     not os.environ.get("AUTONMI_DRAGON_TEST"),
@@ -176,7 +205,7 @@ def test_screening_under_dragon(tmp_path):
     summary = _summary(run)  # `dragon` can exit 0 when its head process failed: the summary decides
     checks = _checks(summary)
     assert proc.returncode == 0 and summary["exit_hint"] == 0, summary["checks"]
-    assert checks["tokens_match_the_servers"]["ok"] and checks["chat_spans_match_the_requests"]["ok"]
+    assert checks["tokens_match_the_servers"]["ok"] and checks["fleet_calls_match_the_rows"]["ok"]
     assert sorted(p.parent.name for p in (run / "otel").glob("p*/metrics.jsonl")) == ["p000", "p001"]
     assert len({json.loads(p.read_text())["index"] for p in run.glob("populations/p*/population.json")}) == 2
 

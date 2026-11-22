@@ -20,7 +20,7 @@ simulations need to be actions: they are where an agent suspends.
 `ScriptRunner` is a Flowgentic runner for the agent host, beside Flowgentic's `LoopRunner` for
 tool-calling agents. Because the state is data, a suspended agent holds no memory: its state goes to
 the store with the tasks it waits on, and comes back when they end. A repeat of a task is safe: the
-tool runtime keys it by agent, call and step.
+tool runtime keys it by agent, call and step, and the runner refuses a `call_id` an agent already used.
 """
 
 from __future__ import annotations
@@ -43,7 +43,8 @@ class Model:
 
 @dataclass(frozen=True)
 class Simulate:
-    """One task. `call_id` names it within the agent (unique per agent); by default `sim<n>`."""
+    """One task. `call_id` names it within the agent, which must not use it again (the runner raises
+    if it does: the tool runtime would return the earlier task); by default `sim<n>`."""
 
     args: dict
     call_id: str | None = None
@@ -79,6 +80,10 @@ class Done:
 Action = Model | Simulate | SimulateAll | Lookup | Remember | Report | Done
 
 
+class SimulationFailed(RuntimeError):
+    """A simulation's task ended in an error; its `__cause__` is the task's own."""
+
+
 @dataclass
 class ScriptedAgent:
     """What a scripted application gives a population (see the module's docstring)."""
@@ -106,7 +111,11 @@ class ScriptRunner:
         self.runtime = runtime
         self.store = store
         self.key_prefix = key_prefix
-        self._asks = inspect.iscoroutinefunction(agent.step)
+        step = agent.step
+        # a coroutine function, or an object whose __call__ is one, gets `ask`
+        self._asks = inspect.iscoroutinefunction(step) or (
+            not inspect.isroutine(step) and inspect.iscoroutinefunction(type(step).__call__)
+        )
         self.model_calls = self.simulations = self.lookups = self.suspensions = 0
 
     def key(self, agent_id: str) -> str:
@@ -114,7 +123,7 @@ class ScriptRunner:
 
     async def start(self, agent) -> Any:
         state = self.agent.start(agent.id, agent.input)
-        return await self._run(agent.id, state, None, {"calls": 0, "sims": 0})
+        return await self._run(agent.id, state, None, {"calls": 0, "sims": 0, "ids": []})
 
     async def resume(self, agent, done: dict) -> Any:
         saved = self.store.get(self.key(agent.id), None)
@@ -138,6 +147,9 @@ class ScriptRunner:
     def _value(self, job) -> Any:
         if job.cancelled():
             raise RuntimeError("the simulation's task was cancelled")
+        exc = job.exception()
+        if exc is not None:  # a new error: the job keeps its own, which must not gain this runner's frames
+            raise SimulationFailed(f"the simulation's task failed: {type(exc).__name__}: {exc}") from exc
         value = job.result()
         tool = self.agent.simulate
         return tool.output(value) if tool.output is not None else value
@@ -157,7 +169,14 @@ class ScriptRunner:
             if self._asks:
                 state, action = await a.step(state, event, ask)
             else:
-                state, action = a.step(state, event)
+                out = a.step(state, event)
+                if inspect.isawaitable(out):
+                    if inspect.iscoroutine(out):
+                        out.close()  # never awaited: no warning at collection
+                    raise TypeError(
+                        "the agent's step returned an awaitable: make it a coroutine function (state, event, ask)"
+                    )
+                state, action = out
             event = None
             if isinstance(action, Model):
                 event = await ask(action.messages, **action.kwargs)
@@ -166,6 +185,8 @@ class ScriptRunner:
                 if isinstance(event, Suspended):
                     return event
             elif isinstance(action, Lookup):
+                if a.lookup is None:
+                    raise TypeError(f"agent {agent_id!r} looked up with no ScriptedAgent.lookup given")
                 with activity(AgentState.TOOL_CALL):
                     event = await a.lookup(agent_id, action.what)
                 self.lookups += 1
@@ -184,9 +205,16 @@ class ScriptRunner:
         """Submit the action's tasks; their value(s), or `Suspended` with the state saved."""
         many = isinstance(action, SimulateAll)
         tool, calls, jobs, suspends = self.agent.simulate, [], [], False
+        ids = count.setdefault("ids", [])
         for sim in action.calls if many else (action,):
             call_id, scope = sim.call_id or f"sim{count['sims']}", str(count["calls"])
-            suspends = suspends or tool.suspends(agent_id, sim.args)
+            if f"{scope}/{call_id}" in ids:
+                raise ValueError(
+                    f"agent {agent_id!r} used call_id {call_id!r} again: it would get the earlier task's value"
+                )
+            ids.append(f"{scope}/{call_id}")
+            if tool.suspends(agent_id, sim.args):  # asked of every call, as a suspend policy counts them
+                suspends = True
             jobs.append(self.runtime.submit(tool, agent_id, call_id, sim.args, scope=scope))
             calls.append((call_id, sim.args, scope))
             count["sims"] += 1

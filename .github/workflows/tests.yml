@@ -25,8 +25,9 @@ jobs:
         run: pytest -q
 
   framework:
-    # AUTONMI's framework (src/autonmi) on Flowgentic main, AsyncFlow main and workflow-mini-apps#49
-    # (requirements-framework.txt). Its Dragon test skips itself; it runs on a node with Dragon.
+    # AUTONMI's framework (src/autonmi) on Flowgentic 0.6.0, AsyncFlow main, RHAPSODY at rhapsody#121
+    # and workflow-mini-apps#49 (requirements-framework.txt). Its Dragon test skips itself; it runs
+    # on a node with Dragon.
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:

@@ -1,7 +1,7 @@
-"""AUTONMI's framework, piece by piece: the model servers' helpers, the merged telemetry, the checks
-across components, and the queue close before a population's process exits.
+"""AUTONMI's framework, piece by piece: the model servers' helpers, the checks across components,
+what a campaign refuses, and a population that fails while it starts.
 
-Skipped where the framework's dependencies are missing (Flowgentic's loop, AsyncFlow, wfMiniAPI), as
+Skipped where the framework's dependencies are missing (Flowgentic 0.6.0, AsyncFlow, wfMiniAPI), as
 in the `unit` CI job on Flowgentic 0.5.1; the `framework` job runs them.
 """
 
@@ -28,16 +28,7 @@ def _missing(*modules: str) -> list[str]:
     return out
 
 
-def _flowgentic_main() -> list[str]:
-    """Flowgentic main (0.6.0's candidate): its fleet has `HTTPTransport`."""
-    try:
-        from flowgentic.fleet import HTTPTransport  # noqa: F401
-    except ImportError:
-        return ["flowgentic main (flowgentic.fleet.HTTPTransport)"]
-    return []
-
-
-NEEDS = _missing("flowgentic.loop", "wfMiniAPI.api", "radical.asyncflow") or _flowgentic_main()
+NEEDS = _missing("flowgentic.loop", "flowgentic.telemetry", "wfMiniAPI.api", "radical.asyncflow")
 pytestmark = pytest.mark.skipif(bool(NEEDS), reason=f"needs {NEEDS}")
 
 
@@ -121,88 +112,7 @@ def test_server_recovery_follows_a_requeued_model_job(tmp_path):
     assert model_recovery(model, transports).outage_s == 1800.0  # the demo's
 
 
-# --- telemetry from many processes ---------------------------------------------------------------
-
-
-def _export(t: float, states: dict, requests: int) -> dict:
-    """One export as OpenTelemetry's console exporter writes it: agents by state, the fleet's requests."""
-    ns = int(t * 1e9)
-    return {
-        "resource_metrics": [
-            {
-                "scope_metrics": [
-                    {
-                        "metrics": [
-                            {
-                                "name": "flowgentic.agents",
-                                "data": {
-                                    "data_points": [
-                                        {"attributes": {"flowgentic.agent.state": s}, "time_unix_nano": ns, "value": v}
-                                        for s, v in states.items()
-                                    ]
-                                },
-                            },
-                            {
-                                "name": "flowgentic.fleet.request.duration",
-                                "data": {"data_points": [{"attributes": {}, "time_unix_nano": ns, "count": requests}]},
-                            },
-                        ]
-                    }
-                ]
-            }
-        ]
-    }
-
-
-def _write(path, exports) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text("".join(json.dumps(e) + "\n" for e in exports))
-
-
-def test_metrics_of_dir_merges_the_processes(tmp_path):
-    from autonmi.assemble import metrics_of_dir
-
-    otel = tmp_path / "otel"
-    _write(otel / "metrics.jsonl", [])  # the mini-app's own process: no agents
-    _write(otel / "p000" / "metrics.jsonl", [_export(1, {"working": 2}, 3), _export(3, {"working": 0, "done": 2}, 5)])
-    _write(otel / "p001" / "metrics.jsonl", [_export(2, {"working": 4}, 1), _export(4, {"done": 4}, 6)])
-    m = metrics_of_dir(otel)
-    assert m["agents_by_state"]["t"] == [1, 2, 3, 4]
-    assert m["agents_by_state"]["series"] == [
-        {"working": 2},
-        {"working": 6},  # p000's 2 and p001's 4
-        {"working": 4, "done": 2},  # p000 now done, p001 still at its last export
-        {"working": 0, "done": 6},
-    ]
-    assert m["requests"]["count"] == [3, 4, 6, 11]
-    assert m["exports"] == 4
-
-
-def test_metrics_of_dir_with_one_process(tmp_path):
-    from autonmi.assemble import metrics_of_dir
-
-    _write(tmp_path / "metrics.jsonl", [_export(1, {"working": 1}, 2), _export(2, {"done": 1}, 4)])
-    m = metrics_of_dir(tmp_path)
-    assert m["requests"]["count"] == [2, 4] and m["exports"] == 2
-
-
-def test_spans_of_dir_counts_chat_spans_and_tokens(tmp_path):
-    from autonmi.assemble import spans_of_dir
-
-    def span(op, tokens_in=0, tokens_out=0, error=False):
-        attrs = {"gen_ai.operation.name": op, "gen_ai.usage.input_tokens": tokens_in}
-        attrs["gen_ai.usage.output_tokens"] = tokens_out
-        return {"attributes": attrs, "status": {"status_code": "ERROR" if error else "UNSET"}}
-
-    _write(tmp_path / "p000" / "spans.jsonl", [span("chat", 100, 5), span("execute_tool"), span("chat", 50, 2)])
-    _write(tmp_path / "p001" / "spans.jsonl", [span("chat", 10, 1, error=True), span("invoke_agent")])
-    assert spans_of_dir(tmp_path) == {
-        "chat_spans": 3,
-        "chat_errors": 1,
-        "input_tokens": 160,
-        "output_tokens": 8,
-        "cache_read_input_tokens": 0,
-    }
+# --- the checks across components ----------------------------------------------------------------
 
 
 def _vllm(tmp_path, series: dict) -> None:
@@ -234,22 +144,111 @@ def test_verify_vllm_fails_when_a_server_restarted(tmp_path):
     assert not verify_vllm(tmp_path / "nowhere").complete
 
 
-def test_checks_across_components():
-    from autonmi.assemble import chat_spans_match_the_requests, tokens_match_the_servers
+def test_fleet_calls_count_a_call_once_however_many_requests_it_took():
+    from autonmi.assemble import fleet_calls_match
 
-    fg = {"chat_spans": 10, "chat_errors": 0, "fleet_requests": 10.0, "input_tokens": 900, "output_tokens": 30}
-    servers = {"prompt_tokens": 900, "generation_tokens": 30, "requests": 10}
-    run = SimpleNamespace(components={"flowgentic": {"counts": fg}, "vllm": {"counts": servers}})
-    assert chat_spans_match_the_requests(run)[0]
-    ok, detail = tokens_match_the_servers(run)
-    assert ok and detail["prompt_tokens"] == {"flowgentic": 900, "servers": 900}
-    servers["generation_tokens"] = 31
-    assert not tokens_match_the_servers(run)[0]
-    fg["chat_spans"] = 9  # a span lost on the way to the run's files
-    assert not chat_spans_match_the_requests(run)[0]
+    fg = {"fleet_calls": 225, "failed_calls": 3, "requests": 228, "retries": 3}
+    run = SimpleNamespace(components={"flowgentic": {"counts": fg}, "application": {"counts": {"model_calls": 222}}})
+    ok, detail = fleet_calls_match(run)
+    assert ok and detail["otel"] == 222  # the rows count successful calls
+    fg["failed_calls"] = 0
+    assert not fleet_calls_match(run)[0]
+
+
+def test_simulations_count_every_task_a_population_completed():
+    """A population's engine runs only its agents' task tools, whatever their functions' names."""
+    from autonmi.assemble import simulations_match
+
+    parts = {"p000": {"completed_by_executable": {"simulate_md": 4, "analyse": 2}}, "p001": {}}
+    app = {"p000": 6, "p001": 0}
+    run = SimpleNamespace(parts=parts, components={"application": {"counts": {"simulations": app}}})
+    assert simulations_match(run)[0]
+    app["p000"] = 4
+    assert not simulations_match(run)[0]
+
+
+# --- what a campaign refuses ---------------------------------------------------------------------
+
+
+def _toy():
+    from test_scripted import Toy
+
+    return Toy(4, asks=True, suspend=False)
+
+
+def test_a_campaign_refuses_a_key_in_its_settings_and_a_used_run_directory(tmp_path):
+    from autonmi import Campaign, CampaignConfig
+    from autonmi.models import api_key
+    from autonmi.population import PopulationConfig
+
+    keyed = PopulationConfig(model={"endpoints": ["http://a:1"], "api_key": "secret"})
+    with pytest.raises(ValueError, match="api_key_file"):
+        Campaign(None, _toy(), CampaignConfig(run_dir=str(tmp_path / "a"), population=keyed))
+    with pytest.raises(ValueError, match="api_key_file"):
+        api_key({"api_key": "secret"})
+    assert not (tmp_path / "a" / "campaign.json").exists()
+    (tmp_path / "b" / "populations").mkdir(parents=True)
+    with pytest.raises(ValueError, match="already holds a run"):
+        Campaign(None, _toy(), CampaignConfig(run_dir=str(tmp_path / "b"), runtime="dragon"))
+
+
+def test_under_dragon_a_campaign_sizes_its_store_and_runs_on_one_node(tmp_path, monkeypatch):
+    import autonmi.campaign
+    from autonmi import Campaign, CampaignConfig
+
+    cfg = CampaignConfig(run_dir=str(tmp_path), runtime="dragon", store_managers=8, store_manager_gib=1.5)
+    campaign = Campaign(None, _toy(), cfg)
+    assert (campaign.runtime.managers, campaign.runtime.manager_gib) == (8, 1.5)
+    monkeypatch.setattr(autonmi.campaign, "_dragon_nodes", lambda: 2)
+    with pytest.raises(RuntimeError, match="one node"):
+        asyncio.run(campaign.start_services())
 
 
 # --- a population's process ----------------------------------------------------------------------
+
+
+class _Queue:
+    """A stand-in for a Dragon queue handed to a population's process: it records its close."""
+
+    def __init__(self) -> None:
+        import queue
+
+        self.q, self.closed = queue.Queue(), False
+
+    def get(self, *args, **kwargs):
+        return self.q.get(*args, **kwargs)
+
+    def put(self, *args, **kwargs):
+        return self.q.put(*args, **kwargs)
+
+    def close(self) -> None:
+        self.closed = True
+
+
+def test_a_population_that_fails_while_it_starts_still_closes_its_queues(tmp_path):
+    """Its process must be able to exit: whatever fails in its setup, the queues it was handed close."""
+    from autonmi.population import PopulationConfig, run_population
+    from rascal.store import forget_store, open_store
+
+    requests, replies = _Queue(), _Queue()
+    spec = "memory:fails-while-it-starts"
+    try:
+        with pytest.raises(ValueError, match="unknown population backend"):
+            asyncio.run(
+                run_population(
+                    _toy(),
+                    0,
+                    list(_toy().agents()),
+                    tmp_path,
+                    PopulationConfig(backend="nowhere"),
+                    open_store(spec),
+                    spec,
+                    service=(requests, replies, 0),
+                )
+            )
+    finally:
+        forget_store(spec)
+    assert requests.closed and replies.closed
 
 
 def test_close_queues_closes_and_does_not_hang():

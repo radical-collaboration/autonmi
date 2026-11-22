@@ -1,5 +1,6 @@
 """Scripted agents on a population, with a toy application: the fan-out with a barrier, steps that
-call the model, suspension, and the simulations' executor.
+call the model, suspension, the simulations' executor, the runner's refusals; and a campaign whose
+populations fail or run out of time.
 
 Each agent asks the model how many simulations to run (the stub answers 3 or 4, by agent), runs them
 (at once with `SimulateAll`, or one by one with `Simulate`), and reports the sum of their values.
@@ -28,21 +29,15 @@ def _missing(*modules: str) -> list[str]:
     return out
 
 
-def _flowgentic_main() -> list[str]:
-    try:
-        from flowgentic.host import current_agent  # noqa: F401
-    except ImportError:
-        return ["flowgentic main (flowgentic.host.current_agent)"]
-    return []
-
-
-NEEDS = _missing("flowgentic.loop", "wfMiniAPI.api", "radical.asyncflow") or _flowgentic_main()
+NEEDS = _missing("flowgentic.loop", "flowgentic.telemetry", "wfMiniAPI.api", "radical.asyncflow")
 pytestmark = pytest.mark.skipif(bool(NEEDS), reason=f"needs {NEEDS}")
 
 
 def double(x: float) -> dict:
     """The toy simulation: long enough that the agent finds it running and suspends."""
     time.sleep(0.02)
+    if x < 0:
+        raise ValueError(f"no double of {x}")
     return {"x": x, "y": 2 * x, "pid": os.getpid()}
 
 
@@ -73,14 +68,19 @@ class ToyStub:
 class Toy:
     name = "toy"
 
-    def __init__(self, n: int, asks: bool, suspend: bool) -> None:
-        self.n, self.asks, self.suspend = n, asks, suspend
+    def __init__(
+        self, n: int, asks: bool, suspend, hang_s: float = 0.0, fail_in: int | None = None, ids=None, first: int = 0
+    ) -> None:
+        self.n, self.asks, self.suspend, self.first = n, asks, suspend, first
+        self.hang_s = hang_s  # each agent's first step sleeps so long
+        self.fail_in = fail_in  # the population whose build fails
+        self.ids = ids  # call ids for agent i's simulation j, instead of c<j>
         self.knobs: dict = {}
 
     def agents(self):
         from autonmi.agent import AgentSpec
 
-        for i in range(self.n):
+        for i in range(self.first, self.first + self.n):
             yield AgentSpec(f"a{i}", {"i": i})
 
     def services(self, run_dir, servers=1):
@@ -98,10 +98,23 @@ class Toy:
         class DoubleArgs(BaseModel):
             x: float
 
+        if pop.index == self.fail_in:
+            raise RuntimeError(f"population {pop.index} cannot build its agents")
         results = pop.state.setdefault("results", {})
         pids = pop.state.setdefault("pids", set())
+        live = pop.state.setdefault("live", {"now": 0, "most": 0})
         tool = task_tool(double, name="double", args_schema=DoubleArgs, suspend=self.suspend)
         question = [{"role": "user", "content": "How many simulations?"}]
+        ids = self.ids or (lambda i, j: f"c{j}")
+
+        def start(agent_id, spec_input):
+            live["now"] += 1
+            live["most"] = max(live["most"], live["now"])
+            return {"phase": "start", "i": spec_input["i"]}
+
+        def done(s: dict):
+            live["now"] -= 1
+            return s, Done(s["result"])
 
         def end(s: dict, values: list):
             pids.update(v["pid"] for v in values)
@@ -110,12 +123,13 @@ class Toy:
 
         async def step_asks(s: dict, event, ask):  # the model inside the step; one fan-out
             if s["phase"] == "start":
+                await asyncio.sleep(self.hang_s)
                 k = int(await ask(question))
-                calls = tuple(Simulate({"x": s["i"] + j}, call_id=f"c{j}") for j in range(k))
+                calls = tuple(Simulate({"x": s["i"] + j}, call_id=ids(s["i"], j)) for j in range(k))
                 return {**s, "phase": "sum", "k": k}, SimulateAll(calls)
             if s["phase"] == "sum":
                 return end(s, event)
-            return s, Done(s["result"])
+            return done(s)
 
         def step_actions(s: dict, event):  # the model as an action; the simulations one at a time
             if s["phase"] == "start":
@@ -128,10 +142,10 @@ class Toy:
                 if len(values) < s["k"]:
                     return {**s, "values": values}, Simulate({"x": s["i"] + len(values)})
                 return end(s, values)
-            return s, Done(s["result"])
+            return done(s)
 
         return ScriptedAgent(
-            start=lambda agent_id, spec_input: {"phase": "start", "i": spec_input["i"]},
+            start=start,
             step=step_asks if self.asks else step_actions,
             simulate=tool,
             report=lambda agent_id, result: results.__setitem__(agent_id, result),
@@ -147,6 +161,7 @@ class Toy:
                 "simulations": (results.get(a) or {}).get("k", 0),
                 "result": results.get(a),
                 "pids": sorted(pop.state["pids"]),
+                "most_live": pop.state["live"]["most"],
             }
             for a in pop.agent_ids
         ]
@@ -155,13 +170,13 @@ class Toy:
         return []
 
 
-def _run(tmp_path, asks: bool, suspend: bool, executor: str | None = None, max_live: int | None = None):
+def _run(tmp_path, asks: bool, suspend, executor: str | None = None, max_live: int | None = None, toy=None):
     from autonmi.population import PopulationConfig, run_population
     from rascal.store import forget_store, open_store
 
-    toy = Toy(12, asks, suspend)
+    toy = toy or Toy(12, asks, suspend)
     cfg = PopulationConfig(workers=4, stagger_interval_s=0.0, executor=executor, max_live=max_live)
-    spec = f"memory:toy-{asks}-{suspend}-{executor}-{max_live}"
+    spec = f"memory:toy-{tmp_path.name}-{asks}-{executor}-{max_live}"
     try:
         return asyncio.run(run_population(toy, 0, list(toy.agents()), tmp_path, cfg, open_store(spec), spec))
     finally:
@@ -198,6 +213,7 @@ def test_simulations_one_at_a_time_from_actions(tmp_path, suspend):
 def test_at_most_max_live_agents_at_once(tmp_path):
     result = _run(tmp_path, asks=True, suspend=True, max_live=3)
     _check(result, suspend=True, many=True)
+    assert result.rows[0]["most_live"] == 3  # suspended agents count as live
 
 
 @pytest.mark.skipif(bool(_missing("cloudpickle")), reason="RHAPSODY's process pools need cloudpickle")
@@ -206,3 +222,112 @@ def test_simulations_on_an_executor_of_spawned_processes(tmp_path):
     _check(result, suspend=True, many=True)
     pids = set(result.rows[0]["pids"])
     assert pids and os.getpid() not in pids  # every simulation ran in a worker process
+
+
+# --- what the runner refuses, and how a simulation fails ------------------------------------------
+
+
+def test_a_call_id_used_again_fails_the_agent(tmp_path):
+    """The tool runtime would hand back the earlier task's value for it: the runner refuses it."""
+    result = _run(tmp_path, asks=True, suspend=False, toy=Toy(4, True, False, ids=lambda i, j: "same"))
+    assert all(r["status"] == "failed" and "used call_id 'same' again" in r["error"] for r in result.rows)
+
+
+def test_a_failed_simulation_fails_its_agent_with_its_own_error(tmp_path):
+    result = _run(tmp_path, asks=True, suspend=True, toy=Toy(2, True, True, first=-10))  # x < 0 fails
+    assert all(r["status"] == "failed" and "SimulationFailed" in r["error"] for r in result.rows), result.rows
+    assert all("no double of" in r["error"] for r in result.rows)
+
+
+def test_a_suspend_policy_is_asked_for_every_call_of_a_fan_out(tmp_path):
+    asked = []
+
+    def suspend(agent_id, args):
+        asked.append((agent_id, args["x"]))
+        return True
+
+    result = _run(tmp_path, asks=True, suspend=suspend)
+    _check(result, suspend=True, many=True)
+    assert len(asked) == sum(_wanted(i) for i in range(12))
+
+
+def test_a_step_that_is_an_object_with_an_async_call_gets_ask(tmp_path):
+    from autonmi.scripted import Done, ScriptedAgent, ScriptRunner
+
+    class Step:
+        async def __call__(self, state, event, ask):
+            return state, Done(await ask([]))
+
+    runner = ScriptRunner(None, ScriptedAgent(start=dict, step=Step(), simulate=None), None, None)
+    assert runner._asks
+
+
+def test_a_lookup_with_no_lookup_given_says_so():
+    from autonmi.scripted import Lookup, ScriptedAgent, ScriptRunner
+
+    agent = ScriptedAgent(start=lambda a, i: {}, step=lambda s, e: (s, Lookup("x")), simulate=None)
+    runner = ScriptRunner(None, agent, None, None)
+    with pytest.raises(TypeError, match="no ScriptedAgent.lookup"):
+        asyncio.run(runner._run("a0", {}, None, {"calls": 0, "sims": 0, "ids": []}))
+
+
+# --- a campaign whose populations fail or run out of time ----------------------------------------
+
+
+def _campaign(tmp_path, toy, timeout_s=None):
+    """Two populations of the toy in this process, on an engine of their own; the campaign leaves
+    OpenTelemetry alone (`telemetry=None`), as the test process may already have it."""
+    from radical.asyncflow import WorkflowEngine
+    from rhapsody.backends import ConcurrentExecutionBackend
+
+    from autonmi import Campaign, CampaignConfig
+    from autonmi.population import PopulationConfig
+
+    async def run():
+        from concurrent.futures import ThreadPoolExecutor
+
+        flow = await WorkflowEngine.create(
+            backend=await ConcurrentExecutionBackend(ThreadPoolExecutor(2)), work_dir=str(tmp_path)
+        )
+        cfg = CampaignConfig(
+            run_dir=str(tmp_path / "run"),
+            populations=2,
+            telemetry=None,
+            timeout_s=timeout_s,
+            cancel_grace_s=10,
+            population=PopulationConfig(workers=2, stagger_interval_s=0.0),
+        )
+        campaign = Campaign(flow, toy, cfg)
+        try:
+            await campaign.start_services()
+            t0 = time.monotonic()
+            try:
+                await campaign.run()
+            finally:
+                elapsed = time.monotonic() - t0
+                await campaign.stop_services()
+                await campaign.close()
+        finally:
+            await flow.shutdown()
+        return campaign, elapsed
+
+    return asyncio.run(run())
+
+
+def test_a_population_that_fails_cancels_the_others(tmp_path):
+    import json
+
+    with pytest.raises(RuntimeError, match="population p001 failed: RuntimeError: population 1 cannot build"):
+        _campaign(tmp_path, Toy(4, True, False, hang_s=60, fail_in=1))
+    failure = json.loads((tmp_path / "run" / "app" / "failure.json").read_text())
+    assert failure["cancelled"] == ["p000"] and list(failure["failed"]) == ["p001"]
+
+
+def test_a_campaign_past_its_time_is_cancelled(tmp_path):
+    import json
+
+    with pytest.raises(TimeoutError, match="timeout_s=1"):
+        _campaign(tmp_path, Toy(4, True, False, hang_s=60), timeout_s=1)
+    failure = json.loads((tmp_path / "run" / "app" / "failure.json").read_text())
+    assert failure["timed_out"] == ["p000", "p001"] and not failure["failed"]
+    assert (tmp_path / "run" / "campaign-stacks.txt").stat().st_size > 0

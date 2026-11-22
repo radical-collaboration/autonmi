@@ -84,8 +84,9 @@ class AgentDefinition(Protocol):
         """One row per agent of the population, for the results and the checks.
 
         Each row carries `agent_id`, `finished` (it reported its result) and `simulations` (the
-        simulations it counts as its own: the run checks them against its engine's tasks), and
-        anything else the application keeps. AUTONMI adds `status`, `error`, `t_start`, `t_end`,
+        tasks its agent's task tools completed, an agent that failed included: the run checks them,
+        per population, against the tasks its engine completed), and anything else the application
+        keeps. AUTONMI adds `status`, `error`, `t_start`, `t_end`,
         `suspensions`, `model_calls`, `model_wait_s` and `model_service_s`; rows are written to
         `<run>/app/agents-p<index>.jsonl`."""
 

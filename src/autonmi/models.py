@@ -76,10 +76,12 @@ async def wait_for_servers(
 
 
 def api_key(model: dict) -> str | None:
-    """The key of a fleet's settings: given, or read from its file."""
-    key = model.get("api_key")
-    if not key and model.get("api_key_file"):
-        key = Path(model["api_key_file"]).read_text().strip()
+    """The key of a fleet's settings, read from its `api_key_file`. The settings never hold the key
+    itself: they go into the run's records."""
+    if model.get("api_key"):
+        raise ValueError("give the model servers' key as api_key_file: the settings go into the run's records")
+    path = model.get("api_key_file")
+    key = Path(path).read_text().strip() if path else ""
     return key or None
 
 
