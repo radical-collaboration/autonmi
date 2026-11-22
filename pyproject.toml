@@ -24,6 +24,8 @@ dependencies = [
 
 [project.optional-dependencies]
 test = ["pytest>=8", "anyio>=4"]
+# streaming to the live dashboard (rascal-launch --otlp)
+live = ["opentelemetry-sdk>=1.45", "opentelemetry-exporter-otlp-proto-http>=1.45"]
 
 [project.scripts]
 rascal-launch = "rascal.launch.cli:main"
@@ -35,7 +37,7 @@ where = ["src"]
 testpaths = ["tests"]
 markers = [
     "dragon: needs a Dragon runtime, RaDEX and RHAPSODY's native backend (run on a cluster, under `dragon`)",
-    "live: starts local servers (an MCP server on 127.0.0.1)",
+    "live: starts local servers (an MCP server, an OTLP receiver on 127.0.0.1)",
 ]
 
 [tool.ruff]

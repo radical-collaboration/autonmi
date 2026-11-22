@@ -25,6 +25,7 @@ from rascal.launch.runtime import DragonRuntime, LocalRuntime
 from rascal.launch.verify import rank, read_reports, verify
 from rascal.store import open_store
 from rascal.telemetry import CATEGORY, STATE_NAMES, percentiles
+from rascal.telemetry.live import LiveConfig
 from rascal.telemetry.vllm import VllmSampler, kv_capacity
 from rascal.toolservice.mcp_server import cpu_s, start_servers, stop_servers
 from rascal.toolservice.service import pack, service_main
@@ -61,6 +62,7 @@ class LaunchConfig:
     vllm_interval_s: float = 2.0  # how often the model servers' counters are read
     step_s: float = 5.0  # bins of the time series in the summary
     keep_conversations: int = 0  # agents 0..k-1 write their conversations to raw/ (for `rascal.launch.rate`)
+    live: LiveConfig | None = None  # stream each agent process's telemetry to the live dashboard
 
 
 class ComponentFailed(RuntimeError):
@@ -341,7 +343,7 @@ async def run(cfg: LaunchConfig) -> dict:
                     index=i, first=first, count=count, bench=bench, model=model, store_spec=store_spec,
                     compute=runtime.compute, workers=cfg.workers, start_batch=cfg.start_batch,
                     start_interval_s=cfg.start_interval_s, raw_dir=str(raw_dir), cap_share=1.0 / p,
-                    keep_conversations=cfg.keep_conversations,
+                    keep_conversations=cfg.keep_conversations, live=cfg.live,
                 )
             )  # fmt: skip
             first += count
@@ -696,6 +698,7 @@ def summarize(cfg, runtime, timeline, t_go, t_done, hosts, service, verification
             "start_batch": cfg.start_batch,
             "start_interval_s": cfg.start_interval_s,
             "replica_rate": cfg.replica_rate,
+            "live": cfg.live.asdict() if cfg.live is not None else None,
         },
         "results": {
             "wall_s": round(wall, 1),

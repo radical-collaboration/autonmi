@@ -10,3 +10,6 @@ mcp-types==2.3.0
 rhapsody-py @ git+https://github.com/radical-cybertools/rhapsody@2523ead4a182987b7094b4c6584b57f80d7de6fc
 # Flowgentic's agents-at-scale layer: the v0.5.1 tag, by its commit
 flowgentic[langgraph,rhapsody,mcp] @ git+https://github.com/stride-research/flowgentic@f9e82b8e52d964a0327875e7e2ff99da45d3efb7
+# The live dashboard's stream (rascal-launch --otlp): the versions of the cluster's environment
+opentelemetry-sdk==1.45.2
+opentelemetry-exporter-otlp-proto-http==1.45.2

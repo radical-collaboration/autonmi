@@ -38,7 +38,7 @@ from rascal.config import HostConfig
 from rascal.fleet import make_fleet
 from rascal.host.compute import Compute, backend_workers, make_session
 from rascal.store import open_store
-from rascal.telemetry import AgentStates, ProcessSampler, percentiles
+from rascal.telemetry import AgentStates, ProcessSampler, live, percentiles
 from rascal.toolservice.client import ToolServiceClient
 from rascal.workflow import physics
 from rascal.workflow.graph import build_graph, note_runs
@@ -122,12 +122,17 @@ class AgentHost:
         self.problems: list[str] = []
         self.errors: Counter[str] = Counter()
         self.conversations: dict[str, list] = {}  # the agents below `keep_conversations`, when they end
+        self.telemetry: live.LiveTelemetry | None = None  # the stream to the live dashboard, with `cfg.live`
 
     async def start(self) -> None:
         t0 = time.perf_counter()
         self.store = open_store(self.cfg.store_spec)
         self.saver = KeyValueSaver(self.store)
+        if self.cfg.live is not None:
+            self.telemetry = live.configure(self.cfg.live, f"agents-{self.cfg.index}")
         self.session, self.backend = await make_session(self.cfg.compute, self.cfg.workers)
+        if self.telemetry is not None and self.cfg.live.rhapsody:
+            await self.session.start_telemetry(**self.telemetry.rhapsody_options())
         self.compute = Compute(
             self.session, self.cfg.store_spec, self.bench, backend_workers(self.backend), self.toolservice
         )
@@ -167,6 +172,12 @@ class AgentHost:
             await asyncio.wait_for(self.session.close(), timeout)
         except Exception as exc:  # noqa: BLE001 - a slow shutdown must not lose the run's data
             print(f"host {self.cfg.index}: session close: {type(exc).__name__}: {exc}", flush=True)
+        if self.telemetry is not None:
+            self.telemetry = None
+            try:
+                await asyncio.to_thread(live.release)
+            except Exception as exc:  # noqa: BLE001 - the stream must not fail the run
+                print(f"host {self.cfg.index}: live telemetry: {type(exc).__name__}: {exc}", flush=True)
 
     def _done(self, result, output) -> None:
         self.fleet.agent_done(result.id)  # the agent makes no more model calls
@@ -206,7 +217,11 @@ class AgentHost:
         ]
         cpu0 = os.times()
         t0 = time.time()
-        report = await host.run(agents)
+        if self.telemetry is not None:
+            with live.agents_context():  # each agent's spans a trace of its own, not under RHAPSODY's session
+                report = await host.run(agents)
+        else:
+            report = await host.run(agents)
         wall = time.time() - t0
         cpu1 = os.times()
         self.states.stop()

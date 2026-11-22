@@ -10,6 +10,8 @@ import dataclasses
 import math
 from dataclasses import dataclass, field
 
+from rascal.telemetry.live import LiveConfig
+
 
 @dataclass(frozen=True)
 class Benchmark:
@@ -233,3 +235,4 @@ class HostConfig:
     raw_dir: str | None = None
     cap_share: float = 1.0  # this process's share of each replica's admission caps
     keep_conversations: int = 0  # agents with an index below this write their conversation to raw_dir
+    live: LiveConfig | None = None  # stream to the live dashboard's collector (`rascal.telemetry.live`)
