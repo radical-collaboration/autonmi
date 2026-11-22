@@ -159,7 +159,7 @@ minutes, then its engine times out waiting for its workers (`shm_broadcast` `Tim
 | `rascal.host` | an agent process on Flowgentic's agent host (agents in batches, the collector defaults, suspend and resume), with its own RHAPSODY session for simulations as Flowgentic task tools |
 | `rascal.store` | RaDEX (Flowgentic's client, timed) or an in-process dictionary; Flowgentic's LangGraph checkpointer keeps the agents' state in it |
 | `rascal.toolservice` | the tool service processes (Flowgentic's tool service and supervised MCP pool, fed over queues), the reference-data MCP servers, and a benchmark of the two |
-| `rascal.telemetry` | agents in each state over time (working, waiting, making a model request), loop lag, collector pauses, CPU and memory; the model servers' own counters |
+| `rascal.telemetry` | agents in each state over time (working, waiting, making a model request), loop lag, collector pauses, CPU and memory; the model servers' own counters; the stream to the live dashboard (`live`) |
 | `rascal.launch` | `rascal-launch`: starts the store, the MCP servers and the tool services, checks the model fleet, starts the agent processes, runs the campaign, verifies, ranks, writes `summary.json`, tears down |
 
 The agent host, the tools' placement, the checkpointer, the tool service and the fleet's client are
@@ -309,6 +309,83 @@ a 100K run's simulation workers do:
   verified 100,000 of 100,000 agents: the lookups arrived at up to 1,200/s over the first two
   minutes, and each took at most 1.2 s at its service (0.12 s at the median); all were answered
   149 s after the start. With one server and one service, 12,457 had timed out.
+
+## The live dashboard
+
+A run's summary comes at its end. The live dashboard shows the run while it goes: the agents working,
+waiting and making model requests, model calls per second, the simulations in flight, the model
+servers' queues, tokens and KV cache, and the tools. It is built on what the components already
+record, not on a stream of the demo's own:
+
+- each agent process streams Flowgentic's metrics and RHAPSODY's (the simulations) over OTLP to an
+  OpenTelemetry collector (`rascal-launch --otlp`, `rascal.telemetry.live`);
+- Prometheus scrapes the vLLM servers' own `/metrics`;
+- Grafana shows AUTONMI's dashboard (`live/dashboards/AUTONMI/autonmi.json`), with the run and its
+  agent processes chosen at the top.
+
+`live/stack.sh` starts the collector, Prometheus and Grafana for the user who runs it, on ports of
+that user's own, with Docker on a laptop or Apptainer on a cluster's node. Streaming needs the
+OpenTelemetry SDK and its OTLP/HTTP exporter in the environment (`pip install '.[live]'`, or in a
+cluster's environment `opentelemetry-sdk` and `opentelemetry-exporter-otlp-proto-http`). Without
+`--otlp` nothing changes.
+
+Locally, with stub model servers that answer as vLLM does:
+
+```bash
+live/stack.sh up                                    # prints Grafana's address; log in as admin
+python -m rascal.workflow.stub_server --fleet runs/fleet --servers 2 --latency 0.5 &
+live/stack.sh scrape runs/fleet                     # Prometheus scrapes the servers' /metrics
+source <(live/stack.sh env)                         # the collector's address and token
+rascal-launch --runtime local --agents 3000 --workers 150 --sim-median 4 --no-burn \
+    --model openai --endpoints-file runs/fleet/endpoints --api-key-file runs/fleet/api-key --otlp
+touch runs/fleet/stop                               # stops the stub servers
+live/stack.sh down
+```
+
+On a Slurm cluster, the dashboard runs as a job of its own, beside the model job, and campaigns
+given `RASCAL_LIVE` stream to it and point its Prometheus at their model servers:
+
+```bash
+jobs/submit live LIVE --cpus-per-task=4 --mem=8G --time=04:00:00   # until LIVE/stop appears
+RASCAL_LIVE=LIVE jobs/submit campaign RUN FLEET --cpus-per-task=112 --mem=200G --time=01:00:00 -- \
+    --agents 1000 --processes 2 --workers 50 --model openai
+```
+
+The live job's output names its node and Grafana's port; reach Grafana with an SSH tunnel to that
+node, as `ssh -L 3000:127.0.0.1:<port> <node>` through the login node. `jobs/submit stub-model FLEET`
+starts stub servers in place of the model job, to try it on CPUs.
+
+**On a shared node.** A port on 127.0.0.1 is open to every user of the node, not only to the one who
+started the stack. So Grafana asks for a login (`admin`, with the password `stack.sh` made), the
+collector for a token that only the campaigns' environment carries, and Prometheus for a password
+that only Grafana and the collector have. `stack.sh` makes the three secrets once and keeps them,
+readable by the user only, in its state directory (`~/.local/state/autonmi-live`, or the live job's
+`LIVE`). It passes them to the services in their environment, never on a command line, which other
+users can read. Under Apptainer the services share the node's network, so the stack has no Jaeger,
+whose query port has no login, and the agents send metrics only. Grafana and Prometheus listen on
+127.0.0.1 only; the collector listens on the cluster's network in the live job, so that campaigns on
+other nodes reach it, and on 127.0.0.1 locally. Nothing uses TLS: keep `GRAFANA_ANONYMOUS` off, and
+cross a network through an SSH tunnel.
+
+What the panels read:
+
+| Panel | From |
+|---|---|
+| Agents working, waiting, making a model request, done | Flowgentic's `flowgentic.agents`, by state: working is `working` and `tool_call`, waiting is `model_queued` and `tool_wait` |
+| Model calls per second | Flowgentic's `flowgentic.fleet.request.duration` (its count), and vLLM's finished requests |
+| Simulations in flight, and per second | RHAPSODY's `tasks_running` and `tasks_completed`. RHAPSODY counts a task from its start event, which a thread pool sends when the task is handed to it, so locally this includes the simulations queued for a worker |
+| Requests running and waiting, tokens, KV cache, prefix-cache hits | vLLM's own metrics |
+| Admission wait, time at the server, requests admitted and waiting | Flowgentic's fleet metrics |
+| Tool calls and their time, event-loop lag | Flowgentic's tool and host metrics |
+
+The dashboard reads only metrics that both Flowgentic 0.5.1, which the demo pins, and Flowgentic 0.6.0
+send, so it also shows the processes of a Flowgentic 0.6.0 application that call
+`flowgentic.otlp.configure()` with the same names (`run` the run, `service` `agents`, `instance` the
+process): checked against both releases' instruments. Its data source is named as in Flowgentic's
+own stack, which takes it as `APP_DASHBOARDS=live/dashboards/AUTONMI`; there the model servers'
+panels stay empty, since that stack does not scrape them. A test ties every query
+to the instruments' names, and to what a campaign streamed with `--otlp` sends
+(`tests/test_live_dashboard.py`).
 
 ## Tests
 

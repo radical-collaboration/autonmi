@@ -1,0 +1,39 @@
+# The collector takes each agent process's OTLP over HTTP, only with the bearer token OTLP_TOKEN
+# (which `stack.sh env` prints with the address), and passes the metrics to Prometheus's OTLP
+# receiver, with Prometheus's basic auth. stack.sh sets the addresses: OTLP_HTTP_LISTEN, where it
+# listens, and PROMETHEUS_URL. With Docker, collector-traces.yaml adds the spans, to Jaeger.
+extensions:
+  bearertokenauth:
+    token: ${env:OTLP_TOKEN}
+  basicauth/prometheus:
+    client_auth:
+      username: autonmi
+      password: ${env:PROMETHEUS_PASSWORD}
+
+receivers:
+  otlp:
+    protocols:
+      http:
+        endpoint: ${env:OTLP_HTTP_LISTEN}
+        auth:
+          authenticator: bearertokenauth
+
+processors:
+  batch: {}
+
+exporters:
+  otlp_http/prometheus:
+    metrics_endpoint: ${env:PROMETHEUS_URL}/api/v1/otlp/v1/metrics
+    auth:
+      authenticator: basicauth/prometheus
+
+service:
+  extensions: [bearertokenauth, basicauth/prometheus]
+  telemetry:
+    metrics:
+      level: none  # no port of its own for the collector's metrics: on a shared node, other users would see it
+  pipelines:
+    metrics:
+      receivers: [otlp]
+      processors: [batch]
+      exporters: [otlp_http/prometheus]

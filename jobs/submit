@@ -7,6 +7,13 @@
 #   jobs/submit campaign RUN_DIR FLEET_DIR [sbatch options] -- [rascal-launch options] a campaign, under Dragon
 #   jobs/submit test     [sbatch options]                                           the end-to-end test under Dragon
 #   jobs/submit bench    RUN_DIR [sbatch options] -- [benchmark options]            the MCP lookup benchmark
+#   jobs/submit live     LIVE_DIR [sbatch options]                                  the live dashboard (live/stack.sh)
+#                                                                                   under Apptainer, until LIVE_DIR/stop
+#   jobs/submit stub-model FLEET_DIR [sbatch options] -- [stub_server options]      stub model servers on CPUs,
+#                                                                                   in place of the model job
+#
+# With RASCAL_LIVE=LIVE_DIR in its environment, a campaign streams to that live dashboard
+# (rascal-launch --otlp), and the dashboard's Prometheus scrapes the campaign's model servers.
 #
 # One model job can serve several campaigns: it ends when FLEET_DIR/stop appears, which a campaign
 # writes only when given `--stop-file FLEET_DIR/stop`, or at its time limit. It is requeueable, with
@@ -48,6 +55,22 @@ bench)
 	[ $# -gt 0 ] && shift
 	sbatch -A "$SLURM_ACCOUNT" -p "$SLURM_CPU_PARTITION" -o "$run/bench-%j.out" "${sb[@]}" \
 		"$RASCAL_REPO/jobs/bench.sh" "$run" "$@"
+	;;
+live)
+	live=$(realpath -m "${1:?live directory}"); shift
+	mkdir -p "$live"
+	chmod 700 "$live"
+	sbatch -A "$SLURM_ACCOUNT" -p "$SLURM_CPU_PARTITION" -J autonmi-live -o "$live/live-%j.out" "$@" \
+		"$RASCAL_REPO/jobs/live.sh" "$live"
+	;;
+stub-model)
+	fleet=$(realpath -m "${1:?fleet directory}"); shift
+	mkdir -p "$fleet"
+	sb=()
+	while [ $# -gt 0 ] && [ "$1" != "--" ]; do sb+=("$1"); shift; done
+	[ $# -gt 0 ] && shift
+	sbatch -A "$SLURM_ACCOUNT" -p "$SLURM_CPU_PARTITION" -o "$fleet/stub-model-%j.out" "${sb[@]}" \
+		"$RASCAL_REPO/jobs/stub_model.sh" "$fleet" "$@"
 	;;
 test)
 	mkdir -p "$RASCAL_RUNS"
