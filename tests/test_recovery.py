@@ -2,8 +2,9 @@
 `recovery_toy.py`: locally, and under Dragon on a node, by hand.
 
 A simulation's worker killed with SIGKILL fails the tasks it was running; the population counts them
-as lost, and goes on. Locally that needs the framework's pools, which replace themselves: a plain
-`ProcessPoolExecutor` fails every later task too. Simulations given GPUs see one each.
+as lost, runs them again (`PopulationConfig.retries`), and goes on. Locally that needs the framework's
+pools, which replace themselves: a plain `ProcessPoolExecutor` fails every later task too. Simulations
+given GPUs see one each.
 """
 
 from __future__ import annotations
@@ -111,7 +112,9 @@ def test_a_dead_worker_fails_only_the_tasks_it_ran_and_the_population_goes_on(tm
 
     from autonmi.pools import lost
 
-    result = _population(tmp_path, Toy(6, killer=2), workers=2, max_live=1, executor="autonmi.pools:spawn_pool")
+    result = _population(
+        tmp_path, Toy(6, killer=2), workers=2, max_live=1, executor="autonmi.pools:spawn_pool", retries=0
+    )
     rows = {r["agent_id"]: r for r in result.rows}
     assert rows["a2"]["status"] == "failed" and lost(rows["a2"]["error"]), rows["a2"]
     for i in (0, 1, 3, 4, 5):
@@ -127,11 +130,63 @@ def test_a_plain_process_pool_fails_every_task_after_a_death(tmp_path):
 
     from autonmi.pools import lost
 
-    result = _population(tmp_path, Toy(6, killer=2), workers=2, max_live=1, executor=f"{__name__}:plain_spawn_pool")
+    result = _population(
+        tmp_path, Toy(6, killer=2), workers=2, max_live=1, executor=f"{__name__}:plain_spawn_pool", retries=0
+    )
     rows = {r["agent_id"]: r for r in result.rows}
     assert [rows[f"a{i}"]["status"] for i in range(6)] == ["done", "done"] + ["failed"] * 4
     assert all(lost(rows[f"a{i}"]["error"]) for i in range(2, 6))
     assert result.stats["pool_replaced"] is None
+
+
+# --- running lost simulations again ------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("suspend", [True, False])
+def test_a_lost_simulation_runs_again_and_its_agent_finishes(tmp_path, suspend):
+    """Its first run kills its worker; the second, with the same arguments, gives the same result as a
+    run where nothing died."""
+    from recovery_toy import Toy, total
+
+    toy = Toy(6, killer=2, marker=str(tmp_path / "died-once"), suspend=suspend)
+    result = _population(tmp_path, toy, workers=2, max_live=1, executor="autonmi.pools:spawn_pool")
+    rows = {r["agent_id"]: r for r in result.rows}
+    for i in range(6):
+        assert rows[f"a{i}"]["status"] == "done" and rows[f"a{i}"]["result"]["total"] == total(i), rows[f"a{i}"]
+    runner, stats = result.stats["runner"], result.stats
+    assert runner["lost"] == stats["lost_tasks"] >= 1 and runner["rerun"] == runner["lost"], stats
+    assert runner["lost_for_good"] == 0 and list(stats["lost_tasks_by_agent"]) == ["a2"]
+    assert rows["a2"]["tasks_ok"] == 2 and rows["a2"]["tasks_failed"] == runner["lost"]
+    assert runner["simulations"] == 12  # the agents' simulations, not their runs
+    assert rows["a2"]["suspensions"] == (2 if suspend else 0)
+
+
+def test_a_simulation_whose_worker_always_dies_fails_its_agent_after_retries_plus_one_runs(tmp_path):
+    from recovery_toy import Toy
+
+    from autonmi.pools import lost
+
+    result = _population(tmp_path, Toy(3, killer=1), workers=2, max_live=1, executor="autonmi.pools:spawn_pool")
+    rows = {r["agent_id"]: r for r in result.rows}
+    assert [rows[f"a{i}"]["status"] for i in range(3)] == ["done", "failed", "done"]
+    assert "its worker died in each of its 3 runs" in rows["a1"]["error"] and lost(rows["a1"]["error"])
+    assert result.stats["runner"]["lost_for_good"] >= 1
+
+
+def test_a_simulations_own_error_is_not_run_again(tmp_path):
+    from recovery_toy import Toy
+
+    result = _population(tmp_path, Toy(3, failer=1), workers=2, executor="autonmi.pools:spawn_pool")
+    rows = {r["agent_id"]: r for r in result.rows}
+    assert rows["a1"]["status"] == "failed" and "diverged" in rows["a1"]["error"]
+    assert result.stats["runner"]["rerun"] == 0 and result.stats["lost_tasks"] == 0
+
+
+def test_negative_retries_are_refused():
+    from autonmi.scripted import ScriptedAgent, ScriptRunner
+
+    with pytest.raises(ValueError, match="retries"):
+        ScriptRunner(None, ScriptedAgent(start=dict, step=None, simulate=None), None, None, retries=-1)
 
 
 # --- GPUs ---------------------------------------------------------------------------------------------
@@ -217,12 +272,24 @@ def test_under_dragon_a_dead_worker_fails_only_its_task(tmp_path):
 
     from autonmi.pools import lost
 
-    report = _under_dragon(tmp_path, "death")
+    report = _under_dragon(tmp_path, "death")  # with retries=0
     rows = {r["agent_id"]: r for r in report["rows"]}
     assert rows["a2"]["status"] == "failed" and lost(rows["a2"]["error"]), rows["a2"]
     for i in (0, 1, 3, 4, 5):
         assert rows[f"a{i}"]["status"] == "done" and rows[f"a{i}"]["result"]["total"] == total(i), rows[f"a{i}"]
     assert report["stats"]["lost_tasks"] == 1 and list(report["stats"]["lost_tasks_by_agent"]) == ["a2"]
+
+
+@pytest.mark.dragon
+@dragon
+def test_under_dragon_a_lost_simulation_runs_again(tmp_path):
+    """Its first run kills its worker; RHAPSODY replaces the worker, and the population runs it again."""
+    from recovery_toy import total
+
+    report = _under_dragon(tmp_path, "retry")
+    for r in report["rows"]:
+        assert r["status"] == "done" and r["result"]["total"] == total(int(r["agent_id"][1:])), r
+    assert report["stats"]["lost_tasks"] == 1 and report["stats"]["runner"]["rerun"] == 1
 
 
 @pytest.mark.dragon

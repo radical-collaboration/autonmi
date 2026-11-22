@@ -4,7 +4,7 @@
 Each agent fans out two simulations and reports their sum. The simulation reports the process it ran
 in and the GPUs it saw. Agent `killer`'s second simulation kills its own worker with SIGKILL, as the
 kernel's out-of-memory killer would: every time, or only the first time when `marker` names a file
-to create.
+to create. Agent `failer`'s second simulation raises an error of its own.
 """
 
 from __future__ import annotations
@@ -14,8 +14,10 @@ import signal
 import time
 
 
-def simulate(x: float, die: bool = False, marker: str = "", cuda: bool = False) -> dict:
+def simulate(x: float, die: bool = False, marker: str = "", cuda: bool = False, fail: bool = False) -> dict:
     time.sleep(0.05)
+    if fail:
+        raise ValueError(f"the simulation of {x} diverged")
     if die and not (marker and os.path.exists(marker)):
         if marker:
             open(marker, "w").close()
@@ -41,8 +43,17 @@ class NoModel:
 class Toy:
     name = "recovery-toy"
 
-    def __init__(self, n: int, killer: int | None = None, marker: str = "", cuda: bool = False) -> None:
+    def __init__(
+        self,
+        n: int,
+        killer: int | None = None,
+        marker: str = "",
+        cuda: bool = False,
+        failer: int | None = None,
+        suspend: bool = True,
+    ) -> None:
         self.n, self.killer, self.marker, self.cuda = n, killer, marker, cuda
+        self.failer, self.suspend = failer, suspend
         self.knobs: dict = {}
 
     def agents(self):
@@ -63,14 +74,20 @@ class Toy:
         from autonmi.scripted import Done, Report, ScriptedAgent, Simulate, SimulateAll
 
         results = pop.state.setdefault("results", {})
-        tool = task_tool(simulate, name="simulate", suspend=True)
+        tool = task_tool(simulate, name="simulate", suspend=self.suspend)
 
         def step(s: dict, event):
             if s["phase"] == "start":
                 i = s["i"]
                 calls = tuple(
                     Simulate(
-                        {"x": 10 * i + j, "die": i == self.killer and j == 1, "marker": self.marker, "cuda": self.cuda},
+                        {
+                            "x": 10 * i + j,
+                            "die": i == self.killer and j == 1,
+                            "marker": self.marker,
+                            "cuda": self.cuda,
+                            "fail": i == self.failer and j == 1,
+                        },
                         call_id=f"c{j}",
                     )
                     for j in range(2)

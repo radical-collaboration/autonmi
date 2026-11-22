@@ -71,6 +71,9 @@ class PopulationConfig:
     gpus: list[int] | None = None
     # simulations at once on each of the population's GPUs
     gpu_slots: int = 1
+    # a scripted agent's simulation whose worker died runs again, with the same call, at most so
+    # many times (every simulation must be safe to run again); its own errors are not retried
+    retries: int = 2
     # agents live at once, suspended ones included (Flowgentic's max_live_agents); None: all of them
     max_live: int | None = None
     # None: the application's stub. Otherwise an OpenAI-compatible fleet: `endpoints` (base URLs) or
@@ -196,7 +199,9 @@ async def run_population(
 
             fleet.add_listener(on_call)
             if isinstance(agent, ScriptedAgent):
-                runner = ScriptRunner(fleet, agent, runtime, store, key_prefix=f"script/p{index:03d}/")
+                runner = ScriptRunner(
+                    fleet, agent, runtime, store, key_prefix=f"script/p{index:03d}/", retries=cfg.retries
+                )
             else:
                 runner = LoopRunner(
                     fleet,

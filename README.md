@@ -406,15 +406,19 @@ thinking off), the demo's admission caps (`--cap-tokens`, `--cap-requests`), and
     campaign's anyway; in one job with the campaign, name only the others. CPU simulations still see
     every GPU of the job, under Dragon too.
 - **A worker that dies** (killed for memory, a crash in native code) fails the simulations it was
-  running; the population counts them (`lost_tasks` in `population.json`), and its agents fail with
-  the error (`autonmi.pools.lost` tells it from a simulation's own).
+  running, and the population counts them (`lost_tasks` in `population.json`; `autonmi.pools.lost`
+  tells such a failure from a simulation's own).
   - Under Dragon, RHAPSODY's native backend fails only the dead worker's task, and replaces the worker.
   - Locally, a plain `ProcessPoolExecutor` breaks for good: every task in flight fails, and so does every
     later one. The framework's pools replace themselves: `autonmi.pools.GpuPools`, and
     `PopulationConfig.executor="autonmi.pools:spawn_pool"` for simulations on CPUs (`pool_replaced` counts
     the replacements).
-  - Rerunning a lost simulation is not built yet. Every simulation must be safe to run again for the
-    same call.
+  - A scripted agent's simulation whose worker died runs again, with the same call and arguments, up to
+    `PopulationConfig.retries` times (2 by default), and the agent waits for that run; after the last, it
+    fails with "its worker died in each of its runs". Its own errors are not run again. Every simulation
+    must be safe to run again for the same call. The runner's stats count the lost tasks (`lost`), the
+    runs again (`rerun`) and those out of runs (`lost_for_good`); the rows' `tasks_failed` counts the lost
+    runs. A tool-calling agent's model reads the failure instead, and may call again.
 
 ### The run's checks
 

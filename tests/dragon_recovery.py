@@ -1,10 +1,12 @@
 """The recovery and placement tests' Dragon runs (`test_recovery.py`), under `dragon -s`:
 
     python -m dragon -s dragon_recovery.py death REPORT
+    python -m dragon -s dragon_recovery.py retry REPORT
     python -m dragon -s dragon_recovery.py gpu REPORT GPU
 
-`death`: six toy agents on a population with RHAPSODY's native backend, two pool workers; agent a2's
-second simulation kills its worker. `gpu`: eight agents whose simulations run on GPU `GPU` of this
+`death`: six toy agents on a population with RHAPSODY's native backend, two pool workers, no retries;
+agent a2's second simulation kills its worker. `retry`: the same, but only its first run dies, and the
+population runs it again (`PopulationConfig.retries`, by default). `gpu`: eight agents whose simulations run on GPU `GPU` of this
 node, with no CPU workers. The population runs in this process. The report holds its rows and stats.
 
 The process ends with `os._exit` once the report is written: at interpreter exit a Dragon queue left
@@ -33,6 +35,10 @@ async def main(mode: str, report: Path, args: list[str]) -> dict:
     run_dir = report.parent / f"run-{mode}"
     if mode == "death":
         toy = recovery_toy.Toy(6, killer=2)
+        cfg = PopulationConfig(backend="dragon", workers=2, stagger_interval_s=0.0, retries=0)
+        cuda = False
+    elif mode == "retry":
+        toy = recovery_toy.Toy(6, killer=2, marker=str(report.parent / "died-once"))
         cfg = PopulationConfig(backend="dragon", workers=2, stagger_interval_s=0.0)
         cuda = False
     elif mode == "gpu":
