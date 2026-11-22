@@ -27,6 +27,17 @@ simulations need to be actions: they are where an agent suspends.
 tool-calling agents. Because the state is data, a suspended agent holds no memory: its state goes to
 the store with the tasks it waits on, and comes back when they end. A repeat of a task is safe: the
 tool runtime keys it by agent, call and step, and the runner refuses a `call_id` an agent already used.
+
+What a scripted application promises, beside the agent definition's (`autonmi.agent`):
+- The state is plain data that pickles, and changes only through what `step` returns: when the agent
+  suspends, the step gets back the store's copy, not the object it returned.
+- `step` gives the same action for the same state and event (and the same model replies), so that an
+  agent's result does not depend on whether it suspended or on its population.
+- A `call_id` is used once per agent, and the simulation is safe to run again for the same call.
+- A step never catches `asyncio.CancelledError`: a cancelled run ends its agents as cancelled.
+- It should keep in the state, or in the store, everything the agent needs to go on, not in the
+  population's memory (closures, `pop.state`): an agent can then resume in another process, once
+  populations are recovered elsewhere. Not required yet.
 """
 
 from __future__ import annotations

@@ -1,9 +1,58 @@
-"""What an application gives AUTONMI: an agent definition.
+"""What an application gives AUTONMI, an agent definition, and the contract between the two.
 
-The application says how its agents decide (`build`, which returns a `ToolAgent` for a population),
-which agents there are (`agents`), its knobs (recorded with the run), its stub model (for runs
-without GPUs), the per-agent rows it keeps, and its own checks. AUTONMI gives each population an
-engine, a store, a tool runtime and a fleet, runs the agents, and assembles the telemetry.
+An application gives an object with `name`, `knobs`, `agents()`, `build(pop)`, `rows(pop)`,
+`verify(rows, store)`, `stub(replica)` and, if it has MCP servers, `services(run_dir, servers)`
+(`AgentDefinition`). `autonmi.conformance` checks a definition against this contract.
+
+Its agents are of one of two kinds, by who picks each step: a `ToolAgent`, whose model picks
+(Flowgentic's loop runs it), or an `autonmi.scripted.ScriptedAgent`, whose application code picks
+and calls the model as a service. Roles (a screener, a planner) are the application's: prompts,
+tools and a place in its workflow, any number of them on either kind.
+
+When AUTONMI calls what:
+- In the mini-app's process: `name` and `knobs` when the campaign is made; `services` at
+  `start_services()`; `agents()` at `run()`, split in order into populations, and again at `check()`;
+  `verify` at `check()`.
+- In each population's process (the mini-app's locally; under Dragon a process of its own, which
+  receives the definition pickled): `build(pop)` once, before any agent starts; `stub(r)` for each
+  stub replica; the agents' steps, tools and callbacks, on the population's event loop; `rows(pop)`
+  once every agent has ended.
+- For a task tool: `suspend` and `prepare` when the task is submitted, on the population's event
+  loop; the function in a worker (a thread, a spawned process, a Dragon pool worker); `output` when
+  the task ends.
+
+What AUTONMI guarantees:
+- Each agent runs once, to an end: done, failed, cancelled or interrupted. One agent's failure
+  never stops another.
+- Agents start in `agents()` order, at most `max_live` live at once, suspended ones included.
+- An agent that suspends has its state saved to the store. The host waits for every task it named
+  and resumes it in the same process, with its state as the store gives it back and each task's
+  value. No task is submitted again: tasks are keyed by agent, step and call.
+- Every task is a task of the population's engine, and every model call goes through the
+  population's fleet, which waits out a model server that goes away.
+- Rows are written to `<run>/app/agents-p<index>.jsonl`, with AUTONMI's fields added.
+
+What the application guarantees:
+- The definition, its factory, its task functions and what it hands to a task live at a module's
+  top level and pickle.
+- `agents()` gives the same agents, with unique string ids, in the same order, every time.
+- `build` only sets up; per-population state goes in `pop.state`.
+- A task's function is safe to run again for the same call, with the same value and no harm:
+  AUTONMI may run it again, as after a worker dies.
+- The stub answers from the agent and its messages only, never from timing or from the population.
+- `rows(pop)` gives one row per id in `pop.agent_ids`, whatever each agent's end; rows serialise to
+  JSON and set none of AUTONMI's fields.
+- `verify` returns checks and does not raise.
+- Callbacks (`on_call`, `on_task`, `on_done`, a scripted agent's `lookup`, `remember`, `report`) are
+  quick and never block the event loop. No code catches `asyncio.CancelledError`.
+- It should keep everything an agent needs to go on in the agent's saved state and the store, not
+  only in the population's memory. Not required yet: it will be, once a population's agents can
+  resume in another process.
+
+Errors: a tool-calling agent's model reads a failed task's error; a scripted agent fails, unless it
+reads failures as values (`autonmi.scripted`). A model call that the fleet cannot complete fails its
+agent. An agent that ends without its result (done, not finished) is counted in the run's report,
+and the application's checks decide whether that fails the run.
 """
 
 from __future__ import annotations
@@ -72,13 +121,15 @@ class AgentDefinition(Protocol):
     knobs: Any
 
     def agents(self) -> Iterable[AgentSpec]:
-        """Every agent of the campaign, in order."""
+        """Every agent of the campaign, in order: the same agents, with unique ids, on every call."""
 
     def build(self, pop: PopulationContext) -> Any:
-        """The agent of one population: a `ToolAgent`, or an `autonmi.scripted.ScriptedAgent`."""
+        """The agent of one population: a `ToolAgent`, or an `autonmi.scripted.ScriptedAgent`. Called
+        once in the population's process, before any of its agents starts."""
 
     def stub(self, replica: int) -> Any:
-        """A stub model, as a Flowgentic transport, for runs without model servers."""
+        """A stub model, as a Flowgentic transport, for runs without model servers. Its replies
+        depend on the agent (`flowgentic.host.current_agent()`) and the messages only."""
 
     def rows(self, pop: PopulationContext) -> list[dict]:
         """One row per agent of the population, for the results and the checks.
@@ -91,7 +142,7 @@ class AgentDefinition(Protocol):
         `<run>/app/agents-p<index>.jsonl`."""
 
     def verify(self, rows: list[dict], store: Any) -> list[Check]:
-        """The application's checks on the whole campaign's rows."""
+        """The application's checks on the whole campaign's rows; it does not raise."""
 
     def services(self, run_dir: Path, servers: int = 1) -> tuple[list, list[str]]:
         """The application's MCP servers (`servers` of them), started: their processes and URLs
