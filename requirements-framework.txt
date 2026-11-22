@@ -11,6 +11,8 @@ flowgentic[rhapsody,mcp] @ git+https://github.com/stride-research/flowgentic@497
 # AsyncFlow main with radical.asyncflow#139 (the joinable shutdown)
 radical.asyncflow @ git+https://github.com/radical-cybertools/radical.asyncflow@612fc25d1ebbcc62ec9f49f1ccfe18405740a196
 opentelemetry-sdk>=1.30
+# simulations on spawned processes (PopulationConfig.executor): RHAPSODY's process pools pickle with it
+cloudpickle>=3
 # wfMiniAPI: workflow-mini-apps#49's head (d8056266d23b112b96b91ff42c48622f0b45f6ad). CI installs it from a
 # clone, whose tests/equivalence/contract_check.py checks the examples' shape:
 #   git clone https://github.com/radical-cybertools/workflow-mini-apps ../workflow-mini-apps

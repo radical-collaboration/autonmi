@@ -326,9 +326,13 @@ Flowgentic's loop, or a scripted agent whose code chooses each step.
 
 - `autonmi.apps.screening`: this benchmark's workload, imported from `rascal`, on Flowgentic's loop.
   With the stub model its per-agent results equal `rascal-launch`'s (`scripts/parity_screening.py`).
-- `autonmi.apps.fusion`: the fusion mini-app's decision logic (`fusion_miniapp.decide`), unchanged, as
-  scripted agents. With fusion's stub its per-agent results equal fusion's own run
-  (`scripts/parity_fusion.py`).
+- Scripted agents (`autonmi.scripted`): the application's code chooses each step, and the model is one
+  of its services. A step may be a coroutine that calls the model through the fleet (`ask`), and a
+  `SimulateAll` submits several simulations at once and waits for all of them: a fan-out with a
+  barrier, suspended until the last one ends.
+- The fusion mini-app's layer for AUTONMI belongs in fusion's own repository (mattebaughman/fusion_miniapp,
+  proposed as `fusion_miniapp/layer_autonmi.py`, beside its LangGraph and Academy layers): its campaigns
+  are scripted agents, and their results equal the other two layers'.
 - The run's telemetry: the run's `MiniApp` assembles and verifies it. Each population's engine is a
   part of the run, with a `MiniApp` of its own; Flowgentic's OpenTelemetry export and the
   application's rows are components with verifiers (`autonmi.telemetry.verify_export`,
@@ -338,7 +342,6 @@ Flowgentic's loop, or a scripted agent whose code chooses each step.
 
 ```bash
 .venv/bin/python examples/screening/miniapp.py --agents 200 --populations 2 --sim-median 0.05 --no-burn
-.venv/bin/python examples/fusion/miniapp.py --agents 100 --populations 2
 ```
 
 ### Where it runs
@@ -384,18 +387,21 @@ thinking off), the demo's admission caps (`--cap-tokens`, `--cap-requests`), and
 Not all released yet: Flowgentic's loop and task tools on AsyncFlow (Flowgentic `main`, 0.6.0's
 candidate: stride-research/flowgentic#153 and #154), AsyncFlow's joinable shutdown (radical.asyncflow#139,
 on `main`), workflow-mini-apps' `MiniApp` for runs of many engines
-(radical-cybertools/workflow-mini-apps#49), RHAPSODY's telemetry and `opentelemetry-sdk`;
-`fusion_miniapp` for the fusion example. `requirements-framework.txt` pins the commits; the `framework`
+(radical-cybertools/workflow-mini-apps#49), RHAPSODY's telemetry, `opentelemetry-sdk`, and
+`cloudpickle` for simulations on spawned processes (`PopulationConfig.executor`).
+`requirements-framework.txt` pins the commits; the `framework`
 extra names the packages. The demo stays on `requirements-ci.txt`: Flowgentic `main` changes the fleet
 API `rascal` uses, so the two need separate environments.
 
 ### Tests
 
-`tests/test_autonmi.py` and `tests/test_autonmi_units.py`, in CI's `framework` job; they skip without
-the framework's dependencies, as in the `unit` job. They run both examples, the demo's tool path (4 MCP
+`tests/test_autonmi.py`, `tests/test_autonmi_units.py` and `tests/test_scripted.py`, in CI's `framework`
+job; they skip without the framework's dependencies, as in the `unit` job. `tests/test_scripted.py` runs a
+toy scripted application through a population: the fan-out, steps that call the model, suspension, the
+cap on live agents, and simulations on spawned processes. The others run the example, the demo's tool path (4 MCP
 servers, a tool service per population), the vLLM path against two fake servers (`tests/fake_vllm.py`:
 the screening stub behind OpenAI's chat API, with vLLM's `/health` and counters), and workflow-mini-apps'
-contract check on the examples. The Dragon test starts its own runtime, so run it on a node with
+contract check on the example. The Dragon test starts its own runtime, so run it on a node with
 Dragon, outside `dragon`:
 
 ```bash

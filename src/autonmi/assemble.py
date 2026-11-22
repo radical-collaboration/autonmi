@@ -234,7 +234,7 @@ def verify_rows(files):
         n = 0
         for r in _jsonl(path):
             agents += 1
-            n += len(r["sims"]) if "sims" in r else (r.get("result") or {}).get("n_sims", 0)
+            n += r.get("simulations", 0)  # the application's own count (AgentDefinition.rows)
             calls += r.get("model_calls", 0)
         sims[population] = n
     return ComponentReport(True, counts={"agents": agents, "simulations": sims, "model_calls": calls})

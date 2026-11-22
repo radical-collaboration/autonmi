@@ -1,4 +1,4 @@
-"""AUTONMI's framework: the screening and fusion mini-apps end to end, locally, with stub models.
+"""AUTONMI's framework: the screening mini-app end to end, locally, with stub models.
 
 They need Flowgentic's loop and task tools on an AsyncFlow engine (stride-research/flowgentic#153
 and #154, not released yet), AsyncFlow with the joinable shutdown, and workflow-mini-apps' MiniApp;
@@ -181,13 +181,6 @@ def test_screening_under_dragon(tmp_path):
     assert len({json.loads(p.read_text())["index"] for p in run.glob("populations/p*/population.json")}) == 2
 
 
-@pytest.mark.skipif(bool(_missing("fusion_miniapp")), reason="needs fusion_miniapp")
-def test_fusion_as_scripted_agents(tmp_path):
-    assert _run("fusion", "--agents", "12", "--populations", "2", "--run-dir", str(tmp_path)) == 0
-    summary = json.loads((tmp_path / "summary.json").read_text())
-    assert summary["simulations"] == 24 and summary["model_calls"] == 36
-
-
 def _contract_check():
     """workflow-mini-apps' own contract check, from the clone wfMiniAPI is installed from."""
     spec = importlib.util.find_spec("wfMiniAPI")
@@ -204,10 +197,9 @@ def _contract_check():
     return module
 
 
-@pytest.mark.parametrize("example", ["screening", "fusion"])
-def test_examples_have_the_mini_app_shape(example):
-    """Each example passes the script-shape check that workflow-mini-apps applies to its own."""
-    assert _contract_check().check_example(EXAMPLES / example / "miniapp.py") == []
+def test_the_example_has_the_mini_app_shape():
+    """The example passes the script-shape check that workflow-mini-apps applies to its own."""
+    assert _contract_check().check_example(EXAMPLES / "screening" / "miniapp.py") == []
 
 
 def _rhapsody_reuses_event_loops() -> bool:

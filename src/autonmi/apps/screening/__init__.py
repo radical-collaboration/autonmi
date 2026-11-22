@@ -211,6 +211,7 @@ class Screening:
                 "agent_id": rec.cid,
                 "cid": rec.cid,
                 "sims": rec.sims,
+                "simulations": len(rec.sims),
                 "analyses": rec.analyses,
                 "store_misses": rec.store_misses,
                 "wrong_keys": rec.wrong_keys,

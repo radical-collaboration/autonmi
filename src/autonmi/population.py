@@ -54,9 +54,15 @@ class PopulationConfig:
     # one event loop per worker thread for the simulation tasks, instead of asyncio.run per task
     # (RHAPSODY's ConcurrentExecutionBackend(reuse_event_loop=True), rhapsody#163; not released)
     reuse_event_loop: bool = False
-    # "concurrent": a thread pool in this process; "dragon": RHAPSODY's native Dragon backend, with
-    # `workers` pool workers, in a population that runs as its own Dragon process
+    # "concurrent": a pool in this process (threads, or `executor`'s); "dragon": RHAPSODY's native
+    # Dragon backend, with `workers` pool workers, in a population that runs as its own Dragon process
     backend: str = "concurrent"
+    # with "concurrent": "module:function", a function of `workers` that returns the executor the
+    # simulations run on, such as a pool of spawned processes for simulations that must not share
+    # the agents' process (fusion's real evaluation); None: a thread pool
+    executor: str | None = None
+    # agents live at once, suspended ones included (Flowgentic's max_live_agents); None: all of them
+    max_live: int | None = None
     # None: the application's stub. Otherwise an OpenAI-compatible fleet: `endpoints` (base URLs) or
     # `endpoints_file`, `api_key` or `api_key_file`, `name`, `max_tokens`, `timeout_s`,
     # `thinking_off` (chat-template arguments sent with every call); see `autonmi.models`
@@ -124,7 +130,7 @@ async def run_population(
         from rhapsody.backends import ConcurrentExecutionBackend
 
         options = {"reuse_event_loop": True} if cfg.reuse_event_loop else {}
-        backend = await ConcurrentExecutionBackend(ThreadPoolExecutor(max_workers=cfg.workers), **options)
+        backend = await ConcurrentExecutionBackend(_executor(cfg), **options)
     else:
         raise ValueError(f"unknown population backend {cfg.backend!r}")
     engine = await WorkflowEngine.create(backend=backend)
@@ -202,7 +208,7 @@ async def run_population(
 
             host = AgentHost(
                 runner,
-                max_live_agents=max(1, len(specs)),
+                max_live_agents=max(1, min(cfg.max_live or len(specs), len(specs))),
                 stagger=Stagger(batch=cfg.stagger_batch, interval_s=cfg.stagger_interval_s),
                 collector=Collector(threshold=cfg.gc_threshold),
                 on_done=on_done,
@@ -248,6 +254,18 @@ async def run_population(
     (pdir / "population.json").write_text(json.dumps(stats, indent=1, default=str) + "\n")
     _stacks_if_stuck(pdir / "stacks.txt")
     return PopulationResult(index, len(specs), rows, stats, stats["telemetry"])
+
+
+def _executor(cfg: PopulationConfig):
+    """The simulations' executor on the concurrent backend: `cfg.executor`'s, or a thread pool."""
+    if cfg.executor is None:
+        return ThreadPoolExecutor(max_workers=cfg.workers)
+    import importlib
+
+    module, _, name = cfg.executor.partition(":")
+    if not name:
+        raise ValueError(f"executor {cfg.executor!r} is not 'module:function'")
+    return getattr(importlib.import_module(module), name)(cfg.workers)
 
 
 def _close_queues(queues, timeout: float = 30.0) -> None:
