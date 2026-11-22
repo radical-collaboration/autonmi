@@ -15,19 +15,11 @@ client on the Dragon queues it was given, and writes its own OpenTelemetry expor
 
 The fleet is the application's stub, or (`model`) one Flowgentic `HTTPTransport` per vLLM server of
 the model job, with the demo's settings (`autonmi.models.model_transports`).
-
-With `gpus`, the simulations run on GPUs: locally on `autonmi.pools.GpuPools`, one pool of spawned
-processes per GPU whose workers see only their GPU; under Dragon on RHAPSODY's pool workers for
-that GPU of the population's node (`autonmi.pools.pinned`). A worker that dies fails the tasks it
-was running, and the population counts them (`stats["lost_tasks"]`); locally the framework's pools
-replace themselves (`stats["pool_replaced"]`), where a plain `ProcessPoolExecutor` would fail every
-later task.
 """
 
 from __future__ import annotations
 
 import contextlib
-import dataclasses
 import json
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -69,8 +61,7 @@ class PopulationConfig:
     backend: str = "concurrent"
     # with "concurrent": "module:function", a function of `workers` that returns the executor the
     # simulations run on, such as a pool of spawned processes for simulations that must not share
-    # the agents' process (fusion's real evaluation): "autonmi.pools:spawn_pool" is one that
-    # replaces itself when a worker dies; None: a thread pool (or GPU pools, with `gpus`)
+    # the agents' process (fusion's real evaluation); None: a thread pool
     executor: str | None = None
     # the GPUs this population's simulations run on, one GPU per task, as the job numbers them; None:
     # none. Locally any number: one pool of `gpu_slots` spawned workers per GPU. Under Dragon one GPU
@@ -154,7 +145,7 @@ async def run_population(
         async with engine.miniapp if engine.miniapp is not None else contextlib.nullcontext():
             agent = definition.build(pop)
             if cfg.gpus and cfg.backend == "dragon":
-                agent = _on_dragon_gpu(agent, cfg.gpus)
+                agent = pools.on_dragon_gpu(agent, cfg.gpus)
             runtime = ToolRuntime(service=service, engine=engine.flow, telemetry=engine.telemetry, order=agent.order)
             lost_tasks: dict[str, int] = {}  # agent -> its tasks whose worker died
 
@@ -317,23 +308,6 @@ async def _start_engine(stack: contextlib.AsyncExitStack, cfg: PopulationConfig,
 
         engine.miniapp = MiniApp(engine.flow, engine.telemetry, part_of=part)
     return engine
-
-
-def _on_dragon_gpu(agent: Any, gpus: list[int]) -> Any:
-    """The agent with its task tools pinned to the population's GPU on this Dragon node."""
-    if len(gpus) != 1:
-        raise ValueError(
-            f"under Dragon a population's simulations take one GPU for now, not {len(gpus)} ({gpus}): "
-            "give each population one"
-        )
-    host = pools.dragon_host()
-    listed = pools.dragon_gpus(host)
-    if gpus[0] not in listed:
-        raise ValueError(f"GPU {gpus[0]} is not on Dragon node {host!r}, whose GPUs are {listed}")
-    if isinstance(agent, ScriptedAgent):
-        return dataclasses.replace(agent, simulate=pools.pinned(agent.simulate, host, gpus[0]))
-    tools = [pools.pinned(t, host, gpus[0]) if pools.is_task_tool(t) else t for t in agent.tools]
-    return dataclasses.replace(agent, tools=tools)
 
 
 async def _close_transports(replicas: list, recovery: Any) -> None:

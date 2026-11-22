@@ -202,3 +202,23 @@ def is_task_tool(tool: Any) -> bool:
     from flowgentic.tools import TaskTool
 
     return isinstance(tool, TaskTool)
+
+
+def on_dragon_gpu(agent: Any, gpus: list[int]) -> Any:
+    """A population's agent (a `ScriptedAgent` or a `ToolAgent`) with its task tools pinned to the
+    population's GPU on this Dragon node. One GPU per population for now."""
+    from autonmi.scripted import ScriptedAgent
+
+    if len(gpus) != 1:
+        raise ValueError(
+            f"under Dragon a population's simulations take one GPU for now, not {len(gpus)} ({gpus}): "
+            "give each population one"
+        )
+    host = dragon_host()
+    listed = dragon_gpus(host)
+    if gpus[0] not in listed:
+        raise ValueError(f"GPU {gpus[0]} is not on Dragon node {host!r}, whose GPUs are {listed}")
+    if isinstance(agent, ScriptedAgent):
+        return dataclasses.replace(agent, simulate=pinned(agent.simulate, host, gpus[0]))
+    tools = [pinned(t, host, gpus[0]) if is_task_tool(t) else t for t in agent.tools]
+    return dataclasses.replace(agent, tools=tools)
