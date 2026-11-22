@@ -22,6 +22,7 @@ from __future__ import annotations
 import contextlib
 import json
 import time
+from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -72,6 +73,15 @@ class PopulationConfig:
     # configure OpenTelemetry in this process with these settings, into <run>/otel/p<index>/ (a
     # population in a process of its own; locally the campaign configures it once, in its process)
     otel: Telemetry | None = None
+
+
+# the task counts every row carries, from the tool runtime's records: field, the record's outcome
+TASK_OUTCOMES = (
+    ("tasks_ok", "ok"),
+    ("tasks_failed", "error"),
+    ("tasks_cancelled", "cancelled"),
+    ("tasks_refused", "refused"),
+)
 
 
 @dataclass
@@ -137,6 +147,8 @@ async def run_population(
         async with engine.miniapp if engine.miniapp is not None else contextlib.nullcontext():
             agent = definition.build(pop)
             runtime = ToolRuntime(service=service, engine=engine.flow, telemetry=engine.telemetry, order=agent.order)
+            tasks: dict[str, Counter] = defaultdict(Counter)  # agent -> its tasks, by how each ended
+            runtime.add_listener(lambda record: tasks[record.info.agent_id].update((record.outcome,)))
             if agent.on_task is not None:
                 runtime.add_listener(agent.on_task)
             if cfg.model:  # the model job's servers, waited out when one goes away
@@ -202,10 +214,12 @@ async def run_population(
             )
             report = await host.run(Agent(s.id, s.input) for s in specs)
             rows = definition.rows(pop)
-            for row in rows:  # what every application's rows carry: the agent's end and its model calls
+            for row in rows:  # what every application's rows carry: the agent's end, its model calls and tasks
                 row.update(outcomes.get(row["agent_id"], {}))
                 n, wait, service_s = calls.get(row["agent_id"], [0, 0.0, 0.0])
                 row.update(model_calls=n, model_wait_s=round(wait, 6), model_service_s=round(service_s, 6))
+                ended = tasks.get(row["agent_id"], {})
+                row.update({name: ended.get(outcome, 0) for name, outcome in TASK_OUTCOMES})
             stats = {
                 "index": index,
                 "agents": len(specs),
