@@ -1,0 +1,17 @@
+# AUTONMI's framework (src/autonmi), for CI's `framework` job and for runs: the commits it needs until
+# they are released. The demo (src/rascal) stays on requirements-ci.txt: Flowgentic main changes the
+# fleet API that rascal uses, so the two run in separate environments.
+mcp==2.3.0
+mcp-types==2.3.0
+# RHAPSODY at rhapsody#121's head, as the demo's, with its telemetry (the engines' checkpoints)
+rhapsody-py[telemetry] @ git+https://github.com/radical-cybertools/rhapsody@2523ead4a182987b7094b4c6584b57f80d7de6fc
+# Flowgentic main with #153 (its loop) and #154 (task tools on AsyncFlow): 0.6.0's candidate
+flowgentic[rhapsody,mcp] @ git+https://github.com/stride-research/flowgentic@e3bc29ccfc622d00ff1db2e376d4524f97f3c177
+# AsyncFlow main with radical.asyncflow#139 (the joinable shutdown)
+radical.asyncflow @ git+https://github.com/radical-cybertools/radical.asyncflow@612fc25d1ebbcc62ec9f49f1ccfe18405740a196
+opentelemetry-sdk>=1.30
+# wfMiniAPI: workflow-mini-apps#49's head (d8056266d23b112b96b91ff42c48622f0b45f6ad). CI installs it from a
+# clone, whose tests/equivalence/contract_check.py checks the examples' shape:
+#   git clone https://github.com/radical-cybertools/workflow-mini-apps ../workflow-mini-apps
+#   git -C ../workflow-mini-apps checkout d8056266d23b112b96b91ff42c48622f0b45f6ad
+#   pip install -r requirements-framework.txt -e ../workflow-mini-apps -e '.[test,framework]'
