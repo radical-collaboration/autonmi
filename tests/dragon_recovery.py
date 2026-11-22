@@ -11,7 +11,8 @@ population runs it again (`PopulationConfig.retries`, by default). `gpu`: eight 
 node, with no CPU workers. The population runs in this process. The report holds its rows and stats.
 
 The process ends with `os._exit` once the report is written: at interpreter exit a Dragon queue left
-open (RHAPSODY's Dragon telemetry adapter never closes its own) can wait for good in its release.
+open can wait for good in its release. RHAPSODY's Dragon telemetry adapter left its own open before
+rhapsody#121's `857e093`; the early exit keeps the tests clear of any other.
 """
 
 from __future__ import annotations
