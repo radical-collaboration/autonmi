@@ -25,7 +25,7 @@ from pathlib import Path
 
 from rascal.config import Benchmark, ModelConfig
 from rascal.launch.campaign import LaunchConfig, run
-from rascal.telemetry.live import INTERVAL_S, SAMPLE, LiveConfig
+from rascal.telemetry.live import INTERVAL_S, SAMPLE, LiveConfig, require
 
 
 def parse(argv: list[str] | None = None) -> LaunchConfig:
@@ -166,7 +166,9 @@ def parse(argv: list[str] | None = None) -> LaunchConfig:
         help="agents 0 to k-1 write their conversations to raw/, for the rate probe (rascal.launch.rate)",
     )  # fmt: skip
     live = p.add_argument_group(
-        "live dashboard", "stream each agent process's telemetry to the collector of `live/stack.sh` (README)"
+        "live dashboard (optional)",
+        "stream each agent process's telemetry to an OpenTelemetry collector, such as `live/stack.sh`'s; off by "
+        "default, and it needs requirements-live.txt",
     )
     live.add_argument(
         "--otlp", nargs="?", const="", default=None, metavar="URL",
@@ -225,6 +227,12 @@ def parse(argv: list[str] | None = None) -> LaunchConfig:
 
 def main(argv: list[str] | None = None) -> int:
     cfg = parse(argv)
+    if cfg.live is not None:
+        try:
+            require()
+        except ModuleNotFoundError as exc:
+            print(f"rascal-launch: {exc}", file=sys.stderr)
+            return 2
     if cfg.runtime == "dragon":
         import multiprocessing
 

@@ -23,8 +23,9 @@ dashboard built on these names also reads the framework's processes, which use F
     ...  # the agents run
     telemetry.shutdown()
 
-It needs the OpenTelemetry SDK and its OTLP/HTTP exporter (`opentelemetry-sdk`,
-`opentelemetry-exporter-otlp-proto-http`), imported only when a run streams.
+Optional, and off unless `rascal-launch --otlp` asks for it: the demo runs without it. It needs the
+OpenTelemetry SDK and its OTLP/HTTP exporter, which are not among the demo's requirements
+(`requirements-live.txt`, or the `live` extra), and imports them only when a run streams.
 """
 
 from __future__ import annotations
@@ -47,6 +48,20 @@ TIMEOUT_S = 10.0
 signal with the collector down."""
 QUEUE_SIZE = 8_192
 """Spans each span processor holds for the collector, about 30 MB if it is down; more are dropped."""
+MISSING = (
+    "streaming to the live dashboard (--otlp) needs the OpenTelemetry SDK and its OTLP/HTTP exporter, "
+    "which the demo does not install: pip install -r requirements-live.txt (or '.[live]'), or run without --otlp"
+)
+
+
+def require() -> None:
+    """Fail at once, with what to install, when the SDK or its exporter is missing. The demo calls it
+    only when a run streams, before it starts anything."""
+    try:
+        import opentelemetry.exporter.otlp.proto.http.metric_exporter
+        import opentelemetry.sdk.metrics  # noqa: F401
+    except ImportError as exc:
+        raise ModuleNotFoundError(f"{MISSING} ({exc})", name=getattr(exc, "name", None)) from exc
 
 
 @dataclass
@@ -91,6 +106,7 @@ class LiveTelemetry:
     """One process's OpenTelemetry SDK, exporting to a collector over OTLP/HTTP."""
 
     def __init__(self, cfg: LiveConfig, service: str, instance: str) -> None:
+        require()
         from opentelemetry.sdk.metrics import AlwaysOffExemplarFilter, MeterProvider
         from opentelemetry.sdk.resources import Resource
         from opentelemetry.sdk.trace import TracerProvider

@@ -24,7 +24,7 @@ dependencies = [
 
 [project.optional-dependencies]
 test = ["pytest>=8", "anyio>=4"]
-# streaming to the live dashboard (rascal-launch --otlp)
+# optional: streaming to the live dashboard (rascal-launch --otlp); the demo needs none of it
 live = ["opentelemetry-sdk>=1.45", "opentelemetry-exporter-otlp-proto-http>=1.45"]
 
 [project.scripts]

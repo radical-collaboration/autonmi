@@ -1,5 +1,6 @@
-"""The live dashboard: its queries name metrics that the demo's processes and model servers send, and
-the stack keeps them to its user.
+"""The live dashboard, which is optional: the demo runs without it and without the OpenTelemetry SDK;
+its queries name metrics that the demo's processes and model servers send; and the stack keeps them to
+its user.
 
 Each Flowgentic and RHAPSODY instrument's name, unit and kind give the name Prometheus's OTLP receiver
 stores it under (its default translation, `UnderscoreEscapingWithSuffixes`), as in Flowgentic's own
@@ -27,8 +28,14 @@ import pytest
 from rascal.telemetry import vllm
 from rascal.telemetry.live import LiveConfig
 
-pytest.importorskip("opentelemetry.sdk")
-pytest.importorskip("opentelemetry.exporter.otlp.proto.http")
+try:
+    from rascal.telemetry.live import require
+
+    require()
+    HAVE_SDK = True
+except ModuleNotFoundError:
+    HAVE_SDK = False
+needs_sdk = pytest.mark.skipif(not HAVE_SDK, reason="the optional OpenTelemetry SDK (requirements-live.txt)")
 
 ROOT = Path(__file__).resolve().parents[1]
 LIVE = ROOT / "live"
@@ -122,6 +129,8 @@ def board() -> dict:
 
 @pytest.fixture(scope="module")
 def components() -> set[str]:
+    if not HAVE_SDK:
+        pytest.skip("the optional OpenTelemetry SDK (requirements-live.txt)")
     """Flowgentic's and RHAPSODY's series names in Prometheus, a histogram's three included."""
     done = subprocess.run([sys.executable, "-c", INSTRUMENTS], capture_output=True, text=True, timeout=120, check=False)
     assert done.returncode == 0, done.stderr
@@ -226,6 +235,7 @@ def received(exports) -> tuple[set[str], list[dict]]:
     return names, resources
 
 
+@needs_sdk
 @pytest.mark.live
 def test_a_campaign_streamed_with_otlp_sends_every_metric_the_dashboard_queries(board, tmp_path):
     server = ThreadingHTTPServer(("127.0.0.1", 0), Receiver)
@@ -259,6 +269,57 @@ def test_a_campaign_streamed_with_otlp_sends_every_metric_the_dashboard_queries(
     assert summary["ok"]
     assert summary["params"]["live"]["headers"] == "<set>"  # the token is not recorded
     assert "test-token" not in (tmp_path / "streamed" / "summary.json").read_text()
+
+
+# --- optional: the demo without the SDK ---------------------------------------------------------------
+
+# The demo's launcher in a process where the SDK, its exporters and OTLP's protobuf cannot be imported,
+# as in the demo's own environment, whether or not this one has them.
+WITHOUT_SDK = textwrap.dedent(
+    """
+    import importlib.abc, sys
+
+    HIDDEN = ("opentelemetry.sdk", "opentelemetry.exporter", "opentelemetry.proto")
+
+    class NoSDK(importlib.abc.MetaPathFinder):
+        def find_spec(self, name, path=None, target=None):
+            if name.startswith(HIDDEN):
+                raise ModuleNotFoundError(f"No module named {name!r}", name=name)
+            return None
+
+    sys.meta_path.insert(0, NoSDK())
+    from rascal.launch.cli import main
+
+    code = main(sys.argv[1:])
+    assert not [m for m in sys.modules if m.startswith(HIDDEN)]
+    sys.exit(code)
+    """
+)
+SMALL = ["--runtime", "local", "--agents", "40", "--processes", "2", "--sim-median", "0.05", "--no-burn",
+         "--mcp-servers", "1", "--toolservices", "1"]  # fmt: skip
+
+
+def without_sdk(tmp_path, *args: str):
+    env = {k: v for k, v in os.environ.items() if not k.startswith("OTEL_")}
+    return subprocess.run(
+        [sys.executable, "-c", WITHOUT_SDK, *SMALL, "--runs-dir", str(tmp_path), *args],
+        capture_output=True, text=True, timeout=300, env=env, cwd=tmp_path, check=False,
+    )  # fmt: skip
+
+
+@pytest.mark.live
+def test_the_demo_runs_without_the_opentelemetry_sdk(tmp_path):
+    done = without_sdk(tmp_path, "--run-id", "plain")
+    assert done.returncode == 0, done.stdout[-2000:] + done.stderr[-2000:]
+    summary = json.loads((tmp_path / "plain" / "summary.json").read_text())
+    assert summary["ok"] and summary["params"]["live"] is None
+
+
+def test_streaming_without_the_sdk_says_what_to_install_before_it_starts(tmp_path):
+    done = without_sdk(tmp_path, "--run-id", "streamed", "--otlp", "http://127.0.0.1:9")
+    assert done.returncode == 2, done.stdout[-2000:] + done.stderr[-2000:]
+    assert "requirements-live.txt" in done.stderr
+    assert not (tmp_path / "streamed").exists()  # nothing started
 
 
 # --- the run's settings -------------------------------------------------------------------------------
