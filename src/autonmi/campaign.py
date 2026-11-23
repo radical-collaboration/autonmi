@@ -68,7 +68,8 @@ class CampaignConfig:
     toolservices: int = 8
     # Flowgentic's OpenTelemetry export in every process that runs agents; the default samples a
     # tenth of the agents' spans, as at scale: Telemetry.every_span() for parity runs. None: locally,
-    # the script configures OpenTelemetry itself (under Dragon, the populations export nothing)
+    # the script configures OpenTelemetry itself; under Dragon the populations export nothing, and
+    # the run then checks neither the export nor what reads it (the fleets' calls, the tokens)
     telemetry: Telemetry | None = field(default_factory=Telemetry)
     # the populations' time, all together; past it they are cancelled and the run fails. None: no limit
     timeout_s: float | None = None
@@ -353,6 +354,7 @@ class Campaign:
         checks = list(self.definition.verify(rows, self.store))
         expected = sum(1 for _ in self.definition.agents())
         checks.append(Check("every_agent_has_a_row", len(rows) == expected, {"rows": len(rows), "agents": expected}))
+        checks.append(_every_done_agent_has_its_result(rows))
         if self.app is None:  # with a MiniApp, the run's verify() checks every population's part
             checks.append(
                 Check(
@@ -373,13 +375,19 @@ class Campaign:
     def _register_with_the_run(self, checks: list[Check]) -> None:
         """The run's components and checks, for the run's `app.verify()` (see `autonmi.assemble`)."""
         app = self.app
-        sampled = self.config.telemetry is not None and self.config.telemetry.sampled
-        verifier = "verify_sampled_export" if sampled else "verify_export"
-        app.component("flowgentic", self.run_dir / "otel", verify=f"autonmi.telemetry:{verifier}")
+        telemetry = self.config.telemetry
+        # Flowgentic's export: configured by the campaign, or locally by the script itself; under
+        # Dragon with `telemetry=None` the populations export nothing, and nothing reads it
+        exported = telemetry is not None or (
+            self.config.runtime == "local" and any((self.run_dir / "otel").rglob("metrics.jsonl"))
+        )
         app.component("application", self.run_dir / "app", verify="autonmi.assemble:verify_rows")
         app.check("simulation_tasks_match_the_application", verify="autonmi.assemble:simulations_match")
-        app.check("fleet_calls_match_the_rows", verify="autonmi.assemble:fleet_calls_match")
-        if (self.run_dir / "vllm" / "vllm.json").exists():  # the mini-app sampled the model servers
+        if exported:
+            verifier = "verify_sampled_export" if telemetry is not None and telemetry.sampled else "verify_export"
+            app.component("flowgentic", self.run_dir / "otel", verify=f"autonmi.telemetry:{verifier}")
+            app.check("fleet_calls_match_the_rows", verify="autonmi.assemble:fleet_calls_match")
+        if exported and (self.run_dir / "vllm" / "vllm.json").exists():  # the mini-app sampled the servers
             app.component("vllm", self.run_dir / "vllm", verify="autonmi.assemble:verify_vllm")
             app.check("tokens_match_the_servers", verify="autonmi.assemble:tokens_match_the_servers")
         for c in checks:  # the application's own, computed in the run
@@ -424,6 +432,25 @@ def _dump_stacks(path: Path) -> None:
     its own with AUTONMI_STACKS)."""
     with open(path, "w") as f:
         faulthandler.dump_traceback(f, all_threads=True)
+
+
+def _every_done_agent_has_its_result(rows: list[dict]) -> Check:
+    """No agent ended `done` without delivering its result (its row's `finished`): it stopped
+    without reporting. An agent that failed, was cancelled or interrupted is not one of them; the
+    detail names those too."""
+    done_without = sorted(r["agent_id"] for r in rows if r.get("status") == "done" and not r.get("finished"))
+
+    def ended(status: str) -> list[str]:
+        return sorted(r["agent_id"] for r in rows if r.get("status") == status)
+
+    detail = {
+        "done_without_result": done_without[:20],
+        "count": len(done_without),
+        "failed": ended("failed")[:20],
+        "cancelled": ended("cancelled")[:20],
+        "interrupted": ended("interrupted")[:20],
+    }
+    return Check("every_done_agent_has_its_result", not done_without, detail)
 
 
 def _dragon_nodes() -> int:

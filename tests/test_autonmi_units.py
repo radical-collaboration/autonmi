@@ -192,6 +192,40 @@ def test_a_campaign_refuses_a_key_in_its_settings_and_a_used_run_directory(tmp_p
         Campaign(None, _toy(), CampaignConfig(run_dir=str(tmp_path / "b"), runtime="dragon"))
 
 
+class _App:
+    """What the campaign registers with the run's MiniApp."""
+
+    def __init__(self) -> None:
+        self.components, self.checks = {}, []
+
+    def parameters(self, values) -> None:
+        pass
+
+    def component(self, name, files, *, verify) -> None:
+        self.components[name] = verify
+
+    def check(self, name, *, verify=None, ok=None, detail=None) -> None:
+        self.checks.append(name)
+
+
+def test_a_run_without_flowgentic_s_export_does_not_check_one(tmp_path):
+    """Under Dragon with `telemetry=None` the populations export nothing: the run registers neither
+    the export nor the checks that read it. With an export, both."""
+    from autonmi import Campaign, CampaignConfig
+    from autonmi.telemetry import Telemetry
+
+    app = _App()
+    cfg = CampaignConfig(run_dir=str(tmp_path / "a"), runtime="dragon", telemetry=None)
+    Campaign(None, _toy(), cfg, app=app)._register_with_the_run([])
+    assert "flowgentic" not in app.components and "fleet_calls_match_the_rows" not in app.checks
+    assert "application" in app.components and "simulation_tasks_match_the_application" in app.checks
+    app = _App()
+    cfg = CampaignConfig(run_dir=str(tmp_path / "b"), runtime="dragon", telemetry=Telemetry())
+    Campaign(None, _toy(), cfg, app=app)._register_with_the_run([])
+    assert app.components["flowgentic"] == "autonmi.telemetry:verify_sampled_export"
+    assert "fleet_calls_match_the_rows" in app.checks
+
+
 def test_under_dragon_a_campaign_sizes_its_store_and_runs_on_one_node(tmp_path, monkeypatch):
     import autonmi.campaign
     from autonmi import Campaign, CampaignConfig

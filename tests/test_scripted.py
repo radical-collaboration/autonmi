@@ -69,9 +69,18 @@ class Toy:
     name = "toy"
 
     def __init__(
-        self, n: int, asks: bool, suspend, hang_s: float = 0.0, fail_in: int | None = None, ids=None, first: int = 0
+        self,
+        n: int,
+        asks: bool,
+        suspend,
+        hang_s: float = 0.0,
+        fail_in: int | None = None,
+        ids=None,
+        first: int = 0,
+        silent: int | None = None,
     ) -> None:
         self.n, self.asks, self.suspend, self.first = n, asks, suspend, first
+        self.silent = silent  # agents i with i % silent == 0 end done without reporting their result
         self.hang_s = hang_s  # each agent's first step sleeps so long
         self.fail_in = fail_in  # the population whose build fails
         self.ids = ids  # call ids for agent i's simulation j, instead of c<j>
@@ -93,7 +102,7 @@ class Toy:
         from flowgentic.tools import task_tool
         from pydantic import BaseModel
 
-        from autonmi.scripted import Done, Model, Report, ScriptedAgent, Simulate, SimulateAll
+        from autonmi.scripted import Done, Model, Remember, Report, ScriptedAgent, Simulate, SimulateAll
 
         class DoubleArgs(BaseModel):
             x: float
@@ -119,6 +128,8 @@ class Toy:
         def end(s: dict, values: list):
             pids.update(v["pid"] for v in values)
             result = {"k": s["k"], "total": sum(v["y"] for v in values), "order": [v["x"] for v in values]}
+            if self.silent and s["i"] % self.silent == 0:
+                return {**s, "phase": "done", "result": result}, Remember(result)  # no report
             return {**s, "phase": "done", "result": result}, Report(result)
 
         async def step_asks(s: dict, event, ask):  # the model inside the step; one fan-out
@@ -274,7 +285,7 @@ def test_a_lookup_with_no_lookup_given_says_so():
 # --- a campaign whose populations fail or run out of time ----------------------------------------
 
 
-def _campaign(tmp_path, toy, timeout_s=None):
+def _campaign(tmp_path, toy, timeout_s=None, check=False):
     """Two populations of the toy in this process, on an engine of their own; the campaign leaves
     OpenTelemetry alone (`telemetry=None`), as the test process may already have it."""
     from radical.asyncflow import WorkflowEngine
@@ -303,6 +314,8 @@ def _campaign(tmp_path, toy, timeout_s=None):
             t0 = time.monotonic()
             try:
                 await campaign.run()
+                if check:
+                    campaign.check()
             finally:
                 elapsed = time.monotonic() - t0
                 await campaign.stop_services()
@@ -331,3 +344,18 @@ def test_a_campaign_past_its_time_is_cancelled(tmp_path):
     failure = json.loads((tmp_path / "run" / "app" / "failure.json").read_text())
     assert failure["timed_out"] == ["p000", "p001"] and not failure["failed"]
     assert (tmp_path / "run" / "campaign-stacks.txt").stat().st_size > 0
+
+
+def test_an_agent_done_without_its_result_fails_the_run(tmp_path):
+    """An agent that ended `done` but never delivered its result (`finished` false) fails the
+    framework's check; failed agents do not, and its detail names both."""
+    toy = Toy(8, True, False, first=-2, silent=4)  # a-2 and a-1 fail their simulations; a0, a4 report nothing
+    campaign, _ = _campaign(tmp_path / "silent", toy, check=True)
+    check = {c.name: c for c in campaign.checks}["every_done_agent_has_its_result"]
+    assert not check.ok
+    assert check.detail["done_without_result"] == ["a0", "a4"] and check.detail["count"] == 2
+    assert check.detail["failed"] == ["a-1", "a-2"] and check.detail["cancelled"] == []
+
+    campaign, _ = _campaign(tmp_path / "failed", Toy(4, True, False, first=-2), check=True)
+    check = {c.name: c for c in campaign.checks}["every_done_agent_has_its_result"]
+    assert check.ok and check.detail["failed"] == ["a-1", "a-2"]
