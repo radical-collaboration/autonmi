@@ -396,6 +396,7 @@ thinking off), the demo's admission caps (`--cap-tokens`, `--cap-requests`), and
 | `simulation_tasks_match_the_application` | per population, the tasks its engine completed (it runs only its agents' task tools) and the simulations its agents counted |
 | `fleet_calls_match_the_rows` | the fleets' successful calls in Flowgentic's metrics and the model calls in the agents' rows: a call sent again after an outage counts once |
 | `tokens_match_the_servers` | with `--model openai`: the prompt and generated tokens and the successful calls the fleets counted, against the servers' own counters (`Export.check_servers`) |
+| `every_agent_has_a_row`, `every_done_agent_has_its_result` | every agent has a row; no agent ended `done` without its result (`finished`), the failed, cancelled and interrupted ones named in the detail |
 | the application's | for the screening benchmark: every agent verifies, the model calls are as scripted, the tensors go to the store and back |
 
 ### What it needs
@@ -403,7 +404,7 @@ thinking off), the demo's admission caps (`--cap-tokens`, `--cap-requests`), and
 Flowgentic 0.6.0 (its loop, task tools on AsyncFlow, the public runner API and the telemetry reader;
 tagged `v0.6.0`, not on PyPI), AsyncFlow with its joinable shutdown (radical.asyncflow#139, merged on
 `main`), workflow-mini-apps' `MiniApp` for runs of many engines (radical-cybertools/workflow-mini-apps#49,
-not merged yet), RHAPSODY with rhapsody#121's native backend and its telemetry, `opentelemetry-sdk`, and
+not merged yet), RHAPSODY's native Dragon backend (rhapsody#121, merged on `main`) and its telemetry, `opentelemetry-sdk`, and
 `cloudpickle` for simulations on spawned processes (`PopulationConfig.executor`).
 `requirements-framework.txt` pins the commits; the `framework` extra names the packages. The demo stays
 on `requirements-ci.txt`: Flowgentic 0.6.0 changes the fleet API `rascal` uses, so the two need
