@@ -12,7 +12,8 @@ source "$RASCAL_REPO/jobs/env.sh"
 dragon_guard
 echo "campaign job $SLURM_JOB_ID on $(hostname -s), $(date -Is), commit $RASCAL_COMMIT, $(nproc) CPUs"
 started=$(mktemp); touch "$started"
-dragon -s "$RASCAL_REPO/jobs/rascal_launch.py" --runtime dragon --runs-dir "$(dirname "$run")" --run-id "$(basename "$run")" \
+#dragon -s "$RASCAL_REPO/jobs/rascal_launch.py" --runtime dragon --runs-dir "$(dirname "$run")" --run-id "$(basename "$run")" \
+dragon "$RASCAL_REPO/jobs/rascal_launch.py" --runtime dragon --runs-dir "$(dirname "$run")" --run-id "$(basename "$run")" \
 	--endpoints-file "$fleet/endpoints" --api-key-file "$fleet/api-key" --gpu-log "$fleet/gpu.csv" "$@"
 status=$?
 echo "dragon exited $status at $(date -Is)"

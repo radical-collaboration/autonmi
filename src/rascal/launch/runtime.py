@@ -66,11 +66,12 @@ class DragonRuntime:
 
     async def start_store(self) -> str:
         from rhapsody.backends.data.dragon import DragonDataBackend
+        from dragon.native.machine import System
 
         self.data = DragonDataBackend(
             name="radex",
             managers_per_node=self.managers,
-            n_nodes=1,
+            n_nodes=System().nnodes,
             total_mem=int(self.managers * self.manager_gib * GiB),
         )
         await self.data.start()
@@ -81,10 +82,13 @@ class DragonRuntime:
 
         return Queue(maxsize=maxsize, block_size=4096)
 
-    def start(self, target, args: tuple, name: str):
+    def start(self, target, args: tuple, name: str, host_name: str | None = None):
         from dragon.native.process import Process
+        from dragon.infrastructure.policy import Policy
+        import socket
 
-        p = Process(target, args=args)
+        policy = Policy(placement=Policy.Placement.HOST_NAME, host_name=socket.gethostname())
+        p = Process(target, args=args, policy=policy)
         p.start()
         self.procs.append(p)
         return p
