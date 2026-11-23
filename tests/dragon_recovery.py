@@ -2,6 +2,7 @@
 
     python -m dragon -s dragon_recovery.py death REPORT
     python -m dragon -s dragon_recovery.py retry REPORT
+    python -m dragon -s dragon_recovery.py quiet REPORT
     python -m dragon -s dragon_recovery.py gpu REPORT GPU
     python -m dragon -s dragon_recovery.py gpu REPORT GPU,GPU
 
@@ -38,6 +39,10 @@ async def main(mode: str, report: Path, args: list[str]) -> dict:
     if mode == "death":
         toy = recovery_toy.Toy(6, killer=2)
         cfg = PopulationConfig(backend="dragon", workers=2, stagger_interval_s=0.0, retries=0)
+        cuda = False
+    elif mode == "quiet":  # no RHAPSODY telemetry
+        toy = recovery_toy.Toy(6)
+        cfg = PopulationConfig(backend="dragon", workers=2, stagger_interval_s=0.0, rhapsody_telemetry=False)
         cuda = False
     elif mode == "retry":
         toy = recovery_toy.Toy(6, killer=2, marker=str(report.parent / "died-once"))

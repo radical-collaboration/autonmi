@@ -437,6 +437,19 @@ def test_under_dragon_a_dead_worker_fails_only_its_task(tmp_path):
 
 @pytest.mark.dragon
 @dragon
+def test_under_dragon_a_population_without_rhapsody_telemetry(tmp_path):
+    """`rhapsody_telemetry=False` on the native backend: the agents run, and no checkpoint is written."""
+    from recovery_toy import total
+
+    report = _under_dragon(tmp_path, "quiet")
+    for r in report["rows"]:
+        assert r["status"] == "done" and r["result"]["total"] == total(int(r["agent_id"][1:])), r
+    assert report["stats"]["telemetry"] == {"checked": False, "rhapsody_telemetry": False}
+    assert not list(tmp_path.glob("run-quiet/populations/p*/rhapsody"))
+
+
+@pytest.mark.dragon
+@dragon
 def test_under_dragon_a_lost_simulation_runs_again(tmp_path):
     """Its first run kills its worker; RHAPSODY replaces the worker, and the population runs it again."""
     from recovery_toy import total

@@ -72,6 +72,29 @@ def test_screening_two_populations_verify_and_assemble(tmp_path):
     assert again.returncode == 0, again.stdout[-2000:] + again.stderr[-2000:]
 
 
+def test_screening_without_rhapsody_telemetry_passes_its_checks(tmp_path):
+    """`PopulationConfig.rhapsody_telemetry=False`: the populations start no RHAPSODY telemetry and
+    no MiniApp part, and the run's checks leave their checkpoints out instead of failing."""
+    rc = _run(
+        "screening", "--agents", "30", "--populations", "2", "--workers", "4", "--lookup-calls", "0",
+        "--sim-median", "0.01", "--no-burn", "--stagger-interval", "0.01", "--no-rhapsody-telemetry",
+        "--run-dir", str(tmp_path),
+    )  # fmt: skip
+    summary = json.loads((tmp_path / "summary.json").read_text())
+    assert rc == 0 and summary["exit_hint"] == 0, summary["checks"]
+    assert all(c["ok"] for c in summary["checks"]), summary["checks"]
+    checks = _checks(summary)
+    assert checks["simulation_tasks_match_the_application"]["detail"]["left_out"] == ["p000", "p001"]
+    assert not list(tmp_path.glob("populations/p*/rhapsody"))  # no checkpoint
+    (report,) = (tmp_path / "launcher").glob("*.wfminiapi.report.json")
+    assert json.loads(report.read_text())["parts"] == {}  # no part: the run expects none
+    assert summary["agents"] == 30 and summary["simulations"] == sum(
+        p["tasks_recorded"]["tasks_ok"] for p in summary["per_population"]
+    )
+    for p in tmp_path.glob("populations/p*/population.json"):
+        assert json.loads(p.read_text())["telemetry"] == {"checked": False, "rhapsody_telemetry": False}
+
+
 def _summary(run_dir) -> dict:
     return json.loads((run_dir / "summary.json").read_text())
 

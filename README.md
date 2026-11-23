@@ -348,6 +348,10 @@ Flowgentic's loop, or a scripted agent whose code chooses each step.
   scale by default: a tenth of the agents' spans, no exemplars, metrics every 10 s. A parity run keeps
   every span (`Telemetry.every_span()`, or the example's `--span-ratio 1`), and the export's check then
   compares each fleet's `chat` spans with its calls.
+- `PopulationConfig.rhapsody_telemetry=False` (the example's `--no-rhapsody-telemetry`) runs the
+  populations without RHAPSODY's telemetry: no checkpoint and no part of the run's `MiniApp`, and the
+  run's checks leave their checkpoints out (`simulation_tasks_match_the_application` says which), to
+  measure what the telemetry costs. Every other check runs as before.
 - An application's rows carry `agent_id` and `finished`, and may carry `simulations`, its own count of
   its agent's completed tasks. AUTONMI adds the agent's end, its model calls, and its tasks by how they
   ended (`tasks_ok`, `tasks_failed`, `tasks_cancelled`, `tasks_refused`). The contract between an

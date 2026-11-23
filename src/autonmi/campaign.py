@@ -245,7 +245,10 @@ class Campaign:
         pcfg = replace(self.config.population, share=1.0 / n)
         gpus = self._simulation_gpus()
         pcfgs = [pcfg if gpus is None else replace(pcfg, gpus=pools.split_gpus(gpus, i, n)) for i in range(n)]
-        refs = [self.app.part(f"p{i:03d}") for i in range(n)] if self.app is not None else [None] * n
+        refs = [  # no part for a population without RHAPSODY's telemetry: the run then expects none
+            self.app.part(f"p{i:03d}") if self.app is not None and pcfgs[i].rhapsody_telemetry else None
+            for i in range(n)
+        ]
         if self.config.runtime == "dragon":
             results = await self._run_in_processes(parts, pcfgs, refs)
         else:
@@ -383,9 +386,9 @@ class Campaign:
         checks.append(Check("every_agent_has_a_row", len(rows) == expected, {"rows": len(rows), "agents": expected}))
         if self.app is None:  # with a MiniApp, the run's verify() checks every population's part
             checks.append(
-                Check(
+                Check(  # a population without RHAPSODY's telemetry has no checkpoint to check
                     "population_telemetry_complete",
-                    all(_complete(r) for r in self.results),
+                    all(_complete(r) for r in self.results if r.telemetry.get("rhapsody_telemetry") is not False),
                     {r.index: r.telemetry.get("reasons", []) for r in self.results},
                 )
             )

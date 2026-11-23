@@ -84,6 +84,12 @@ def parse(argv=None) -> argparse.Namespace:
     )
     p.add_argument("--metrics-interval", type=float, default=10.0, help="seconds between metric exports")
     p.add_argument("--timeout", type=float, default=None, help="seconds the populations may run, all together")
+    p.add_argument(
+        "--no-rhapsody-telemetry",
+        dest="rhapsody_telemetry",
+        action="store_false",
+        help="the populations start no RHAPSODY telemetry, checkpoint or MiniApp part",
+    )
     p.add_argument("--run-dir", default=None)
     return p.parse_args(argv)
 
@@ -158,6 +164,7 @@ async def miniapp_workflow(cfg, flow, run_dir: Path, logger, app) -> bool:
                 cap_tokens=cfg.cap_tokens,
                 cap_requests=cfg.cap_requests,
                 model=model,
+                rhapsody_telemetry=cfg.rhapsody_telemetry,
             ),
         ),
         app=app,

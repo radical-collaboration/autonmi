@@ -77,6 +77,9 @@ class PopulationConfig:
     # the runs again of the whole population, at most; past it a lost simulation fails its agent. None:
     # no cap
     max_retries: int | None = None
+    # RHAPSODY's telemetry for the population's engine, its checkpoint, and its part of the run's
+    # MiniApp; False: none of them, and the run's checks leave the population's checkpoint out
+    rhapsody_telemetry: bool = True
     # agents live at once, suspended ones included (Flowgentic's max_live_agents); None: all of them
     max_live: int | None = None
     # None: the application's stub. Otherwise an OpenAI-compatible fleet: `endpoints` (base URLs) or
@@ -273,6 +276,8 @@ async def run_population(
             }
     if engine.miniapp is not None:
         stats["telemetry"] = {"checked": True, **engine.miniapp.report.to_dict()}
+    elif not cfg.rhapsody_telemetry:
+        stats["telemetry"] = {"checked": False, "rhapsody_telemetry": False}
     else:
         stats["telemetry"] = _verify(pdir / "rhapsody", engine.flow.uid)
     app = run_dir / "app"
@@ -332,6 +337,10 @@ async def _start_engine(stack: contextlib.AsyncExitStack, cfg: PopulationConfig,
     else:
         raise ValueError(f"unknown population backend {cfg.backend!r}")
     engine.flow = await WorkflowEngine.create(backend=engine.backend, work_dir=str(pdir))
+    if not cfg.rhapsody_telemetry:
+        if part is not None:
+            raise ValueError("a population's part of the run's MiniApp needs its RHAPSODY telemetry")
+        return engine
     engine.telemetry = await engine.flow.start_telemetry(
         checkpoint_path=str(pdir / "rhapsody"), resource_poll_interval=cfg.resource_poll_interval
     )
