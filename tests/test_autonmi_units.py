@@ -301,3 +301,111 @@ def test_close_queues_closes_and_does_not_hang():
     _close_queues((fine, stuck, object()), timeout=0.2)  # one without close() is skipped
     assert time.monotonic() - t < 5
     assert fine.closed.is_set() and not stuck.closed.is_set()
+
+
+# --- the nudge -----------------------------------------------------------------------------------
+
+
+class _Forgetful:
+    """A model that ends some agents without calling `report`: even agents the first time (they
+    report once nudged), and a2 always (it ignores the nudge too)."""
+
+    model = "forgetful"
+
+    async def complete(self, messages, tools=None, **kwargs):
+        from flowgentic.fleet import Reply, ToolCall, Usage
+        from flowgentic.host import current_agent
+
+        agent = current_agent()
+        usage = Usage(prompt_tokens=10, completion_tokens=2)
+        if any(m.get("role") == "tool" for m in messages):
+            return Reply(content="DONE", usage=usage)
+        nudged = messages[-1].get("role") == "user" and messages[-1].get("content") == "Report now."
+        if agent == "a2" or (int(agent[1:]) % 2 == 0 and not nudged):
+            return Reply(content="I think I am done.", usage=usage)  # no tool call: the agent ends
+        return Reply(content="", tool_calls=(ToolCall(id="c1", name="report", args={}),), usage=usage)
+
+
+class _Reports:
+    """A tool-calling application whose agents only report, and are nudged once if they don't."""
+
+    name = "reports"
+
+    def __init__(self, nudge: bool = True) -> None:
+        self.nudge, self.reported, self.nudges = nudge, set(), {}
+        self.knobs: dict = {}
+
+    def agents(self):
+        from autonmi.agent import AgentSpec
+
+        return [AgentSpec(f"a{i}", "Report.") for i in range(4)]
+
+    def services(self, run_dir, servers=1):
+        return [], []
+
+    def stub(self, replica):
+        return _Forgetful()
+
+    def build(self, pop):
+        from flowgentic.host import current_agent
+
+        from autonmi.agent import ToolAgent
+
+        async def report() -> str:
+            """Report the result."""
+            self.reported.add(current_agent())
+            return "saved"
+
+        def nudge(agent_id: str):
+            if agent_id in self.reported:
+                return None
+            self.nudges[agent_id] = self.nudges.get(agent_id, 0) + 1
+            return "Report now."
+
+        return ToolAgent(system_prompt="Report.", tools=[report], nudge=nudge if self.nudge else None)
+
+    def rows(self, pop):
+        return [
+            {"agent_id": a, "finished": a in self.reported, "simulations": 0, "nudges": self.nudges.get(a, 0)}
+            for a in pop.agent_ids
+        ]
+
+    def verify(self, rows, store):
+        return []
+
+
+def _reports(tmp_path, nudge: bool):
+    from autonmi.population import PopulationConfig, run_population
+    from rascal.store import forget_store, open_store
+
+    app = _Reports(nudge)
+    spec = f"memory:nudge-{nudge}"
+    try:
+        result = asyncio.run(
+            run_population(
+                app,
+                0,
+                app.agents(),
+                tmp_path,
+                PopulationConfig(workers=2, stagger_interval_s=0.0),
+                open_store(spec),
+                spec,
+            )
+        )
+    finally:
+        forget_store(spec)
+    return {r["agent_id"]: r for r in result.rows}
+
+
+def test_an_agent_that_ends_without_its_result_is_nudged_once(tmp_path):
+    rows = _reports(tmp_path, nudge=True)
+    assert {a: r["finished"] for a, r in rows.items()} == {"a0": True, "a1": True, "a2": False, "a3": True}
+    assert {a: r["nudges"] for a, r in rows.items()} == {"a0": 1, "a1": 0, "a2": 1, "a3": 0}  # once at most
+    assert {a: r["model_calls"] for a, r in rows.items()} == {"a0": 3, "a1": 2, "a2": 2, "a3": 2}
+    assert all(r["status"] == "done" for r in rows.values())
+
+
+def test_without_a_nudge_such_an_agent_ends_as_it_did(tmp_path):
+    rows = _reports(tmp_path / "off", nudge=False)
+    assert {a: r["finished"] for a, r in rows.items()} == {"a0": False, "a1": True, "a2": False, "a3": True}
+    assert all(r["model_calls"] == 1 for a, r in rows.items() if a in ("a0", "a2"))
