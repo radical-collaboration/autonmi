@@ -39,7 +39,8 @@ merges them.
 | `app/failure.json` | a population failed, or the run outlasted `timeout_s`: which failed, which were cancelled, timed out, or still running after the grace |
 | `campaign-stacks.txt` | the run outlasted `timeout_s`: every thread's stack in the mini-app's process |
 | `app/workflow-error.txt` | the screening mini-app's workflow raised: the traceback, written before the teardown |
-| `launcher-stacks.txt`, `populations/p000/stacks.txt` | with `AUTONMI_STACKS` set |
+| `launcher-stacks.txt` | the screening mini-app, with `AUTONMI_STACKS` set |
+| `populations/p000/stacks.txt` | a population under Dragon, with `AUTONMI_STACKS` set |
 
 ## `summary.json`
 

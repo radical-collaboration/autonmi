@@ -25,8 +25,8 @@ set the job scripts, the tests and debugging.
 
 ## `PopulationConfig`
 
-`autonmi.population.PopulationConfig`, how each population runs. The campaign sets `share`, `host`,
-`gpus` (from `simulation_gpus`), `backend` and `otel` per population.
+`autonmi.population.PopulationConfig`, how each population runs. The campaign sets `share`, `host` and
+`gpus` (from `simulation_gpus`) per population, and under Dragon `backend` and `otel`.
 
 | Field | Default | What it sets |
 |---|---|---|
@@ -42,8 +42,8 @@ set the job scripts, the tests and debugging.
 | `reply_reserve` | 64 | tokens counted for each reply |
 | `stub_replicas` | 1 | replicas of the application's stub |
 | `model` | None | the model servers' settings ([Model servers](../guides/model-servers.md)); None: the stub |
-| `retries` | 2 | runs again of a scripted agent's simulation whose worker died |
-| `max_retries` | None | runs again of the whole population, at most; None: no cap |
+| `retries` | 2 | runs again of a scripted agent's simulation whose worker died; scripted agents only |
+| `max_retries` | None | runs again of the whole population, at most; None: no cap. Scripted agents only: a population of tool-calling agents warns and ignores it |
 | `rhapsody_telemetry` | True | RHAPSODY's telemetry, checkpoint and `MiniApp` part for the population's engine |
 | `node_samplers` | None | under Dragon, whether that telemetry samples the nodes; None: on one node yes, across nodes no |
 | `resource_poll_interval` | 1.0 | seconds between RHAPSODY's samples of resources |
@@ -67,7 +67,7 @@ calls.
 | Variable | Read by | What it sets |
 |---|---|---|
 | `AUTONMI_STACKS` | the screening mini-app, populations under Dragon | write every thread's stack every so many seconds ([Run under Dragon](../guides/dragon.md)) |
-| `AUTONMI_DRAGON_TEST`, `AUTONMI_DRAGON_GPU`, `AUTONMI_DRAGON_GPUS`, `AUTONMI_DRAGON_LAUNCH`, `AUTONMI_DRAGON_POPULATIONS`, `AUTONMI_DRAGON_NODE_GPUS`, `AUTONMI_DRAGON_AGENTS`, `AUTONMI_DRAGON_CUDA`, `AUTONMI_KILL_GRACE` | the Dragon tests and the conformance kit | which Dragon tests run, and how ([Run under Dragon](../guides/dragon.md)) |
+| `AUTONMI_DRAGON_TEST`, `AUTONMI_DRAGON_GPU`, `AUTONMI_DRAGON_GPUS`, `AUTONMI_DRAGON_LAUNCH`, `AUTONMI_DRAGON_POPULATIONS`, `AUTONMI_DRAGON_NODE_GPUS`, `AUTONMI_DRAGON_AGENTS`, `AUTONMI_DRAGON_CUDA`, `AUTONMI_KILL_GRACE` | the Dragon tests; the conformance kit reads `AUTONMI_DRAGON_TEST` | which Dragon tests run, and how ([Run under Dragon](../guides/dragon.md)) |
 | `AUTONMI_VENV`, `AUTONMI_OVERLAY`, `AUTONMI_RUNS`, `AUTONMI_MODEL`, `AUTONMI_CUDART` | the job scripts, from `jobs/local.env` | the environment, more paths on `PYTHONPATH`, the run directories, the model's weights, the CUDA runtime for Dragon |
 | `AUTONMI_MODEL_NAME`, `AUTONMI_TOOL_PARSER`, `AUTONMI_REASONING`, `AUTONMI_REASONING_START`, `AUTONMI_REASONING_END`, `AUTONMI_TP`, `AUTONMI_VLLM_ARGS`, `AUTONMI_VLLM_RESTARTS` | the model job | the model servers ([Model servers](../guides/model-servers.md)) |
 | `AUTONMI_RUNS` | `autonmi-launch` | where runs go, without `--runs-dir` |

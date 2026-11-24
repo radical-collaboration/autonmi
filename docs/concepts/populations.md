@@ -36,7 +36,7 @@ are not used, and the campaign warns.
 | Setting | Default | What it does |
 |---|---|---|
 | `max_live` | None: every agent | agents live at once, suspended ones included |
-| `stagger_batch`, `stagger_interval_s` | 100, 0.5 s | agents start in batches, one batch per interval |
+| `stagger_batch`, `stagger_interval_s` | 100, 0.5 s | the first wave of agents, up to `max_live`, starts in batches, one batch per interval; later agents start as places free up |
 | `gc_threshold` | 100,000 | the collector's first threshold (Flowgentic's `Collector`) |
 
 An agent that suspends while its task runs holds no place in the event loop: its state is in the
@@ -44,7 +44,8 @@ store, and the host resumes it when every task it named has ended.
 
 ## What a population writes
 
-Once every agent has ended, the population writes into the run directory:
+Once every agent has ended, the population writes into the run directory, where `p<index>` is `p`
+and its index in three digits (`p000`, `p001`, ...):
 
 - `app/agents-p<index>.jsonl`: one row per agent, the application's fields and AUTONMI's;
 - `populations/p<index>/population.json`: its stats: agents by how they ended, the host's states and
@@ -67,6 +68,6 @@ every population would sample every node and the mini-app's engine already does.
 ## Caveats
 
 - A population cannot resume elsewhere: if its process dies, the run fails.
-- One population per process. Under Dragon each is a process; locally they share the mini-app's
-  process and its event loop.
+- Under Dragon each population is a process of its own; locally every population shares the
+  mini-app's process and its event loop.
 - `reuse_event_loop` (one event loop per worker thread) needs a RHAPSODY change that is not merged.

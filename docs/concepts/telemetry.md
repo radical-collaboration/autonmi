@@ -54,8 +54,11 @@ python -m autonmi.assemble RUN_DIR             # the summary; exit status 0 when
 python -m wfMiniAPI.verify RUN_DIR/launcher    # workflow-mini-apps' own verifier, on the same report
 ```
 
-The checks name their verifiers by import path (such as `autonmi.assemble:fleet_calls_match`), so the
-offline verifier runs the same code.
+The checks across components name their verifiers by import path (such as
+`autonmi.assemble:fleet_calls_match`), so the offline verifier runs them again. The application's
+checks, `every_agent_has_a_row` and `every_done_agent_has_its_result` are recorded as verdicts:
+the offline verifier keeps them as they were. `autonmi.assemble` checks nothing again: it summarizes
+the report.
 
 ## Without a MiniApp
 

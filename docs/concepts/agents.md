@@ -10,7 +10,7 @@ its docstring holds the full contract, clause by clause ([API](../api/autonmi/ag
 |---|---|---|
 | `name`, `knobs` | when the campaign is made | the application's name; its settings, recorded with the run |
 | `agents()` | at `run()`, and again at `check()` | every agent as an `AgentSpec(id, input)`, in order |
-| `services(run_dir, servers)` | at `start_services()` | the MCP servers it started: `(processes, urls)`; `([], [])` for none |
+| `services(run_dir, servers)` | at `start_services()`, with `run_dir` the run's `services/` | the MCP servers it started: `(processes, urls)`; `([], [])` for none |
 | `build(pop)` | once in each population's process, before any agent starts | the population's agent: a `ToolAgent` or a `ScriptedAgent` |
 | `stub(replica)` | for each stub replica, in the population's process | a stub model, as a Flowgentic transport |
 | `rows(pop)` | once every agent of the population has ended | one row per agent |
@@ -36,8 +36,8 @@ the model is one of its services. It is a step function over a state that pickle
 
 ```python
 state = agent.start(agent_id, input)
-state, action = agent.step(state, event)              # event: the result of the previous action
-state, action = await agent.step(state, event, ask)   # or a coroutine, which may call the model
+state, action = agent.step(state, event)  # event: the result of the previous action
+state, action = await agent.step(state, event, ask)  # or a coroutine, which may call the model
 ```
 
 | Action | What it does | The next event |

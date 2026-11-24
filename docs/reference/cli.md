@@ -33,7 +33,7 @@ Exit status 0 when every check passes and the telemetry is complete.
 | `--metrics-interval` | 10 s | between metric exports |
 | `--timeout` | none | seconds the populations may run, all together |
 | `--no-rhapsody-telemetry` | | populations without RHAPSODY's telemetry |
-| `--node-samplers` | `auto` | under Dragon, whether the populations' telemetry samples the nodes: `auto` on one node yes, across nodes no |
+| `--node-samplers` | `auto` | under Dragon, whether the populations' telemetry samples the nodes: `on`, `off`, or `auto`: on one node yes, across nodes no |
 | `--reuse-event-loop` | | one event loop per worker thread (needs an unmerged RHAPSODY change) |
 | `--run-dir` | `runs/screening-<agents>-<time>` | the run directory; it must be new or empty |
 

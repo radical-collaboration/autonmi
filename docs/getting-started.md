@@ -13,8 +13,10 @@ install into separate environments:
 | Framework | `requirements-framework.txt` | `framework` | 0.6.0 | `autonmi`, the mini-apps in `examples/` |
 | Demo | `requirements-ci.txt` | `demo` | 0.5.1 | `autonmi.demo`, `autonmi-launch` |
 
-The framework needs neither LangGraph nor the demo's code. The demo's modules that the framework
-shares (`autonmi.store`, `autonmi.runtime`, `autonmi.toolservice`, `autonmi.vllm`) load in both.
+The framework's environment has no LangGraph. Its core modules do not import the demo; the screening
+application (`autonmi.apps.screening`) imports the demo's workload, which loads without LangGraph. The
+demo uses the framework's store, runtimes, tool service and model-server sampler (`autonmi.store`,
+`autonmi.runtime`, `autonmi.toolservice`, `autonmi.vllm`), which load in both environments.
 
 ## Install the framework
 
@@ -29,7 +31,8 @@ uv pip install --python .venv/framework/bin/python \
     -r requirements-framework.txt -e ../workflow-mini-apps -e '.[test,framework]'
 ```
 
-`requirements-framework.txt` pins what is not released yet:
+`requirements-framework.txt` pins what is not released yet, and the `git checkout` above pins
+workflow-mini-apps:
 
 | Package | Pinned at | Why |
 |---|---|---|
@@ -64,7 +67,8 @@ On a machine without NVIDIA's management library, RHAPSODY first warns that its 
 disabled; the run is not affected. The exit status is 0 when every check passes and the telemetry is
 complete. [The run directory](reference/run-directory.md) describes what the run wrote.
 
-Check the run again from its files, with AUTONMI's summary and with workflow-mini-apps' verifier:
+Read the run's summary again from its report, and verify the report with workflow-mini-apps'
+verifier:
 
 ```bash
 .venv/framework/bin/python -m autonmi.assemble runs/screening-200-20261124T212141

@@ -1,6 +1,6 @@
 """The toy application as a workflow mini-app: the script owns the engine, its telemetry and MiniApp.
 
-    python toy_miniapp.py runs/toy-miniapp
+Run it with a new run directory: `python docs/examples/toy_miniapp.py runs/toy-miniapp`.
 """
 
 import asyncio

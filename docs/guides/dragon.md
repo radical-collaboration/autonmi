@@ -62,8 +62,11 @@ AUTONMI_DRAGON_TEST=1 python -m pytest -m dragon tests/test_autonmi.py tests/tes
 | `AUTONMI_DRAGON_GPU=<id>` | the GPU test, on a GPU Dragon lists |
 | `AUTONMI_DRAGON_GPUS=<id>,<id>` | the test on two GPUs |
 | `AUTONMI_DRAGON_LAUNCH` | the `dragon` options for `tests/test_nodes.py`'s run, such as `-w slurm -t tcp --network-prefix RE` in a job of several nodes (default `-s`) |
-| `AUTONMI_DRAGON_POPULATIONS` | the populations of that run (4) |
+| `AUTONMI_DRAGON_POPULATIONS` | the populations of that run: 4 on CPUs, 2 on GPUs |
 | `AUTONMI_DRAGON_NODE_GPUS=1` | its test on GPU nodes |
+| `AUTONMI_DRAGON_AGENTS` | agents in the Dragon runs of `tests/test_autonmi.py` and `tests/test_end_to_end.py` (100) |
+| `AUTONMI_DRAGON_CUDA` | `1` (the default): the GPU tests' simulations go through PyTorch, where it is installed |
+| `AUTONMI_KILL_GRACE` | the `kill_grace` of the mini-app's backend in `tests/test_nodes.py`'s runs |
 
 ## When a run hangs
 

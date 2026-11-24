@@ -3,14 +3,14 @@
 AUTONMI runs populations of agents as nodes of an AsyncFlow application's graph, at HPC scale. An
 application gives an agent definition; AUTONMI runs its agents in populations on Flowgentic's agent
 host, each population with an AsyncFlow engine of its own for the agents' simulations, on RHAPSODY,
-RaDEX and Dragon. Every run checks itself across Flowgentic's telemetry, the application's records
-and the model servers' counters.
+RaDEX and Dragon. A run in a workflow mini-app checks itself across Flowgentic's telemetry, the
+application's records and, when it samples them, the model servers' counters.
 
 ## Status
 
 Experimental, version 0.1.0; the API will change. Tested locally, and under Dragon on one node and
 across nodes, on CPUs and GPUs. It needs unreleased commits of Flowgentic, AsyncFlow, RHAPSODY and
-workflow-mini-apps, pinned in `requirements-framework.txt`. The repository also holds the demo
+workflow-mini-apps, pinned below and in `requirements-framework.txt`. The repository also holds the demo
 (`autonmi.demo`), the screening benchmark with LangGraph agents, which the framework is checked
 against.
 
@@ -64,6 +64,8 @@ if __name__ == "__main__":
 ```bash
 .venv/framework/bin/python docs/examples/toy_campaign.py
 ```
+
+A run directory holds one run: remove `runs/toy` before you run it again.
 
 ## Documentation
 

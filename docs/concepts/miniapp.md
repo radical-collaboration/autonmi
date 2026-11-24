@@ -10,19 +10,20 @@ with the `MiniApp`.
 
 ```python
 campaign = Campaign(flow, definition, CampaignConfig(run_dir=...), app=app)
-await campaign.start_services()   # the store, the application's MCP servers, the tool services
-results = await campaign.run()    # one AsyncFlow node per population; every agent to its end
+await campaign.start_services()  # the store, the application's MCP servers, the tool services
+results = await campaign.run()  # one AsyncFlow node per population; every agent to its end
 await campaign.stop_services()
-ok = campaign.check()             # the application's checks and the campaign's, into the run's report
-await campaign.close()            # the store, the runtime's processes, the OpenTelemetry export
+ok = campaign.check()  # the application's checks and the campaign's, into the run's report
+await campaign.close()  # the store, the runtime's processes, the OpenTelemetry export
 ```
 
 - `Campaign(...)` refuses a run directory that already holds a run, writes `campaign.json` (the
   application, its knobs, the configuration), and gives the `MiniApp` the run's parameters. Locally
   it configures Flowgentic's OpenTelemetry export in this process.
-- `start_services()` first refuses settings that cannot run (nodes and GPUs, see
+- `start_services()` first refuses most settings that cannot run (nodes and GPUs, see
   [Placement](placement.md)), so nothing has started when it raises. Then it starts the
-  [services](services.md).
+  [services](services.md). A few settings are refused later, in a population's process, once the
+  services and the other populations have started: see [Placement](placement.md).
 - `run()` splits `definition.agents()` in order into `CampaignConfig.populations` contiguous parts; the
   first parts get one agent more when the split is uneven. Each part runs as one population: an
   AsyncFlow block in this process locally, an AsyncFlow function task in a Dragon process of its own
@@ -38,9 +39,11 @@ candidates in an ordinary function task of the mini-app's engine.
 
 A complete mini-app, with the conformance kit's toy application. It runs on a laptop:
 
+<!-- fmt: off -->
 ```python
 --8<-- "docs/examples/toy_miniapp.py"
 ```
+<!-- fmt: on -->
 
 ```bash
 python docs/examples/toy_miniapp.py runs/toy-miniapp

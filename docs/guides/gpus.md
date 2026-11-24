@@ -6,13 +6,17 @@ settings for the common cases.
 
 ## On one machine
 
+<!-- fmt: off -->
 ```python
 --8<-- "docs/examples/toy_gpus.py"
 ```
+<!-- fmt: on -->
 
 ```bash
 python docs/examples/toy_gpus.py
 ```
+
+A run directory holds one run: remove `runs/toy-gpus` before you run it again.
 
 Each population gets one GPU and a pool of spawned workers that see only it, two simulations at a time.
 On a machine without GPUs the ids are only labels: the example still runs, each worker with

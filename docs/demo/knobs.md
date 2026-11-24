@@ -1,7 +1,8 @@
 # Knobs
 
 The workflow is one setting of the benchmark's parameters, `autonmi.demo.config.Benchmark`. Every run
-records the parameters it used. `autonmi-launch` takes each as an option. The screening mini-app takes
+records the parameters it used. `autonmi-launch` takes each as an option, except the physics'
+constants (`start_offset`, `contraction`, `converge_tol`, `verify_tol`). The screening mini-app takes
 `--seed`, `--lookup-calls`, `--sims-per-agent`, `--sim-median`, `--suspend-fraction` and `--no-burn`
 (see [the command line](../reference/cli.md)).
 
@@ -19,7 +20,7 @@ records the parameters it used. `autonmi-launch` takes each as an option. The sc
 | How often agents suspend | `--suspend-fraction`, `--no-suspend` | 1: before every simulation; a seeded draw per simulation otherwise |
 | Agents per process | `--agents-per-process`, `--processes` | at most 5,000; 2 processes |
 | Simulation cost per candidate | `--sim-cost-sigma` | 0: the same for all; σ gives each candidate a seeded lognormal cost scale (median 1) that multiplies its simulations |
-| The reasoning knob | `--think-budget`, `--think-policy`, `--think-budget-max`, `--think-gain`, `--think-gain-on` | budget 0: thinking off |
+| The reasoning knob | `--think-budget`, `--think-policy`, `--think-budget-max`, `--think-gain`, `--think-gain-on` | budget 0: thinking off; gain 0: no gain, the cost only |
 
 ## The reasoning knob
 
@@ -34,7 +35,8 @@ modeled gain.
   conditions a decision call chose points at next conditions `contraction / (1 + gain × log2(1 + b /
   256))` times as far from the optimum. With `--think-gain-on used` (the default), b is min(budget,
   thinking tokens the call used): a model that thinks less than its budget gains less. With `asked`,
-  b is the budget. With `--think-gain 0` the knob shows cost only.
+  b is the budget. With `--think-gain 0`, the default, the knob shows cost only: give a gain to model
+one.
 - **Per agent:** `--think-policy fixed` gives every agent the budget B; `proportional` gives agent i
   B × s_i, its candidate's cost scale (`--sim-cost-sigma`), clipped to `--think-budget-max` (8,192).
 

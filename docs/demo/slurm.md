@@ -50,11 +50,13 @@ jobs/submit campaign RUN FLEET --cpus-per-task=112 --mem=200G --time=01:00:00 --
 Give each job's size and place as sbatch options (`--cpus-per-task`, `--mem`, `--time`, `-w`, `-J`,
 `-d`, and `--reservation` or `--qos` for a reserved node).
 
-- A campaign waits for the model job's `endpoints`. With `--stop-file FLEET/stop` it ends the model job
-  when it is done; without, the model job serves the next campaign until its time limit.
-- A campaign job refuses to start on a node where another of your jobs with "dragon" in its name runs:
-  one Dragon runtime per node. After the run it removes the files the runtime left in `/dev/shm`, when
-  no other job of yours runs on the node.
+- With `--model openai` a campaign waits for the model job's `endpoints`; without it, the campaign runs
+  the stub model. With `--stop-file FLEET/stop` it ends the model job when it is done; without, the
+  model job serves the next campaign until its time limit.
+- One Dragon runtime per node: a campaign job stops at once on a node where another running job of
+  yours has "dragon" in its name. `jobs/submit` does not name its jobs, so give each campaign such a
+  name (`-J dragon-<name>`) for the guard to see it. After the run the job removes the files the
+  runtime left in `/dev/shm`, when no other job of yours runs on the node.
 - `dragon` can exit 0 when its head process failed, so the job's exit status comes from the summary's
   `ok`.
 - Results go to `RUN/summary.json`; per-agent records, state counts and logs to `RUN/raw/`.

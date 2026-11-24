@@ -8,9 +8,11 @@ worked example is the kit's toy, `autonmi.conformance.toy`: a scripted applicati
 
 The toy's agents ask the model how many simulations to run, run them at once, and report their sum:
 
+<!-- fmt: off -->
 ```python
 --8<-- "src/autonmi/conformance/toy.py"
 ```
+<!-- fmt: on -->
 
 What to copy from it:
 
@@ -89,9 +91,9 @@ application's checks and AUTONMI's; a completed task runs again with the same ar
 ended agent left in the store; and each agent's end and result the same in every run.
 
 A failure says what was found, which clause of the contract it checks, and who fixes it: the
-application, the framework, or either. A step that outlasts its time (`--timeout`, 600 s) is stopped
-with every process it started. `python -m autonmi.conformance --help` lists the options, such as
-`--agents` (24) and `--runs`.
+application, the framework, or either. A step that outlasts its time is stopped with every process it
+started: `--timeout` (600 s) for the static checks, and 120 s more for each run.
+`python -m autonmi.conformance --help` lists the options, such as `--agents` (24) and `--runs`.
 
 The kit does not check real models, scale, resuming in another process, a worker that dies, or several
 nodes; nor the rows of agents that fail or are cancelled, since under the stub every agent ends done.

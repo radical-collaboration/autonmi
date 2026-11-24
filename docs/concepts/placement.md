@@ -8,9 +8,9 @@ and under Dragon on one node, nothing is placed: everything runs on that node.
 Under one Dragon runtime that spans several nodes, the campaign uses every node:
 
 - **Populations** go to the nodes in contiguous blocks (`autonmi.runtime.assign_hosts`): population
-  `i` of `P` goes to node `i × N // P`. With 6 populations on 3 nodes, 2 per node. An uneven split
-  gives the first nodes one more, the mini-app's node first. With fewer populations than nodes, some
-  nodes get none.
+  `i` of `P` goes to node `i × N // P`, the mini-app's node being node 0. 6 populations on 3 nodes
+  give 2 per node; 6 on 4 give 2, 1, 2, 1. With fewer populations than nodes, some nodes get none:
+  2 on 4 go to the first and the third.
 - **A population's process** runs on its node, and its engine's native backend keeps its workers
   there (RHAPSODY's `hosts=`). Give each population its node's share of cores in `workers`.
 - **The store**: RaDEX's dictionary has `store_managers` managers on every node.
@@ -67,8 +67,10 @@ populations, each gets every P-th GPU; with fewer, each gets one GPU that others
 
 - Give `simulation_gpus` or `PopulationConfig.gpus`, not both.
 - The campaign checks every GPU id against what Dragon lists on its node before anything starts.
-- Under Dragon a population of tool-calling agents refuses more than one GPU: give the campaign at
-  least as many populations as GPUs on each node.
+- Two settings are refused only in a population's process, once the services and the other
+  populations have started: under Dragon, a population of tool-calling agents with more than one GPU
+  (give the campaign at least as many populations as GPUs on each node); and a population with both
+  GPUs and an `executor`.
 - Set `workers=0` when every simulation runs on a GPU, so that no CPU workers start.
 - Dragon must list the GPU. Where it lists none, it needs the CUDA runtime's unversioned
   `libcudart.so` on `LD_LIBRARY_PATH`.

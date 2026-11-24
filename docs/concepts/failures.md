@@ -31,9 +31,9 @@ failure from one in the simulation's own code.
 | Locally, a plain `ProcessPoolExecutor` | every task in the pool, and every later one: the pool stays broken |
 
 A scripted agent's simulation whose worker died runs again, with the same call and arguments, up to
-`PopulationConfig.retries` times (2), and the agent waits for that run. After the last, the agent fails
-with "its worker died in each of its runs". `max_retries` caps the runs again of the whole population
-(no cap by default). A simulation's own errors never run again. Locally one death fails every task in
+`PopulationConfig.retries` times (2), and the agent waits for that run. After the last, the agent
+fails with "its worker died in each of its 3 runs" (with `retries=2`). `max_retries` caps the runs
+again of the whole population (no cap by default). A simulation's own errors never run again. Locally one death fails every task in
 its pool, so the other agents' tasks lost with it run again too, and count toward their own `retries`
 and the population's `max_retries`.
 
@@ -66,8 +66,8 @@ The populations run as one. When one fails, or the populations together outlast
 `CampaignConfig.timeout_s`, the campaign:
 
 1. cancels the others, and waits for them to end, at most `cancel_grace_s` (60 s);
-2. writes why to `app/failure.json`: which failed, which were cancelled or timed out, and which were
-   still running after the grace;
+2. writes why to `app/failure.json`: which failed, and which were cancelled or timed out; locally,
+   also which were still running after the grace;
 3. records the check `every_population_ran` as failed in the run's report;
 4. raises. The script stops the services after that, in a `finally` (`close()` stops them if it
    does not), so no population is still using them.

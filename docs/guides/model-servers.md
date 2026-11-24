@@ -13,6 +13,7 @@ job of their own. AUTONMI finds them through two files, as the repository's mode
 returns the fleet's settings:
 
 ```python
+from autonmi import CampaignConfig
 from autonmi.models import wait_for_servers
 from autonmi.population import PopulationConfig
 
@@ -28,14 +29,18 @@ config = CampaignConfig(run_dir=..., population=PopulationConfig(model=model))
 | `max_tokens` | 512 | per reply |
 | `timeout_s` | 600 | per call |
 | `thinking_off` | `{"enable_thinking": False}` | chat-template arguments sent with every call |
-| `outage_s`, `poll_s` | 1,800, 5 | how long a call waits for its server to come back, and how often it checks ([Failures](../concepts/failures.md)) |
+| `outage_s` | 1,800 | how long a call waits for its server to come back ([Failures](../concepts/failures.md)) |
+
+`wait_for_servers` itself waits at most `wait_s` (1,800 s) for every server to answer, checking every
+`poll_s` (5 s), and raises `TimeoutError` past it. The screening mini-app's `--model-wait` sets `wait_s`.
 
 Each population gets one Flowgentic `HTTPTransport` per server, with temperature 0. The campaign
 refuses settings that hold the key itself.
 
 To compare the fleet's token counts with the servers' own, the script samples the servers' counters
-over the campaign with `autonmi.vllm.VllmSampler` and writes them to `RUN/vllm/vllm.json`; the run then
-adds the check `tokens_match_the_servers`. The screening mini-app does this with `--model openai`.
+over the campaign with `autonmi.vllm.VllmSampler` and writes them to `RUN/vllm/vllm.json` before it
+calls `campaign.check()`, which then adds the check `tokens_match_the_servers`. The screening mini-app
+does this with `--model openai`.
 
 ## Try it on a laptop
 
