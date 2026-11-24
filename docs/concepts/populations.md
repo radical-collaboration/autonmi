@@ -1,0 +1,72 @@
+# Populations
+
+A population is a contiguous share of a campaign's agents, run together. It has:
+
+- an AsyncFlow engine of its own, on which every task tool of its agents runs, so every simulation
+  is an AsyncFlow task with RHAPSODY's records;
+- a Flowgentic agent host, which starts its agents in batches, caps how many are live at once, and
+  resumes those that suspended once their tasks end;
+- a runner for the agents' kind: Flowgentic's `LoopRunner` for tool-calling agents, AUTONMI's
+  `ScriptRunner` for scripted ones (see [Agent definitions](agents.md));
+- a fleet of model replicas, with this population's share of each replica's admission caps
+  (see [Services](services.md));
+- the campaign's store, and a client of one of the tool services.
+
+The campaign makes `CampaignConfig.populations` of them and runs each as one node of the mini-app's
+graph. `PopulationConfig` (`CampaignConfig.population`) sets how each runs; the campaign fills in
+`share`, `host` and `gpus` per population.
+
+## Where it runs
+
+| | `runtime="local"` (default) | `runtime="dragon"` |
+|---|---|---|
+| The population | an AsyncFlow block, in the mini-app's process | an AsyncFlow function task that RHAPSODY's native backend starts as a Dragon process of its own |
+| Its engine | RHAPSODY's Concurrent backend: a thread pool of `workers`, an `executor`, or one process pool per GPU | RHAPSODY's native Dragon backend, with `workers` pool workers |
+| The store | a dictionary in the process | RaDEX, opened by its spec |
+| Its tool service | a thread, on `queue.Queue`s | a Dragon process, on Dragon queues |
+| Flowgentic's export | `otel/`, shared by every population | `otel/p<index>/`, one per population, merged by the assembly |
+
+Locally, `PopulationConfig.executor` names a factory, `"module:function"` of `workers`, that returns
+the simulations' executor: `"autonmi.pools:spawn_pool"` gives spawned processes that see no GPU, for
+simulations that must not share the agents' process. Under Dragon `executor` and `reuse_event_loop`
+are not used, and the campaign warns.
+
+## The agent host
+
+| Setting | Default | What it does |
+|---|---|---|
+| `max_live` | None: every agent | agents live at once, suspended ones included |
+| `stagger_batch`, `stagger_interval_s` | 100, 0.5 s | agents start in batches, one batch per interval |
+| `gc_threshold` | 100,000 | the collector's first threshold (Flowgentic's `Collector`) |
+
+An agent that suspends while its task runs holds no place in the event loop: its state is in the
+store, and the host resumes it when every task it named has ended.
+
+## What a population writes
+
+Once every agent has ended, the population writes into the run directory:
+
+- `app/agents-p<index>.jsonl`: one row per agent, the application's fields and AUTONMI's;
+- `populations/p<index>/population.json`: its stats: agents by how they ended, the host's states and
+  loop lag, the runner's counts, its tasks, its fleet calls, model outages, tasks lost to dead
+  workers, the node it ran on;
+- `populations/p<index>/rhapsody/`: its engine's RHAPSODY checkpoint.
+
+[The run directory](../reference/run-directory.md) lists every file.
+
+## Telemetry per population
+
+With `rhapsody_telemetry=True` (the default) each population's engine has RHAPSODY's telemetry and a
+part of the run's `MiniApp`. `rhapsody_telemetry=False` runs without them, to measure what they cost:
+no checkpoint and no part, and the run's checks leave the population's tasks out.
+
+Under Dragon, RHAPSODY's telemetry starts a sampler on every node for each backend. `node_samplers`
+decides it for the populations: None (the default) samples on one node and not across nodes, where
+every population would sample every node and the mini-app's engine already does.
+
+## Caveats
+
+- A population cannot resume elsewhere: if its process dies, the run fails.
+- One population per process. Under Dragon each is a process; locally they share the mini-app's
+  process and its event loop.
+- `reuse_event_loop` (one event loop per worker thread) needs a RHAPSODY change that is not merged.

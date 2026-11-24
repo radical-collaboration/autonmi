@@ -1,0 +1,49 @@
+# AUTONMI
+
+AUTONMI runs populations of agents as nodes of an AsyncFlow application's graph, at HPC scale. An
+application gives an agent definition: how its agents decide, their tools, their stub model and
+their checks. AUTONMI splits the agents into populations. Each population runs its agents on
+Flowgentic's agent host, with an AsyncFlow engine of its own for their simulations, a fleet of model
+servers, and a store for their state. Every simulation is an AsyncFlow task, and every run checks
+itself across Flowgentic's telemetry, the application's records and the model servers' counters.
+
+| Layer | What it does for AUTONMI |
+|---|---|
+| [AsyncFlow](https://github.com/radical-cybertools/radical.asyncflow) | The application's graph: each population is a node; its simulations are tasks of its own engine |
+| [Flowgentic](https://github.com/stride-research/flowgentic) | The agent host and loop, task and MCP tools, the fleet client for model servers, the OpenTelemetry records |
+| [RHAPSODY](https://github.com/radical-cybertools/rhapsody) | The engines' backends: a thread or process pool locally, a native Dragon backend on HPC |
+| RaDEX | The agents' state and the simulations' results, in Dragon's distributed dictionary |
+| [Dragon](https://github.com/DragonHPC/dragon) | The runtime on one node or several: processes, queues, placement on nodes and GPUs |
+| [workflow-mini-apps](https://github.com/radical-cybertools/workflow-mini-apps) | `MiniApp`: assembles and verifies a run of many engines |
+
+## Status
+
+Experimental, version 0.1.0. The API will change.
+
+- **Tested:** locally on Linux (CI) and macOS; under Dragon 0.15 on one node; across three nodes with
+  simulations on CPUs (3,000 agents in 6 populations); with simulations on GPUs on one node, and on two
+  nodes with one GPU each. The multi-node and GPU runs date from 24 Nov 2026.
+- **Needs unreleased code:** Flowgentic 0.6.0 (tagged, not on PyPI), and AsyncFlow, RHAPSODY and
+  workflow-mini-apps at commits of their `main` branches. [Getting started](getting-started.md) lists
+  them. Across nodes, populations with CPU workers also need RHAPSODY's `hosts=` on its native Dragon
+  backend, which is not merged yet.
+- **The demo:** this repository also holds the demo (`autonmi.demo`), the first code, which runs the
+  same screening workload with LangGraph agents on Flowgentic 0.5.1. It is the reference the framework
+  is checked against. See [The demo](demo/index.md).
+
+## What it is not
+
+- Not a model server. The model servers are OpenAI-compatible HTTP servers, such as vLLM, in a job
+  of their own.
+- Not an agent framework or a workflow system. Agents run on Flowgentic; the graph is AsyncFlow's.
+- Not for agents that talk to each other. Each agent runs its own workflow; agents within a site that
+  communicate, and agents at several sites, come later.
+- Not able to recover a population yet. A population that fails ends the run.
+
+## Where to go next
+
+- [Getting started](getting-started.md): install the two environments and run a campaign on a laptop.
+- [The mini-app](concepts/miniapp.md) and [agent definitions](concepts/agents.md): the two things an
+  application writes.
+- [Write an application](guides/write-an-application.md), checked with the conformance kit.
+- [Run under Dragon](guides/dragon.md), on one node and across nodes.
