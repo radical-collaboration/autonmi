@@ -66,6 +66,12 @@ for Prometheus's password; without one, `stack.sh` uses `htpasswd`. `jobs/submit
 starts stub servers in place of the model job, to try it on CPUs (after `--`, `--campaign-args` with the
 campaign's workflow options, as above).
 
+Under Dragon, RHAPSODY's telemetry (on with `--otlp`, for the simulation panels) keeps each agent
+process in its session's close after the run, until the launcher's teardown ends it: with two agent
+processes, a run's job ends about two minutes later than without it. The results and the summary are
+not affected, nor the dashboard's totals (the processes keep exporting while they wait).
+`--otlp-no-rhapsody` leaves RHAPSODY's telemetry out, and the simulation panels empty.
+
 ## On a shared node
 
 A port on 127.0.0.1 is open to every user of the node, not only to the one who started the stack. So:

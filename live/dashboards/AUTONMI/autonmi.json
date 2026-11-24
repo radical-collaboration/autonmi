@@ -386,7 +386,7 @@
   {
    "type": "stat",
    "title": "Done",
-   "description": "Agents finished; 0 again once a process's run returns (Flowgentic counts the agents of runs in progress)",
+   "description": "Agents finished, as of each process's last export (every 5 s), so the last count can stop a few short of the total; 0 again once a process's run returns (Flowgentic counts the agents of runs in progress). The run's summary has the exact count",
    "id": 6,
    "datasource": {
     "type": "prometheus",
