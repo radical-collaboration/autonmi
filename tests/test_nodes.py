@@ -230,7 +230,7 @@ def _campaign(tmp_path, nodes, populations=4, workers=2, **config):
     return campaign
 
 
-def test_populations_go_to_the_nodes_in_blocks_and_the_services_to_the_mini_apps(tmp_path, monkeypatch):
+def test_populations_go_to_the_nodes_in_blocks_and_the_services_and_queues_to_the_mini_apps(tmp_path, monkeypatch):
     from autonmi import pools
 
     monkeypatch.setattr(pools, "native_backend_takes_hosts", lambda: True)
@@ -241,7 +241,7 @@ def test_populations_go_to_the_nodes_in_blocks_and_the_services_to_the_mini_apps
     assert rt.started == [("toolservice-0", "a"), ("toolservice-1", "a")]  # beside the MCP servers
     req, reply, control, _ = campaign._services
     assert [q.host for q in req] == ["a", "a"] and control.q.host == "a"
-    assert [q.host for q in reply] == ["a", "a", "b", "b"]  # each on its population's node
+    assert [q.host for q in reply] == ["a"] * 4  # beside the services that write them (see campaign.py)
     asyncio.run(campaign.stop_services())
 
 

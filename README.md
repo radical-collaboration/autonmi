@@ -395,8 +395,10 @@ transport and network, as the demo's `RASCAL_DRAGON_ARGS`), the campaign uses ev
   nodes, 2 per node. Each one's process runs on its node, and its engine's native backend keeps its
   `--workers` workers there (RHAPSODY's `hosts=`), so give each population its node's share of cores;
 - RaDEX's dictionary has `store_managers` managers on every node;
-- the MCP servers and the tool services run on the mini-app's node, each population's reply queue on
-  the population's node;
+- the MCP servers and the tool services run on the mini-app's node, with all their queues: each
+  population puts its requests and gets its replies across the nodes. With the replies on the
+  populations' own nodes, Dragon 0.15's TCP transport on those nodes stopped as their populations
+  ended, and the run with it;
 - `simulation_gpus` names each node's GPUs (below).
 
 A population's task names its node in its `process_template` (a host policy, and `cwd`, so that

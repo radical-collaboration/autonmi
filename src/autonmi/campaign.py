@@ -37,7 +37,10 @@ Under Dragon the campaign runs on every node of the runtime:
   (RHAPSODY's `hosts=`);
 - RaDEX's dictionary has `store_managers` managers on every node;
 - the MCP servers and the tool services run on the mini-app's node (the services reach the servers
-  on 127.0.0.1), with each population's reply queue on the population's node;
+  on 127.0.0.1), and so do all their queues, the populations' replies included: populations put
+  their requests and get their replies across the nodes. Replies on the populations' own nodes,
+  written there by the services, wedged Dragon 0.15's TCP transport on those nodes as their
+  populations ended (every 2-node run of 3,000 agents on rust);
 - `simulation_gpus` names each node's GPUs (the job's numbering on that node), shared among the
   populations on that node, and each simulation is pinned to its node and GPU.
 A population is placed through its task's `process_template` (a host policy, and `cwd` so that
@@ -181,7 +184,9 @@ class Campaign:
         hosts = self._population_hosts()
         head = None if hosts[0] is None else rt.head  # on one node nothing is placed
         req_qs = [rt.queue(8192, host=head) for _ in range(services)]
-        reply_qs = [rt.queue(4096, host=hosts[i]) for i in range(n)]
+        # every queue on the services' node: replies on the populations' own nodes, written there by
+        # the services, wedged Dragon's TCP transport on those nodes once their populations ended
+        reply_qs = [rt.queue(4096, host=head) for i in range(n)]
         control = _Control(rt.queue(256, host=head))
         for k in range(services):
             turn = k % len(urls)
