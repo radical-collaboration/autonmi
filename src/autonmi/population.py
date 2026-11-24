@@ -29,7 +29,7 @@ from pathlib import Path
 from typing import Any
 
 from flowgentic.fleet import Fleet, RequestAdmission, TokenAdmission
-from flowgentic.host import Agent, AgentHost, Collector, Stagger
+from flowgentic.host import Agent, AgentHost, Collector, Finished, Stagger
 from flowgentic.loop import LoopRunner
 from flowgentic.tools import ToolRuntime
 
@@ -191,6 +191,8 @@ async def run_population(
                     model_kwargs=agent.model_kwargs,
                     key_prefix=f"loop/p{index:03d}/",
                 )
+                if agent.nudge is not None:
+                    runner = _Nudged(runner, agent.nudge)
             outcomes: dict[str, dict] = {}
 
             def on_done(result, output) -> None:
@@ -312,6 +314,36 @@ async def _close_transports(replicas: list, recovery: Any) -> None:
         seen.add(id(t))
         with contextlib.suppress(Exception):
             await close()
+
+
+class _Nudged:
+    """A loop runner whose agents are nudged once: when an agent ends, `nudge(agent id)` may give a
+    message, and the agent goes on with its conversation and that message. Everything else is the
+    runner's."""
+
+    def __init__(self, runner, nudge) -> None:
+        self._runner = runner
+        self._nudge = nudge
+        self._nudged: set[str] = set()
+
+    def __getattr__(self, name: str):
+        return getattr(self._runner, name)
+
+    async def start(self, agent):
+        return await self._after(agent, await self._runner.start(agent))
+
+    async def resume(self, agent, done):
+        return await self._after(agent, await self._runner.resume(agent, done))
+
+    async def _after(self, agent, step):
+        if not isinstance(step, Finished) or agent.id in self._nudged:
+            return step
+        text = self._nudge(agent.id)
+        if not text:
+            return step
+        self._nudged.add(agent.id)
+        messages = [*step.output.messages, {"role": "user", "content": text}]
+        return await self.start(Agent(agent.id, messages, agent.config))
 
 
 def _executor(cfg: PopulationConfig):
