@@ -51,10 +51,11 @@ async def main(mode: str, report: Path, args: list[str]) -> dict:
     # population tasks are processes; AUTONMI_KILL_GRACE: how long one may take to exit after its result
     grace = os.environ.get("AUTONMI_KILL_GRACE")
     options = {"kill_grace": float(grace)} if grace else {}
+    run_dir = report.with_suffix(".run")  # a run directory of its own, beside the report
     backend = await DragonNativeExecutionBackend(workers_per_node=0, **options)
-    flow = await WorkflowEngine.create(backend=backend)
+    flow = await WorkflowEngine.create(backend=backend, work_dir=str(run_dir))  # not the working directory: tests/
     config = CampaignConfig(
-        run_dir=str(report.with_suffix(".run")),  # a run directory of its own, beside the report
+        run_dir=str(run_dir),
         runtime="dragon",
         populations=populations,
         telemetry=None,
