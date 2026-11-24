@@ -400,21 +400,25 @@ thinking off), the demo's admission caps (`--cap-tokens`, `--cap-requests`), and
     only their GPU, and each simulation goes to the GPU with the fewest in flight.
   - Under Dragon each population's task tools are pinned to its GPU on its node (`autonmi.pools.pinned`:
     a Dragon `Policy` with `gpu_affinity`), so RHAPSODY's native backend runs them on pool workers it
-    starts for that GPU, which see only it. A population takes one GPU for now. Set `workers=0` when
+    starts for that GPU, which see only it. A population takes one GPU for now: a campaign refuses
+    `simulation_gpus` that would give one more, before its populations start. Set `workers=0` when
     every simulation is on a GPU, so that no CPU workers start. Dragon must list the GPU (`Node.gpus`);
     where it finds none, it needs the CUDA runtime's unversioned `libcudart.so` on `LD_LIBRARY_PATH`.
   - Simulations on CPUs see no GPU when they run in processes of their own (under Dragon, and on a
     process pool): each task empties the GPU variables in its worker first (`autonmi.pools.without_gpus`),
     as Dragon gives its CPU workers every GPU of the job. On a thread pool they run in the agents'
-    process, which the framework leaves as it is.
+    process, which the framework leaves as it is. An application's own process pool
+    (`PopulationConfig.executor`) is treated the same, with a warning, since its simulations saw the
+    job's GPUs before: give the population `gpus` to run them on GPUs.
 - **A worker that dies** (killed for memory, a crash in native code) fails the simulations it was
-  running; the population counts them (`lost_tasks` in `population.json`), and its agents fail with
+  running; the population counts them (`lost_tasks` in `population.json`), and their agents fail with
   the error (`autonmi.pools.lost` tells it from a simulation's own).
   - Under Dragon, RHAPSODY's native backend fails only the dead worker's task, and replaces the worker.
-  - Locally, a plain `ProcessPoolExecutor` breaks for good: every task in flight fails, and so does every
-    later one. The framework's pools replace themselves: `autonmi.pools.GpuPools`, and
-    `PopulationConfig.executor="autonmi.pools:spawn_pool"` for simulations on CPUs (`pool_replaced` counts
-    the replacements).
+  - Locally, a process pool breaks as a whole: every task in it then, running or queued, fails, so one
+    death can fail many agents. A plain `ProcessPoolExecutor` then fails every later task too. The
+    framework's pools replace themselves at the next task: `autonmi.pools.GpuPools` (one pool per GPU,
+    so a death costs only its GPU's tasks), and `PopulationConfig.executor="autonmi.pools:spawn_pool"`
+    for simulations on CPUs (`pool_replaced` counts the replacements).
   - Rerunning a lost simulation is not built yet. Every simulation must be safe to run again for the
     same call.
 

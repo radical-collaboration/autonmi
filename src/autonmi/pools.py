@@ -2,11 +2,11 @@
 
 Locally a population's simulations run on the executor of RHAPSODY's Concurrent backend. A
 `concurrent.futures.ProcessPoolExecutor` breaks for good when one of its workers dies: every task in
-flight fails with `BrokenProcessPool`, and so does every later one. `SpawnPool` is a pool of spawned
-processes that replaces itself instead, so a dead worker costs only the tasks that were in flight in
-it. `GpuPools` is one `SpawnPool` per GPU, each of whose workers sees only its GPU
-(`CUDA_VISIBLE_DEVICES`, and the AMD variables), and gives each task to the GPU with the fewest in
-flight. Both are `ProcessPoolExecutor`s, because RHAPSODY's Concurrent backend cloudpickles a task's
+it then, running or queued, fails with `BrokenProcessPool`, and so does every later one. `SpawnPool`
+is a pool of spawned processes that replaces itself instead, so a dead worker costs the tasks that
+were in the pool when it died, and later tasks run. `GpuPools` is one `SpawnPool` per GPU, each of
+whose workers sees only its GPU (`CUDA_VISIBLE_DEVICES`, and the AMD variables), and gives each task to
+the GPU with the fewest in flight: a dead worker costs only its GPU's pool's tasks. Both are `ProcessPoolExecutor`s, because RHAPSODY's Concurrent backend cloudpickles a task's
 function only for one, and Flowgentic hands it a wrapper that cannot be pickled by reference; they
 run nothing in their own processes.
 
@@ -45,6 +45,26 @@ _DRAGON_LOST = ("Dragon worker ", " while running ")
 _DRAGON_NONE = "no Dragon worker for "
 
 
+def _lost_text(error: str) -> bool:
+    """An error's text, `"<type>: <message>"`, maybe within others' (`"SimulationFailed: ...:
+    RuntimeError: Dragon worker ..."`): whether one of the errors in it is a lost worker's. Only an
+    error's own type and the start of its message count, not words further in another's message."""
+    start, middle = _DRAGON_LOST
+    at = 0
+    while True:
+        part = error[at:]
+        if part.startswith("BrokenProcessPool"):
+            return True
+        if part.startswith("RuntimeError: "):
+            message = part[len("RuntimeError: ") :]
+            if (message.startswith(start) and middle in message) or message.startswith(_DRAGON_NONE):
+                return True
+        at = error.find(": ", at)
+        if at < 0:
+            return False
+        at += 2
+
+
 def lost(error: BaseException | str | None) -> bool:
     """Whether a task failed because the worker running it died, not because of its own code.
 
@@ -53,9 +73,7 @@ def lost(error: BaseException | str | None) -> bool:
     if error is None:
         return False
     if isinstance(error, str):
-        start, middle = _DRAGON_LOST
-        at = error.find(start)
-        return "BrokenProcessPool" in error or (at >= 0 and middle in error[at:]) or _DRAGON_NONE in error
+        return _lost_text(error)
     seen = set()
     while error is not None and id(error) not in seen:
         seen.add(id(error))
@@ -168,10 +186,10 @@ def _hidden(tool: Any) -> Any:
 class SpawnPool(ProcessPoolExecutor):
     """A pool of `workers` spawned processes that replaces itself when a worker dies.
 
-    The tasks in flight in the broken pool fail with `BrokenProcessPool` (`lost` says so); the next
-    task starts a new pool. `gpu`: the job's GPU each worker sees (`gpu_env`), `""` for none (the
-    default), or None to leave the variables as they are. `replaced`: how many times the pool was
-    replaced."""
+    The tasks in the broken pool, running or queued, fail with `BrokenProcessPool` (`lost` says so);
+    the next task starts a new pool. `gpu`: the job's GPU each worker sees (`gpu_env`), `""` for none
+    (the default), or None to leave the variables as they are. `replaced`: how many times the pool was
+    replaced. Once shut down, it takes no task."""
 
     def __init__(self, workers: int, gpu: int | str | None = "") -> None:
         if workers < 1:
@@ -185,6 +203,7 @@ class SpawnPool(ProcessPoolExecutor):
         self.replaced = 0
         self._context = context
         self._lock = threading.Lock()
+        self._shut = False
         self._pool = self._new()
 
     def _new(self) -> ProcessPoolExecutor:
@@ -193,7 +212,11 @@ class SpawnPool(ProcessPoolExecutor):
         return ProcessPoolExecutor(self.workers, mp_context=self._context, initializer=_see, initargs=(self._env,))
 
     def submit(self, fn, /, *args, **kwargs) -> Future:
+        # The inner pool's submit takes its own lock, which its manager thread holds while it fails a
+        # broken pool's tasks and runs their callbacks: a callback must never wait for this lock.
         with self._lock:
+            if self._shut:
+                raise RuntimeError("cannot schedule new futures after shutdown")
             try:
                 return self._pool.submit(fn, *args, **kwargs)
             except BrokenProcessPool:
@@ -204,13 +227,19 @@ class SpawnPool(ProcessPoolExecutor):
 
     def shutdown(self, wait: bool = True, *, cancel_futures: bool = False) -> None:
         with self._lock:
-            self._pool.shutdown(wait=wait, cancel_futures=cancel_futures)
+            self._shut = True
+            pool = self._pool
+        pool.shutdown(wait=wait, cancel_futures=cancel_futures)
         super().shutdown(wait=wait, cancel_futures=cancel_futures)
 
 
 class GpuPools(ProcessPoolExecutor):
     """One `SpawnPool` of `slots` workers per GPU in `gpus`; each task goes to the GPU with the
-    fewest tasks in flight. A dead worker breaks only its GPU's pool, which replaces itself."""
+    fewest tasks in flight. A dead worker breaks only its GPU's pool, which replaces itself.
+
+    The count of tasks in flight per GPU is kept under a lock that is never held while a pool is
+    called: a pool's manager thread runs the tasks' callbacks, which count them down, while it holds
+    that pool's own lock, which `submit` takes."""
 
     def __init__(self, gpus: list[int], slots: int = 1) -> None:
         if not gpus:
@@ -222,16 +251,23 @@ class GpuPools(ProcessPoolExecutor):
         self._pools = {g: SpawnPool(slots, gpu=g) for g in self.gpus}
         self._flight = dict.fromkeys(self.gpus, 0)
         self._lock = threading.Lock()
+        self._shut = False
 
     @property
     def replaced(self) -> int:
         return sum(p.replaced for p in self._pools.values())
 
     def submit(self, fn, /, *args, **kwargs) -> Future:
-        with self._lock:
+        with self._lock:  # only choose the GPU and count the task: never call a pool under it
+            if self._shut:
+                raise RuntimeError("cannot schedule new futures after shutdown")
             gpu = min(self.gpus, key=lambda g: self._flight[g])
-            future = self._pools[gpu].submit(fn, *args, **kwargs)
             self._flight[gpu] += 1
+        try:
+            future = self._pools[gpu].submit(fn, *args, **kwargs)
+        except BaseException:
+            self._ended(gpu)
+            raise
         future.add_done_callback(lambda _f, g=gpu: self._ended(g))
         return future
 
@@ -240,6 +276,8 @@ class GpuPools(ProcessPoolExecutor):
             self._flight[gpu] -= 1
 
     def shutdown(self, wait: bool = True, *, cancel_futures: bool = False) -> None:
+        with self._lock:
+            self._shut = True
         for pool in self._pools.values():
             pool.shutdown(wait=wait, cancel_futures=cancel_futures)
         super().shutdown(wait=wait, cancel_futures=cancel_futures)

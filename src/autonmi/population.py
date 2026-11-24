@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import logging
 import time
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from dataclasses import dataclass, field
@@ -37,6 +38,8 @@ from autonmi.agent import AgentDefinition, AgentSpec, PopulationContext
 from autonmi.models import model_recovery, model_transports
 from autonmi.scripted import ScriptedAgent, ScriptRunner
 from autonmi.telemetry import Telemetry
+
+log = logging.getLogger(__name__)
 
 
 @dataclass
@@ -80,6 +83,10 @@ class PopulationConfig:
     # configure OpenTelemetry in this process with these settings, into <run>/otel/p<index>/ (a
     # population in a process of its own; locally the campaign configures it once, in its process)
     otel: Telemetry | None = None
+
+    def __post_init__(self) -> None:
+        if self.gpu_slots < 1:
+            raise ValueError(f"gpu_slots is {self.gpu_slots}: at least one simulation at a time on each GPU")
 
 
 @dataclass
@@ -148,6 +155,14 @@ async def run_population(
                 agent = pools.on_dragon_gpu(agent, cfg.gpus)
             elif not cfg.gpus and (cfg.backend == "dragon" or isinstance(engine.executor, ProcessPoolExecutor)):
                 agent = pools.without_gpus(agent)  # CPU simulations in processes of their own see no GPU
+                if not isinstance(engine.executor, pools.SpawnPool | type(None)):
+                    log.warning(
+                        "population p%03d: the simulations on %s see no GPU (the GPU variables are emptied in "
+                        "its workers); to run them on GPUs, give the population gpus (or the campaign "
+                        "simulation_gpus)",
+                        index,
+                        type(engine.executor).__name__,
+                    )
             runtime = ToolRuntime(service=service, engine=engine.flow, telemetry=engine.telemetry, order=agent.order)
             lost_tasks: dict[str, int] = {}  # agent -> its tasks whose worker died
 
@@ -294,7 +309,7 @@ async def _start_engine(stack: contextlib.AsyncExitStack, cfg: PopulationConfig,
         from rhapsody.backends import DragonNativeExecutionBackend
 
         engine.backend = await DragonNativeExecutionBackend(
-            workers_per_node=cfg.workers, gpu_workers_per_set=max(1, cfg.gpu_slots)
+            workers_per_node=cfg.workers, gpu_workers_per_set=cfg.gpu_slots
         )
     elif cfg.backend == "concurrent":
         from rhapsody.backends import ConcurrentExecutionBackend

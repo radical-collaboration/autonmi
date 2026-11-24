@@ -258,8 +258,8 @@ class Campaign:
             parts.append(specs[first : first + count])
             first += count
         pcfg = replace(self.config.population, share=1.0 / n)
-        gpus = self._simulation_gpus()
-        pcfgs = [pcfg if gpus is None else replace(pcfg, gpus=pools.split_gpus(gpus, i, n)) for i in range(n)]
+        shares = self._gpu_shares(n)
+        pcfgs = [pcfg if shares is None else replace(pcfg, gpus=shares[i]) for i in range(n)]
         refs = [self.app.part(f"p{i:03d}") for i in range(n)] if self.app is not None else [None] * n
         if self.config.runtime == "dragon":
             results = await self._run_in_processes(parts, pcfgs, refs)
@@ -270,6 +270,22 @@ class Campaign:
 
         flush()  # every agent has ended: the OpenTelemetry export now holds the run's final counts
         return self.results
+
+    def _gpu_shares(self, n: int) -> list[list[int]] | None:
+        """Each of `n` populations' simulation GPUs (`autonmi.pools.split_gpus`), or None for CPUs.
+        Under Dragon a population takes one GPU for now: refused here, before any population starts,
+        when the GPUs would give one more."""
+        gpus = self._simulation_gpus()
+        if gpus is None:
+            return None
+        shares = [pools.split_gpus(gpus, i, n) for i in range(n)]
+        if self.config.runtime == "dragon" and any(len(s) != 1 for s in shares):
+            raise ValueError(
+                f"under Dragon a population's simulations take one GPU for now: {n} populations for the "
+                f"{len(gpus)} GPUs {gpus} would give some more; run at least as many populations as GPUs, "
+                "or name fewer simulation_gpus"
+            )
+        return shares
 
     def _simulation_gpus(self) -> list[int] | None:
         """`simulation_gpus` as a list of the job's GPUs on this node, or None for CPUs."""
