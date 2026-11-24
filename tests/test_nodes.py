@@ -210,7 +210,7 @@ class _Services:
         return [], ["http://127.0.0.1:9"]
 
 
-def _campaign(tmp_path, nodes, populations=4, workers=2, **config):
+def _campaign(tmp_path, nodes, populations=4, workers=2, gpus=None, **config):
     from recovery_toy import Toy
 
     from autonmi import Campaign, CampaignConfig
@@ -222,7 +222,7 @@ def _campaign(tmp_path, nodes, populations=4, workers=2, **config):
         populations=populations,
         toolservices=2,
         telemetry=None,
-        population=PopulationConfig(workers=workers),
+        population=PopulationConfig(workers=workers, gpus=gpus),
         **config,
     )
     campaign = Campaign(None, _Services(Toy(8)), cfg)
@@ -291,6 +291,35 @@ def test_simulation_gpus_are_each_node_s_shared_by_its_populations(tmp_path, mon
         campaign._population_gpus(hosts)
     campaign = _campaign(tmp_path / "cpu", ["a", "b", "c"])
     assert campaign._population_gpus(hosts) is None
+
+
+def test_gpu_settings_that_do_not_hold_are_refused_before_anything_starts(tmp_path, monkeypatch):
+    """A node that `simulation_gpus` does not name, a GPU that a node lacks, or both GPU settings:
+    `start_services` refuses them before the store, the MCP servers and the tool services start, not
+    once every population has started."""
+    from autonmi import pools
+
+    monkeypatch.setattr(pools, "native_backend_takes_hosts", lambda: True)
+    found = {"a": [0, 1], "b": [0]}
+    monkeypatch.setattr(pools, "dragon_gpus", lambda host: found[host])
+    monkeypatch.setattr(pools, "dragon_host", lambda: "a")
+
+    def refused(name: str, nodes: list[str], match: str, **config) -> None:
+        campaign = _campaign(tmp_path / name, nodes, **config)
+        with pytest.raises(ValueError, match=match):
+            asyncio.run(campaign.start_services())
+        assert campaign.runtime.started == [] and campaign.runtime.queues == []
+        assert campaign._store_spec != "memory:placed" and not (tmp_path / name / "run" / "services").exists()
+
+    refused("unnamed", ["a", "b"], "no GPUs for node 'b'", simulation_gpus={"a": [0]})
+    refused("lacking", ["a", "b"], r"node 'b' has no GPU \[1\]", simulation_gpus=[0, 1])
+    refused("one-node", ["a"], r"node 'a' has no GPU \[2\]", simulation_gpus=[2])
+    refused("pinned", ["a", "b"], r"node 'b' has no GPU \[1\]", gpus=[1])
+    refused("both", ["a", "b"], "not both", simulation_gpus=[0], gpus=[0])
+    campaign = _campaign(tmp_path / "fits", ["a", "b"], simulation_gpus=[0])
+    asyncio.run(campaign.start_services())
+    assert [name for name, _ in campaign.runtime.started] == ["toolservice-0", "toolservice-1"]
+    asyncio.run(campaign.stop_services())
 
 
 def test_each_population_task_names_its_node_and_carries_its_gpus(tmp_path, monkeypatch, dragon):
@@ -428,7 +457,9 @@ def test_under_dragon_each_population_s_simulations_run_on_its_node(tmp_path):
     pops = report["populations"]
     assert len(pops) == populations
     if len(nodes) > 1:
-        assert {p["host"] for p in pops} == set(nodes[: min(populations, len(nodes))])
+        from autonmi.runtime import assign_hosts
+
+        assert [p["host"] for p in sorted(pops, key=lambda p: p["index"])] == assign_hosts(populations, nodes)
         for p in pops:  # every simulation on its population's node, none seeing a GPU
             assert {_short(s["host"]) for s in p["sims"]} == {_short(p["host"])}, p
     for p in pops:
@@ -475,3 +506,39 @@ def test_placed_populations_start_no_node_samplers_unless_asked(monkeypatch):
     adapter.start()
     assert adapter._thread is None and not adapter._running
     adapter.stop()
+
+
+def test_the_example_s_kill_grace_and_node_samplers_reach_rhapsody_and_the_populations(monkeypatch):
+    """The screening example's `--kill-grace` goes to the mini-app's native backend under Dragon (none
+    given: RHAPSODY's default), and `--node-samplers` to the populations' `node_samplers`."""
+    import importlib.util
+    from pathlib import Path
+
+    from rhapsody import backends
+
+    path = Path(__file__).resolve().parents[1] / "examples" / "screening" / "miniapp.py"
+    spec = importlib.util.spec_from_file_location("screening_miniapp", path)
+    miniapp = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(miniapp)
+    made: list = []
+
+    class Native:
+        def __init__(self, **kwargs) -> None:
+            made.append(kwargs)
+
+        def __await__(self):
+            if False:
+                yield
+            return self
+
+    monkeypatch.setattr(backends, "DragonNativeExecutionBackend", Native)
+    asyncio.run(miniapp.make_backend(miniapp.parse(["--runtime", "dragon", "--kill-grace", "7.5"])))
+    asyncio.run(miniapp.make_backend(miniapp.parse(["--runtime", "dragon"])))
+    assert made == [{"workers_per_node": 2, "kill_grace": 7.5}, {"workers_per_node": 2}]
+    chosen = {
+        flag: miniapp.NODE_SAMPLERS[miniapp.parse(["--node-samplers", flag]).node_samplers] for flag in ("on", "off")
+    }
+    assert chosen == {"on": True, "off": False}
+    assert miniapp.NODE_SAMPLERS[miniapp.parse([]).node_samplers] is None  # auto: the population decides
+    with pytest.raises(SystemExit):
+        miniapp.parse(["--node-samplers", "never"])

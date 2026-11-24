@@ -26,11 +26,14 @@ GiB = 1024**3
 
 
 def assign_hosts(count: int, nodes: list[str]) -> list[str]:
-    """The node of each of `count` components (agent processes, populations): contiguous blocks,
-    as even as they can be.
+    """The node of each of `count` components (agent processes, populations), in order: component i
+    goes to node i * N // count.
 
-    Component i goes to node i * N // count, so with 4 components on 2 nodes, 0 and 1 run on the
-    first node and 2 and 3 on the second. With fewer components than nodes, some nodes get none."""
+    With at least as many components as nodes, that makes contiguous blocks, as even as they can
+    be, the larger ones first: 4 components on 2 nodes put 0 and 1 on the first node and 2 and 3 on
+    the second; 5 put 3 on the first, which is the launcher's node (under a campaign, also the tool
+    services' and every queue's). With fewer components than nodes they spread out, at most one per
+    node: 2 components on 4 nodes go to the first and the third, and some nodes get none."""
     if not nodes:
         raise ValueError("no nodes to place components on")
     if count < 0:
@@ -127,7 +130,8 @@ class DragonRuntime:
         return "radex:" + self.data.endpoints[0].serialize()
 
     def queue(self, maxsize: int = 4096, host: str | None = None):
-        """A Dragon queue; on `host`'s memory when given (the node of the process that reads it)."""
+        """A Dragon queue; in `host`'s memory when given, else where Dragon puts it. A campaign puts
+        every tool-service queue on the services' node, whichever side reads it (`Campaign.start_services`)."""
         from dragon.native.queue import Queue
 
         policy = self._policy(host)

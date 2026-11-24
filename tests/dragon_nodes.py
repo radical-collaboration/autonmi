@@ -65,13 +65,14 @@ async def main(mode: str, report: Path, args: list[str]) -> dict:
     campaign = Campaign(flow, toy, config)
     try:
         await campaign.start_services()
+        hosts = campaign._population_hosts()
+        placed_gpus = campaign._population_gpus(hosts)  # asked of Dragon now, not after its teardown
         results = await campaign.run()
         await campaign.stop_services()
         ok = campaign.check()
     finally:
         await campaign.close()
         await flow.shutdown()
-    hosts = campaign._population_hosts()
     return {
         "nodes": campaign.runtime.nodes,
         "ok": ok,
@@ -80,7 +81,7 @@ async def main(mode: str, report: Path, args: list[str]) -> dict:
             {
                 "index": r.index,
                 "host": hosts[r.index],
-                "gpus": None if gpus is None else campaign._population_gpus(hosts)[r.index],
+                "gpus": None if placed_gpus is None else placed_gpus[r.index],
                 "agents": r.agents,
                 "lost_tasks": r.stats.get("lost_tasks"),
                 "telemetry_complete": r.telemetry.get("telemetry_complete"),

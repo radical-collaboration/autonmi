@@ -167,9 +167,12 @@ class Campaign:
     # --- services --------------------------------------------------------------------------------
 
     async def start_services(self) -> None:
-        """Start the store (under Dragon), the application's MCP servers and the tool services."""
+        """Start the store (under Dragon), the application's MCP servers and the tool services. First
+        refuse what cannot run (`_check_nodes`, `_check_gpus`), so that nothing has started then."""
         if self.config.runtime == "dragon":
             self._check_nodes()
+        self._check_gpus()
+        if self.config.runtime == "dragon":
             from autonmi.store import open_store
 
             self._store_spec = await self.runtime.start_store()
@@ -367,6 +370,29 @@ class Campaign:
             for k, i in enumerate(members):
                 out[i] = pools.split_gpus(node_gpus, k, len(members))
         return out
+
+    def _check_gpus(self) -> None:
+        """Refuse GPU settings that do not hold, before anything starts: what `_population_gpus`
+        refuses (a node `simulation_gpus` does not name, `"all"` finding none on a node, both
+        `simulation_gpus` and `population.gpus`) and, under Dragon, a GPU id that Dragon does not list
+        on its population's node. Each population would refuse the last in its own process, once the
+        store, the MCP servers, the tool services and every other population had started."""
+        hosts = self._population_hosts()
+        gpus = self._population_gpus(hosts)
+        if gpus is None:
+            gpus = [list(self.config.population.gpus or [])] * len(hosts)
+        if self.config.runtime != "dragon":
+            return
+        on_node: dict[str | None, set[int]] = defaultdict(set)  # node -> its populations' GPUs
+        for h, ids in zip(hosts, gpus):
+            on_node[h].update(ids)
+        for h, ids in on_node.items():
+            if not ids:
+                continue
+            node = h if h is not None else pools.dragon_host()
+            listed = pools.dragon_gpus(node)
+            if wrong := sorted(ids - set(listed)):
+                raise ValueError(f"node {node!r} has no GPU {wrong}: Dragon lists {listed} there")
 
     async def _all_or_none(self, runs: list, ended: list | None = None) -> list:
         """Every population's run to its end. When one fails, or `timeout_s` passes, cancel the

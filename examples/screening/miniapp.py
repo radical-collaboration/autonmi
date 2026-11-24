@@ -46,6 +46,9 @@ from autonmi.population import PopulationConfig
 from autonmi.telemetry import Telemetry
 from autonmi.demo.config import Benchmark
 
+# --node-samplers: the populations' `PopulationConfig.node_samplers`
+NODE_SAMPLERS = {"auto": None, "on": True, "off": False}
+
 
 def parse(argv=None) -> argparse.Namespace:
     d = Benchmark()
@@ -99,7 +102,7 @@ def parse(argv=None) -> argparse.Namespace:
     )
     p.add_argument(
         "--node-samplers",
-        choices=["auto", "on", "off"],
+        choices=list(NODE_SAMPLERS),
         default="auto",
         help="under Dragon, whether the populations' RHAPSODY telemetry samples the nodes (the mini-app's "
         "does); auto: on one node yes, across nodes no",
@@ -180,7 +183,7 @@ async def miniapp_workflow(cfg, flow, run_dir: Path, logger, app) -> bool:
                 cap_requests=cfg.cap_requests,
                 model=model,
                 rhapsody_telemetry=cfg.rhapsody_telemetry,
-                node_samplers={"auto": None, "on": True, "off": False}[cfg.node_samplers],
+                node_samplers=NODE_SAMPLERS[cfg.node_samplers],
             ),
         ),
         app=app,
