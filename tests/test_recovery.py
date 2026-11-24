@@ -378,10 +378,10 @@ def test_a_campaign_refuses_simulation_gpus_it_cannot_read(tmp_path, monkeypatch
     from autonmi import Campaign, CampaignConfig
 
     monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "")
-    for bad, match in (("most", "None, 'all' or a list"), ("all", "no GPU")):
+    for bad, match in (("most", "None, 'all', a list"), ("all", "no GPU")):
         campaign = Campaign(None, Toy(2), CampaignConfig(run_dir=str(tmp_path / bad), simulation_gpus=bad))
         with pytest.raises(ValueError, match=match):
-            campaign._simulation_gpus()
+            campaign._node_gpus(None)
 
 
 def test_a_population_with_gpus_and_an_executor_is_refused(tmp_path):

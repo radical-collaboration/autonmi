@@ -12,6 +12,8 @@ is an AsyncFlow task that RHAPSODY's native backend starts as a Dragon process o
 runs its engine on a native backend of its own, opens the store by its spec, starts its tool-service
 client on the Dragon queues it was given, and writes its own OpenTelemetry export
 (`<run>/otel/p<index>/`). The demo's agent processes run the same way, started by its launcher.
+On a runtime of several nodes the campaign places it on a node (`host`): its backend's workers and
+its GPUs are that node's.
 
 The fleet is the application's stub, or (`model`) one Flowgentic `HTTPTransport` per vLLM server of
 the model job, with the demo's settings (`autonmi.models.model_transports`).
@@ -71,6 +73,10 @@ class PopulationConfig:
     gpus: list[int] | None = None
     # simulations at once on each of the population's GPUs
     gpu_slots: int = 1
+    # the Dragon node the population runs on, filled by the campaign when the runtime has several:
+    # its process is placed there, its engine's native backend keeps its workers there (RHAPSODY's
+    # hosts=), and its GPUs are that node's. None: one node, where nothing is placed
+    host: str | None = None
     # a scripted agent's simulation whose worker died runs again, with the same call, at most so
     # many times (every simulation must be safe to run again); its own errors are not retried
     retries: int = 2
@@ -165,7 +171,7 @@ async def run_population(
             agent = definition.build(pop)
             variants = None  # a scripted agent's simulation tool on each of the population's GPUs
             if cfg.gpus and cfg.backend == "dragon":
-                agent, variants = pools.on_dragon_gpus(agent, cfg.gpus)
+                agent, variants = pools.on_dragon_gpus(agent, cfg.gpus, cfg.host)
             elif not cfg.gpus and (cfg.backend == "dragon" or isinstance(engine.executor, ProcessPoolExecutor)):
                 agent = pools.without_gpus(agent)  # CPU simulations in processes of their own see no GPU
             runtime = ToolRuntime(service=service, engine=engine.flow, telemetry=engine.telemetry, order=agent.order)
@@ -327,9 +333,7 @@ async def _start_engine(stack: contextlib.AsyncExitStack, cfg: PopulationConfig,
     if cfg.backend == "dragon":
         from rhapsody.backends import DragonNativeExecutionBackend
 
-        engine.backend = await DragonNativeExecutionBackend(
-            workers_per_node=cfg.workers, gpu_workers_per_set=max(1, cfg.gpu_slots)
-        )
+        engine.backend = await DragonNativeExecutionBackend(**native_backend_kwargs(cfg))
     elif cfg.backend == "concurrent":
         from rhapsody.backends import ConcurrentExecutionBackend
 
@@ -351,6 +355,28 @@ async def _start_engine(stack: contextlib.AsyncExitStack, cfg: PopulationConfig,
 
         engine.miniapp = MiniApp(engine.flow, engine.telemetry, part_of=part)
     return engine
+
+
+def native_backend_kwargs(cfg: PopulationConfig) -> dict:
+    """The population's RHAPSODY native backend: `workers` CPU workers and `gpu_slots` workers per
+    GPU; with a `host`, on that node only, which must be the node this process runs on.
+
+    `hosts=` keeps the backend's workers, its unplaced tasks and its process slots on the node;
+    without it, each population's backend would start `workers` workers on every node of the
+    runtime. A GPU-only population (`workers=0`) starts no CPU workers, so it does without."""
+    kwargs: dict = {"workers_per_node": cfg.workers, "gpu_workers_per_set": max(1, cfg.gpu_slots)}
+    if cfg.host is None:
+        return kwargs
+    here = pools.dragon_host()
+    if here != cfg.host:
+        raise RuntimeError(f"population placed on {cfg.host!r} runs on {here!r}")
+    if pools.native_backend_takes_hosts():
+        kwargs["hosts"] = [cfg.host]
+    elif cfg.workers:
+        raise RuntimeError(
+            "RHAPSODY's DragonNativeExecutionBackend has no hosts=: its CPU workers would start on every node"
+        )
+    return kwargs
 
 
 async def _close_transports(replicas: list, recovery: Any) -> None:

@@ -226,16 +226,13 @@ def test_a_run_without_flowgentic_s_export_does_not_check_one(tmp_path):
     assert "fleet_calls_match_the_rows" in app.checks
 
 
-def test_under_dragon_a_campaign_sizes_its_store_and_runs_on_one_node(tmp_path, monkeypatch):
-    import autonmi.campaign
+def test_under_dragon_a_campaign_sizes_its_store(tmp_path):
+    """The store's managers per node and their memory; across nodes, see test_nodes.py."""
     from autonmi import Campaign, CampaignConfig
 
     cfg = CampaignConfig(run_dir=str(tmp_path), runtime="dragon", store_managers=8, store_manager_gib=1.5)
     campaign = Campaign(None, _toy(), cfg)
     assert (campaign.runtime.managers, campaign.runtime.manager_gib) == (8, 1.5)
-    monkeypatch.setattr(autonmi.campaign, "_dragon_nodes", lambda: 2)
-    with pytest.raises(RuntimeError, match="one node"):
-        asyncio.run(campaign.start_services())
 
 
 # --- a population's process ----------------------------------------------------------------------

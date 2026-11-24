@@ -261,6 +261,13 @@ def dragon_host() -> str:
     return current().hostname  # as RHAPSODY's native backend names this node
 
 
+def native_backend_takes_hosts() -> bool:
+    """Whether RHAPSODY's native Dragon backend can be kept to some nodes (`hosts=`, rhapsody#169)."""
+    from rhapsody.backends import DragonNativeExecutionBackend
+
+    return "hosts" in inspect.signature(DragonNativeExecutionBackend.__init__).parameters
+
+
 def dragon_gpus(host: str) -> list[int]:
     """The GPUs Dragon lists on `host` (empty when it finds none: on some machines Dragon needs the
     CUDA runtime's unversioned `libcudart.so` on `LD_LIBRARY_PATH` to find them)."""
@@ -300,29 +307,32 @@ def is_task_tool(tool: Any) -> bool:
     return isinstance(tool, TaskTool)
 
 
-def on_dragon_gpus(agent: Any, gpus: list[int]) -> tuple[Any, list | None]:
-    """A population's agent on its GPUs of this Dragon node, and, for a scripted agent with several,
-    a variant of its simulation's tool per GPU, for its runner to choose from at each call.
+def on_dragon_gpus(agent: Any, gpus: list[int], host: str | None = None) -> tuple[Any, list | None]:
+    """A population's agent on its GPUs of its Dragon node (`host`, by default this process's), and,
+    for a scripted agent with several, a variant of its simulation's tool per GPU, for its runner to
+    choose from at each call.
 
     A tool-calling agent's runner (Flowgentic's `LoopRunner`) cannot choose per call: it takes one
     GPU per population until Flowgentic can place each call."""
     from autonmi.scripted import ScriptedAgent
 
     if len(gpus) == 1:
-        return on_dragon_gpu(agent, gpus), None
+        return on_dragon_gpu(agent, gpus, host), None
     scripted = isinstance(agent, ScriptedAgent)
     if not scripted:  # a setting to change, not a wrong type
         raise ValueError(
             f"under Dragon a population of tool-calling agents takes one GPU, not {len(gpus)} ({gpus}): "
             "give the campaign at least as many populations as GPUs"
         )
-    variants = [on_dragon_gpu(agent, [g]).simulate for g in gpus]
+    variants = [on_dragon_gpu(agent, [g], host).simulate for g in gpus]
     return dataclasses.replace(agent, simulate=variants[0]), variants
 
 
-def on_dragon_gpu(agent: Any, gpus: list[int]) -> Any:
+def on_dragon_gpu(agent: Any, gpus: list[int], host: str | None = None) -> Any:
     """A population's agent (a `ScriptedAgent` or a `ToolAgent`) with its task tools pinned to the
-    population's GPU on this Dragon node. One GPU per population for now."""
+    population's GPU on its Dragon node (`host`, by default this process's). The pin names the host
+    as well as the GPU: GPU ids are the job's numbering on that node (`CUDA_VISIBLE_DEVICES` and
+    `ROCR_VISIBLE_DEVICES` are per node), and Dragon sets the worker's variable there."""
     from autonmi.scripted import ScriptedAgent
 
     if len(gpus) != 1:
@@ -330,7 +340,7 @@ def on_dragon_gpu(agent: Any, gpus: list[int]) -> Any:
             f"under Dragon a population's simulations take one GPU for now, not {len(gpus)} ({gpus}): "
             "give each population one"
         )
-    host = dragon_host()
+    host = host or dragon_host()
     listed = dragon_gpus(host)
     if gpus[0] not in listed:
         raise ValueError(f"GPU {gpus[0]} is not on Dragon node {host!r}, whose GPUs are {listed}")
