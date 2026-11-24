@@ -68,7 +68,8 @@ class Instrumented:
         pop.state[_STATE]["tools"] = {t.name: t for t in tools if isinstance(t, TaskTool)}
         if self.suspend_all:
             if isinstance(agent, ScriptedAgent):
-                agent.simulate = dataclasses.replace(agent.simulate, suspend=True)
+                if isinstance(agent.simulate, TaskTool):  # an agent may run no simulation (None)
+                    agent.simulate = dataclasses.replace(agent.simulate, suspend=True)
             else:
                 agent.tools = [
                     dataclasses.replace(t, suspend=True) if isinstance(t, TaskTool) else t for t in agent.tools
@@ -98,7 +99,8 @@ class Instrumented:
 
 def _again(tool, record) -> dict:
     """A completed task's function, run again with the same arguments in a thread of this process
-    (where the population's store is open); whether it ran, and whether it gave the same value."""
+    (where the population's store is open); whether it ran, and whether it gave the same value. A run
+    past 600 s is reported as failed and left to end on its own: the kit does not wait for it."""
     import asyncio
     import inspect
     from concurrent.futures import ThreadPoolExecutor
@@ -111,11 +113,13 @@ def _again(tool, record) -> dict:
         value = tool.fn(**record.info.kwargs)
         return asyncio.run(value) if inspect.isawaitable(value) else value
 
+    pool = ThreadPoolExecutor(1)
     try:
-        with ThreadPoolExecutor(1) as pool:
-            value = pool.submit(call).result(timeout=600)
+        value = pool.submit(call).result(timeout=600)
     except Exception as exc:  # noqa: BLE001 - reported
         return {**out, "ok": False, "error": f"{type(exc).__name__}: {exc}"[:500]}
+    finally:
+        pool.shutdown(wait=False)
 
     def seen(v):
         v = tool.output(v) if tool.output is not None else v

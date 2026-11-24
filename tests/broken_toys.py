@@ -160,3 +160,55 @@ class NotRerunnable(Toy):
 
 def not_rerunnable(agents, run_dir):
     return NotRerunnable(agents)
+
+
+class DoneWithoutResult(Toy):
+    """G1: agent a0 ends done without reporting its result."""
+
+    def build(self, pop):
+        agent = super().build(pop)
+        report = agent.report
+        agent.report = lambda agent_id, result: None if agent_id == "a0" else report(agent_id, result)
+        return agent
+
+
+def done_without_result(agents, run_dir):
+    return DoneWithoutResult(agents)
+
+
+class NoSimulations(Toy):
+    """Conforms: a scripted agent that asks the model and runs no simulation (`simulate=None`)."""
+
+    def build(self, pop):
+        from autonmi.scripted import Done, Model, Report, ScriptedAgent
+
+        results = pop.state.setdefault("results", {})
+
+        def step(s, event):
+            if s["phase"] == "start":
+                return {**s, "phase": "answer"}, Model([{"role": "user", "content": "How many?"}])
+            if s["phase"] == "answer":
+                return {**s, "phase": "done", "k": int(event)}, Report({"k": int(event)})
+            return s, Done({"k": s["k"]})
+
+        return ScriptedAgent(
+            start=lambda agent_id, spec: {"phase": "start", "i": spec["i"]},
+            step=step,
+            simulate=None,
+            report=lambda agent_id, result: results.__setitem__(agent_id, result),
+        )
+
+    def rows(self, pop):
+        results = pop.state.get("results", {})
+        return [{"agent_id": a, "finished": a in results, "result": results.get(a)} for a in pop.agent_ids]
+
+    def verify(self, rows, store):
+        from autonmi.agent import Check
+        from autonmi.conformance.toy import wanted
+
+        wrong = [r["agent_id"] for r in rows if (r["result"] or {}).get("k") != wanted(int(r["agent_id"][1:]))]
+        return [Check("every_answer_is_right", not wrong, {"wrong": wrong[:10]})]
+
+
+def no_simulations(agents, run_dir):
+    return NoSimulations(agents)
