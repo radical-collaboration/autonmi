@@ -40,6 +40,9 @@ class ToolAgent:
     the tool service, an inline function in the agent's process. `order` is the tool runtime's
     order policy (admission of tasks), `on_task` a listener on every task's record, `on_done` the
     host's callback for every agent that ends, `on_call` the fleet's listener on every model call.
+    `nudge` is called with an agent's id when the agent ends (its model answered without a tool
+    call): a message to send it, as the user, to go on with its conversation, or None. An agent is
+    nudged at most once, as when a model ends without delivering its result.
     """
 
     system_prompt: str
@@ -50,6 +53,7 @@ class ToolAgent:
     on_task: Callable | None = None
     on_done: Callable | None = None
     on_call: Callable | None = None
+    nudge: Callable[[str], str | None] | None = None
 
 
 @dataclass

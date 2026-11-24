@@ -69,8 +69,14 @@ VLLM_COUNTERS = {
 
 def verify_vllm(files):
     """The model servers' own counters over the run (`vllm.json`, the demo's `VllmSampler` series):
-    each server sampled at least twice, its counters never going down (a restart would). Counts the
-    run's prompt and generated tokens and successful requests, summed over the servers."""
+    each server sampled at least twice. Counts the run's prompt and generated tokens and successful
+    requests, summed over the servers.
+
+    A server restarted in the run (its counters went down) or a model job that moved (requeued on
+    new endpoints, `endpoints_at_end` in `vllm.json`, which the sampler did not follow) leaves
+    counters that do not cover the run: the counts say `comparable: False`, and why, and
+    `tokens_match_the_servers` does not compare them. Both are outages the fleet waits out
+    (`autonmi.models.ServerRecovery`), not a failed run."""
     from wfMiniAPI.telemetry.run import ComponentReport
 
     path = Path(files) / "vllm.json"
@@ -78,7 +84,7 @@ def verify_vllm(files):
         return ComponentReport(False, reasons=("vllm.json missing",))
     raw = json.loads(path.read_text())
     totals = {k: 0.0 for k in VLLM_COUNTERS}
-    reasons = []
+    reasons, not_comparable = [], []
     for url, s in raw.get("series", {}).items():
         if len(s.get("t", [])) < 2:
             reasons.append(f"{url}: fewer than two samples")
@@ -88,10 +94,18 @@ def verify_vllm(files):
             if len(vals) < 2:
                 continue
             if any(b < a for a, b in itertools.pairwise(vals)):
-                reasons.append(f"{url}: {name} went down (a server restarted in the run)")
+                not_comparable.append(f"{url}: {name} went down (the server restarted in the run)")
             totals[key] += vals[-1] - vals[0]
+    moved = sorted(set(raw.get("endpoints_at_end") or raw.get("series", {})) - set(raw.get("series", {})))
+    if moved:
+        not_comparable.append(f"the model job moved to {', '.join(moved)}: the sampler read the first servers only")
     counts = {k: int(v) for k, v in totals.items()}
-    counts.update(servers=len(raw.get("series", {})), sample_errors=raw.get("errors", 0))
+    counts.update(
+        servers=len(raw.get("series", {})),
+        sample_errors=raw.get("errors", 0),
+        comparable=not not_comparable,
+        not_comparable=not_comparable,
+    )
     return ComponentReport(not reasons, counts=counts, reasons=tuple(reasons))
 
 
@@ -102,6 +116,8 @@ def tokens_match_the_servers(run):
     from autonmi.telemetry import read
 
     v = run.components["vllm"]["counts"]
+    if v.get("comparable") is False:  # a server restarted, or the model job moved: see verify_vllm
+        return True, {"compared": False, "why": v.get("not_comparable")}
     problems = read(run.components["flowgentic"]["files"]).check_servers(
         prompt_tokens=v.get("prompt_tokens"), completion_tokens=v.get("generation_tokens"), requests=v.get("requests")
     )
