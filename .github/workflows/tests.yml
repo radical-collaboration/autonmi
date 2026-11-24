@@ -43,7 +43,7 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements-framework.txt -e ../workflow-mini-apps -e '.[test,framework]'
-      - name: The framework installs without LangGraph (the demo's `demo` extra)
-        run: python -c "import importlib.util, sys; sys.exit(importlib.util.find_spec('langgraph') is not None)"
+      - name: The framework installs without LangGraph or LangChain (the demo's `demo` extra)
+        run: python -c "import importlib.util as u, sys; sys.exit(any(u.find_spec(m) for m in ('langgraph', 'langchain_core')))"
       - name: Test
-        run: pytest -q tests/test_autonmi.py tests/test_autonmi_units.py tests/test_scripted.py -rs
+        run: pytest -q tests/test_autonmi.py tests/test_autonmi_units.py tests/test_scripted.py tests/test_shared.py -rs

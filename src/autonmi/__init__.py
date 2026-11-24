@@ -19,6 +19,11 @@ framework with `autonmi.campaign`'s import, not with `hasattr(autonmi, ...)`.
 from __future__ import annotations
 
 import importlib
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:  # for type checkers and editors; at run time each name loads when it is first used
+    from autonmi.agent import AgentDefinition, AgentSpec, Check, PopulationContext, ToolAgent
+    from autonmi.campaign import Campaign, CampaignConfig
 
 _EXPORTS = {
     "AgentDefinition": "autonmi.agent",
