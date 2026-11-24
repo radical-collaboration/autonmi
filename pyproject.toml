@@ -32,7 +32,7 @@ demo = [
 ]
 # AUTONMI's framework (src/autonmi). It needs Flowgentic 0.6.0 (tagged v0.6.0, not on PyPI), AsyncFlow
 # with its joinable shutdown (radical.asyncflow#139: on main), wfMiniAPI's MiniApp for runs of many
-# engines (radical-cybertools/workflow-mini-apps#49: not merged; 0.2.0 lacks it), and RHAPSODY with
+# engines (radical-cybertools/workflow-mini-apps#49: merged, not released; 0.2.0 lacks it), and RHAPSODY with
 # rhapsody#121's native backend. Install the commits in requirements-framework.txt; the demo
 # (src/rascal) stays on requirements-ci.txt's Flowgentic 0.5.1.
 framework = [

@@ -35,10 +35,10 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: workflow-mini-apps at #49's head (its tests hold the examples' contract check)
+      - name: workflow-mini-apps with #49 merged (its tests hold the examples' contract check)
         run: |
           git clone --quiet https://github.com/radical-cybertools/workflow-mini-apps ../workflow-mini-apps
-          git -C ../workflow-mini-apps checkout --quiet c4450fdc43ce714b7e257c15c07fded318c06624
+          git -C ../workflow-mini-apps checkout --quiet 57a886ac81ccc3c805ea9f0b64b1da262e02ceb3
       - name: Install
         run: |
           python -m pip install --upgrade pip
