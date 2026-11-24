@@ -17,7 +17,7 @@ from autonmi.conformance.toy import Toy
 
 
 async def workflow(flow, app, run_dir: str) -> bool:
-    """The application's graph: one node per population, then any AsyncFlow tasks after them."""
+    """Add the populations to the graph, one node each, then an ordinary AsyncFlow task after them."""
     campaign = Campaign(flow, Toy(agents=100), CampaignConfig(run_dir=run_dir, populations=2), app=app)
     try:
         await campaign.start_services()  # the store, the application's MCP servers, the tool services
@@ -35,6 +35,7 @@ async def workflow(flow, app, run_dir: str) -> bool:
 
 
 async def main(run_dir: str) -> int:
+    """Run the mini-app into `run_dir`, and return its exit status."""
     flow = await WorkflowEngine.create(backend=await ConcurrentExecutionBackend(ThreadPoolExecutor(4)))
     telemetry = await flow.start_telemetry(checkpoint_path=f"{run_dir}/launcher")
     app = MiniApp(flow, telemetry)
