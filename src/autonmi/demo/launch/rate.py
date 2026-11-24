@@ -45,10 +45,11 @@ import json
 import random
 import statistics
 import time
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any, Awaitable, Callable
+from typing import Any
 
 from autonmi.demo.config import Benchmark, ModelConfig
 from autonmi.demo.telemetry import percentiles
@@ -146,7 +147,7 @@ def pool(convs: list[list[Call]], copies: int) -> list[list[Call]]:
             salted = {**first[k], "content": f"{first[k]['content']} Run {j}."}
             out.append(
                 [
-                    Call(len(out), c.depth, c.messages[:k] + [salted] + c.messages[k + 1 :], c.decision, c.expects_tool)
+                    Call(len(out), c.depth, [*c.messages[:k], salted, *c.messages[k + 1 :]], c.decision, c.expects_tool)
                     for c in calls
                 ]
             )

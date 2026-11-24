@@ -1,0 +1,17 @@
+# Changelog
+
+AUTONMI's notable changes, newest first, in the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
+
+## Unreleased
+
+### Added
+
+- Lint rules for ruff, with a ratchet for the files written before them, and a blocking `lint` job in CI.
+- pre-commit hooks: ruff, ruff-format, and checks for private keys, large files, trailing whitespace and final newlines.
+- A `pyright` job in CI, in basic mode on the framework, that reports and does not fail.
+- Line coverage in the test jobs' output, reported only.
+- AGENTS.md, CONTRIBUTING.md and this changelog.
+
+### Fixed
+
+- The tests no longer leave `rhapsody.session.*` and `asyncflow.session.*` directories in the checkout: they run in a temporary directory.

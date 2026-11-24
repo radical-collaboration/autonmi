@@ -1,6 +1,7 @@
 """The rate probe: the conversations a campaign keeps, replayed at N requests in flight."""
 
 import asyncio
+import itertools
 import json
 import time
 
@@ -30,7 +31,7 @@ def test_a_campaign_keeps_the_conversations_of_its_first_agents(kept):
         assert sum(c.decision for c in calls) == (len(calls) - 3) // 3 + 1  # one per decision point
         assert calls[-1].expects_tool is False and all(c.expects_tool for c in calls[:-1])
         # each prompt extends the one before it
-        for a, b in zip(calls, calls[1:]):
+        for a, b in itertools.pairwise(calls):
             assert b.messages[: len(a.messages)] == a.messages
 
 
@@ -55,8 +56,8 @@ def test_cached_agents_walk_their_conversations_call_by_call(kept):
     by_agent: dict[int, list] = {}
     for r in records[:-1]:
         by_agent.setdefault(r["worker"], []).append((r["conv"], r["depth"]))
-    for a, steps in by_agent.items():
-        for (c0, d0), (c1, d1) in zip(steps, steps[1:]):
+    for steps in by_agent.values():
+        for (c0, d0), (c1, d1) in itertools.pairwise(steps):
             assert (c1, d1) == (c0, d0 + 1) or d1 == 0  # the next call, or the next conversation
     assert all(b == (128 if convs[c][d].decision else 0) for c, d, b in seen)
     p = rate.summarize(records, 4, "cached", 128)

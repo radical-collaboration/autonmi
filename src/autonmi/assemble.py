@@ -83,7 +83,7 @@ def verify_vllm(files):
     if not path.exists():
         return ComponentReport(False, reasons=("vllm.json missing",))
     raw = json.loads(path.read_text())
-    totals = {k: 0.0 for k in VLLM_COUNTERS}
+    totals = dict.fromkeys(VLLM_COUNTERS, 0.0)
     reasons, not_comparable = [], []
     for url, s in raw.get("series", {}).items():
         if len(s.get("t", [])) < 2:

@@ -86,8 +86,8 @@ class Halves:
 
 
 def _run(tmp_path, definition):
-    from autonmi.population import PopulationConfig, run_population
     from autonmi.demo.store import forget_store, open_store
+    from autonmi.population import PopulationConfig, run_population
 
     spec = f"memory:contract-{tmp_path.name}"
     cfg = PopulationConfig(workers=4, stagger_interval_s=0.0)

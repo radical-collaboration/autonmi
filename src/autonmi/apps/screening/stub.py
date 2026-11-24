@@ -59,7 +59,10 @@ class ScreeningStub:
         human = next(m for m in messages if m.get("role") == "user")
         cid = CID.search(str(human.get("content"))).group(0)
         results = tool_results(messages)
-        by = lambda name: [d for n, d in results if n == name]
+
+        def by(name):
+            return [d for n, d in results if n == name]
+
         lookups, sims, analyses = by("lookup_reference"), by("simulate"), by("analyze")
         if by("report"):
             return None
