@@ -25,6 +25,7 @@ The demo and the framework need different Flowgentic releases, so each has its o
 - Some docstrings are run-time data. `SimulateArgs.__doc__` and the docstrings of the demo's `@tool` functions are the tool descriptions the model reads; a module's `__doc__` given to `argparse` is its `--help`. Editing one changes what the model sees or what the command prints: say so in the PR.
 - RHAPSODY's `Session` and AsyncFlow's `WorkflowEngine` write `rhapsody.session.*` and `asyncflow.session.*` into their `work_dir`, which defaults to the working directory. Pass a `work_dir` inside the run directory. `tests/conftest.py` runs the tests in a temporary directory, so a test run leaves nothing in the checkout.
 - The old names (the `rascal` package, `rascal-launch`, the `RASCAL_*` settings) still work and warn. New code, docs and settings use the new ones.
+- `ruff format` also formats the Python blocks in Markdown files, and turns a pymdownx snippet include (`--8<-- "file.py"`) into `--8 < --"file.py"`. Wrap such a block in `<!-- fmt: off -->` and `<!-- fmt: on -->`.
 
 ## Quality rubric
 
