@@ -206,6 +206,8 @@ def main(argv=None) -> int:
     if cfg.model == "openai" and not cfg.endpoints_file:
         raise SystemExit("--model openai needs --endpoints-file")
     run_dir = Path(cfg.run_dir or f"runs/screening-{cfg.agents}-{time.strftime('%Y%m%dT%H%M%S')}")
+    if run_dir.is_dir() and any(run_dir.iterdir()):  # a second run's reports would join the first's
+        raise SystemExit(f"{run_dir} is not empty: give a new run directory")
     run_dir.mkdir(parents=True, exist_ok=True)
     from autonmi.assemble import assemble
 
