@@ -465,8 +465,9 @@ pin stays as it is, naming the population's own node. Until that work lands, run
 | the application's | for the screening benchmark: every agent verifies, the model calls are as scripted, the tensors go to the store and back |
 
 The rows' verifier also counts the agents by how they ended (finished, done without a result, failed,
-cancelled) into the run's report and `summary.json`; whether that fails the run is the application's
-checks' call.
+cancelled) into the run's report and `summary.json`. Of these, only an agent done without its result
+fails the run (`every_done_agent_has_its_result`); whether failed or cancelled agents do is the
+application's checks' call.
 
 ### Checking an application: the conformance kit
 
@@ -500,15 +501,20 @@ Each run's directory is then checked: one row per agent with `agent_id` and `fin
 AUTONMI adds set by the application; under the stub, every agent ends `done` and `finished`;
 `simulations` equal to the agent's completed tasks; each population's engine ran exactly its agents'
 tasks, and the rows' task counts equal the kit's own records; two completed tasks run again with the
-same arguments (a task must be safe to run again); Flowgentic's export complete (`flowgentic.telemetry`), its successful calls equal to the rows';
+same arguments (a task must be safe to run again; skipped when no task completed); Flowgentic's
+export complete (`flowgentic.telemetry`), its successful calls equal to the rows';
 no agent in flight at the end; the run's `MiniApp` report complete, with a part per population, and
 workflow-mini-apps' offline verifier agreeing; the report counting the agents by how they ended; the
 application's checks and AUTONMI's; after
 suspensions, nothing left in the store; and each agent's end and result (with the `stable` fields) the
 same in every run. A failure says what was found, which clause of the contract it checks, and who
-fixes it: the application, the framework, or either.
+fixes it: the application, the framework, or either (a missing row or an unfinished agent is
+"either" when the run itself failed). A step that outlasts its time is stopped with every process it
+started, and its output is kept in the run's `kit-output.txt`.
 
-It does not check real models, scale, resuming in another process, a worker that dies, or many nodes.
+It does not check real models, scale, resuming in another process, a worker that dies, or many nodes;
+nor the rows of agents that fail or are cancelled (one row each, `simulations` counting the tasks
+that completed), since under the stub every agent ends done.
 `autonmi.conformance.toy` is a scripted application that conforms; `autonmi.apps.screening.conformance`
 is screening's factory.
 

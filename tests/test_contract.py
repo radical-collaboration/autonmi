@@ -39,7 +39,7 @@ class Halves:
 
     name = "halves"
 
-    def __init__(self, n: int, task_errors: str, suspend: bool) -> None:
+    def __init__(self, n: int, task_errors: str | None, suspend: bool) -> None:
         self.n, self.task_errors, self.suspend = n, task_errors, suspend
         self.knobs: dict = {}
 
@@ -74,7 +74,7 @@ class Halves:
             step=step,
             simulate=task_tool(halve, name="halve", suspend=self.suspend),
             report=lambda agent_id, seen: results.__setitem__(agent_id, seen),
-            task_errors=self.task_errors,
+            **({"task_errors": self.task_errors} if self.task_errors else {}),  # None: the default
         )
 
     def rows(self, pop):
@@ -101,10 +101,12 @@ def _run(tmp_path, definition):
 
 @pytest.mark.parametrize("suspend", [False, True])
 def test_a_failed_simulation_fails_a_scripted_agent_by_default(tmp_path, suspend):
-    result = _run(tmp_path, Halves(4, "raise", suspend))
+    result = _run(tmp_path, Halves(4, None, suspend))
     for r in result.rows:
         assert r["status"] == "failed" and not r["finished"], r
         assert r["error"].startswith("SimulationFailed: the simulation's task failed: ValueError: no half of -1")
+        # the fan-out's barrier: its other two tasks complete before the agent fails
+        assert (r["tasks_ok"], r["tasks_failed"], r["tasks_cancelled"], r["tasks_refused"]) == (2, 1, 0, 0), r
 
 
 @pytest.mark.parametrize("suspend", [False, True])
@@ -113,6 +115,7 @@ def test_an_agent_may_read_a_failed_simulation_as_a_value(tmp_path, suspend):
     for r in result.rows:
         assert r["status"] == "done" and r["finished"], r
         assert r["seen"] == [0.5, ("failed", "c1", "ValueError"), 1.0], r  # in its slot of the fan-out
+        assert (r["tasks_ok"], r["tasks_failed"], r["tasks_cancelled"], r["tasks_refused"]) == (2, 1, 0, 0), r
         assert r["suspensions"] == (1 if suspend else 0)
 
 

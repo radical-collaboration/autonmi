@@ -4,8 +4,11 @@ check of the clause it breaks."""
 from __future__ import annotations
 
 import importlib.util
+import json
+import os
 import subprocess
 import sys
+import time
 
 import pytest
 
@@ -82,6 +85,7 @@ BROKEN = [
     ("unpicklable_state", ("one", "suspended"), "suspended", "every agent ends done and finished", "G1", "application"),
     ("population_stub", ("one", "two"), "two vs one", "each agent's end and result are the same", "A6", "application"),
     ("not_rerunnable", ("one",), "one", "a completed task runs again for the same call", "F5.4", "application"),
+    ("done_without_result", ("one",), "one", "every agent ends done and finished", "G1", "application"),
 ]  # fmt: skip
 
 
@@ -117,3 +121,68 @@ def test_a_run_directory_is_used_once(tmp_path):
     conform("autonmi.conformance.toy:definition", run_dir=tmp_path, agents=4, runs=())
     with pytest.raises(ValueError, match="already holds the kit's runs"):
         conform("autonmi.conformance.toy:definition", run_dir=tmp_path, agents=4, runs=())
+
+
+def test_the_campaigns_own_checks_are_not_the_applications(tmp_path):
+    """every_done_agent_has_its_result is the campaign's check, so its failure is not blamed on the
+    application's checks (A8)."""
+    from autonmi.conformance import conform
+
+    report = conform("broken_toys:done_without_result", run_dir=tmp_path, agents=8, runs=("one",))
+    own = [f for f in report.failures if f.name == "the application's own checks pass"]
+    assert own and "every_sum_is_right" in own[0].detail, report.text()
+    assert "every_done_agent_has_its_result" not in own[0].detail, report.text()
+    theirs = [f for f in report.failures if f.name == "AUTONMI's checks of the run pass"]
+    assert theirs and "every_done_agent_has_its_result" in theirs[0].detail, report.text()
+
+
+def test_an_agent_without_simulations_conforms(tmp_path):
+    """A scripted agent with no simulation tool: the kit checks it, and has no task to run again."""
+    from autonmi.conformance import conform
+
+    report = conform("broken_toys:no_simulations", run_dir=tmp_path, agents=8, runs=("one", "suspended"))
+    assert report.ok, report.text()
+    rerun = [f for f in report.findings if f.name == "a completed task runs again for the same call"]
+    assert rerun and rerun[0].skipped, rerun
+
+
+def test_rows_of_a_run_that_broke_are_not_blamed_on_the_application(tmp_path):
+    """When the run itself failed, missing rows and unfinished agents may be the framework's doing."""
+    from autonmi.conformance._checks import RunResult, check_run, compare
+
+    kit = tmp_path / "conformance"
+    kit.mkdir()
+    (kit / "run.json").write_text(json.dumps({"exit": 1, "error": "Traceback\nRuntimeError: the engine died\n"}))
+    broke = check_run(tmp_path, "two", ["a0", "a1"], 1)
+    rows = next(f for f in broke.findings if f.name == "one row per agent, in its population's file")
+    assert not rows.ok and rows.fix == "either", rows
+    base = RunResult("one", {"a0": {"status": "done"}, "a1": {"status": "done"}}, [])
+    assert compare(base, broke, ()).fix == "either"
+
+
+def test_a_step_past_its_time_is_stopped_with_its_children(tmp_path):
+    """The kit stops a step's whole process group, and keeps what it wrote, stderr too."""
+    from autonmi.conformance import _output_of
+
+    pid_file = tmp_path / "child.pid"
+    code = (
+        "import subprocess, sys, time\n"
+        "p = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\n"
+        f"open({str(pid_file)!r}, 'w').write(str(p.pid))\n"
+        "print('started', flush=True)\n"
+        "print('an error', file=sys.stderr, flush=True)\n"
+        "time.sleep(60)\n"
+    )
+    t0 = time.time()
+    out = _output_of([sys.executable, "-c", code], dict(os.environ), tmp_path, 3, grace_s=2)
+    assert time.time() - t0 < 30
+    assert out.startswith("killed after 3 s") and "started" in out and "an error" in out, out
+    child = int(pid_file.read_text())
+    for _ in range(50):
+        try:
+            os.kill(child, 0)
+        except ProcessLookupError:
+            break
+        time.sleep(0.1)
+    else:
+        pytest.fail(f"the step's child {child} is still running")

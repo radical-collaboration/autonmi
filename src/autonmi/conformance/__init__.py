@@ -37,8 +37,11 @@ nothing left in the store); and each agent's end and result the same in every ru
 fields too).
 
 It does not check real models, scale, resuming in another process, a worker that dies, or many
-nodes. Each failure names the clause of the contract it checks and who fixes it: the application,
-the framework, or either.
+nodes; nor the rows of agents that fail or are cancelled (A7, R1, R2 hold whatever an agent's end),
+since under the stub every agent ends done. Each failure names the clause of the contract it checks
+and who fixes it: the application, the framework, or either (a missing row or an unfinished agent is
+"either" when the run itself failed). A step that outlasts its time is stopped with every process it
+started.
 """
 
 from __future__ import annotations
@@ -46,6 +49,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
+import signal
 import subprocess
 import sys
 import time
@@ -242,15 +246,43 @@ def _step(args: list[str], env: dict, cwd: Path, timeout_s: float, dragon: bool 
     else:
         cmd = [sys.executable, "-m", "autonmi.conformance._run", *args]
     cwd.mkdir(parents=True, exist_ok=True)
-    try:
-        proc = subprocess.run(cmd, env=env, cwd=cwd, capture_output=True, text=True, timeout=timeout_s, check=False)
-        output = proc.stdout + proc.stderr
-    except subprocess.TimeoutExpired as exc:
-        output = f"killed after {timeout_s:.0f} s\n" + (exc.stdout or b"").decode(errors="replace")[-3000:]
+    output = _output_of(cmd, env, cwd, timeout_s)
     run_dir = Path(args[args.index("--run-dir") + 1])
     run_dir.mkdir(parents=True, exist_ok=True)
     (run_dir / "kit-output.txt").write_text(output)
     return output
+
+
+def _output_of(cmd: list[str], env: dict, cwd: Path, timeout_s: float, grace_s: float = 10.0) -> str:
+    """`cmd`'s output, stdout then stderr. It runs in a session of its own; past `timeout_s` its whole
+    process group is stopped (SIGTERM, then SIGKILL after `grace_s`), so that no process it started
+    keeps running or holds its output open, and what it wrote until then is kept."""
+    proc = subprocess.Popen(
+        cmd, env=env, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True
+    )
+    try:
+        out, err = proc.communicate(timeout=timeout_s)
+        return _text(out) + _text(err)
+    except subprocess.TimeoutExpired:
+        pass
+    out = err = b""
+    for sig, wait_s in ((signal.SIGTERM, grace_s), (signal.SIGKILL, grace_s)):
+        try:
+            os.killpg(proc.pid, sig)
+        except ProcessLookupError:
+            pass
+        try:
+            out, err = proc.communicate(timeout=wait_s)
+            break
+        except subprocess.TimeoutExpired as exc:  # what it wrote so far
+            out, err = exc.stdout or b"", exc.stderr or b""
+    proc.kill()  # a process that left the group may still hold the pipes: stop reading them
+    proc.wait()
+    return f"killed after {timeout_s:.0f} s\n" + _text(out)[-3000:] + _text(err)[-3000:]
+
+
+def _text(data) -> str:
+    return data.decode(errors="replace") if isinstance(data, bytes) else (data or "")
 
 
 def _shape(script: Path) -> Finding:
