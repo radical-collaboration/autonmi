@@ -16,7 +16,7 @@ The demo and the framework need different Flowgentic releases, so each has its o
 ## Lint
 
 - The rules, and the reason for each, are `[tool.ruff.lint]` in `pyproject.toml`.
-- The ratchet: `per-file-ignores` lists each file's findings from when the rules came in. When you clean a file, delete the codes it no longer needs. New code, and every file not listed, passes every rule: fix a finding rather than list it.
+- The ratchet: `per-file-ignores` lists each file's findings from when the rules came in. A listed code silences that rule in the whole file, new lines too, and ruff does not report a code a file no longer needs. So: new code passes every rule, fix a finding rather than list it, and when you clean a file, delete the codes it no longer needs.
 - A finding the code must keep is silenced on its line, with its reason: `# noqa: BLE001 - a probe must not stop the sampler`.
 - `pyright` checks the framework in its environment, in basic mode (`[tool.pyright]`). CI reports its errors without failing; a change adds none.
 

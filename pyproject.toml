@@ -85,7 +85,7 @@ select = [
     "RUF",  # ruff's own, among them noqa codes that suppress nothing (RUF100)
     "N",  # PEP 8's names
     "ASYNC",  # blocking calls in async functions, which stall every agent on the event loop
-    "BLE",  # a broad except: each one gives its reason in its noqa, as the code already does
+    "BLE",  # a broad except: each one gives its reason in its noqa
     "S110",  # try/except/pass, which drops an error unseen
     "T10",  # a debugger call left behind
     "ERA",  # commented-out code
