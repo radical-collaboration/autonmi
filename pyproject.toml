@@ -28,7 +28,7 @@ demo = [
     "langgraph-prebuilt>=1.1,<1.2",
     "langchain-core>=1.7,<1.8",
     "langchain-openai>=1.7,<1.8",
-    "flowgentic[langgraph,rhapsody,mcp]>=0.5.1",
+    "flowgentic[langgraph,rhapsody,mcp]>=0.5.1,<0.6",  # 0.6.0 changes the fleet API the demo uses
 ]
 # AUTONMI's framework (src/autonmi). It needs Flowgentic 0.6.0 (tagged v0.6.0, not on PyPI), AsyncFlow
 # with its joinable shutdown (radical.asyncflow#139: on main), wfMiniAPI's MiniApp for runs of many

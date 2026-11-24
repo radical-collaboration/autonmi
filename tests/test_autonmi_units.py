@@ -391,7 +391,7 @@ class _Reports:
 
 def _reports(tmp_path, nudge: bool):
     from autonmi.population import PopulationConfig, run_population
-    from rascal.store import forget_store, open_store
+    from autonmi.store import forget_store, open_store
 
     app = _Reports(nudge)
     spec = f"memory:nudge-{nudge}"
@@ -487,7 +487,7 @@ class _Doubles(_Reports):
 
 def _doubles(tmp_path, max_model_calls: int):
     from autonmi.population import PopulationConfig, run_population
-    from rascal.store import forget_store, open_store
+    from autonmi.store import forget_store, open_store
 
     app = _Doubles(max_model_calls)
     spec = f"memory:doubles-{max_model_calls}"

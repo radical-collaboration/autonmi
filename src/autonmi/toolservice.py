@@ -23,9 +23,6 @@ import time
 import traceback
 from array import array
 
-from flowgentic.tools.mcp import SupervisedMcpPool
-from flowgentic.tools.service import serve
-
 
 def percentiles(values, ps=(50, 90, 99), digits: int = 4) -> dict | None:
     xs = sorted(values)
@@ -52,6 +49,10 @@ def service_main(cfg: dict, req_q, reply_qs: list, ctrl_q) -> None:
 
 
 async def _serve(cfg: dict, req_q, reply_qs: list, ctrl_q) -> None:
+    # here, not at the top: an MCP server's process imports this module for its port helpers alone
+    from flowgentic.tools.mcp import SupervisedMcpPool
+    from flowgentic.tools.service import serve
+
     times = array("d")  # per call: received, called, answered, ok (1 or 0)
     marks: dict = {}
 

@@ -183,7 +183,7 @@ uv pip install --python .venv/bin/python -r requirements-ci.txt -e '.[test,demo]
 ```
 
 Flowgentic is pinned to its 0.5.1 release (the tag's commit), in `requirements-ci.txt`. In a cluster's
-environment (`RASCAL_VENV`), add it alone: rascal's own requirements bring what it needs.
+environment (`RASCAL_VENV`), add it alone: the demo's own requirements (`.[demo]`) bring what it needs.
 0.5.1 keys tool calls and names RHAPSODY tasks differently from 0.5.0, so change a cluster's
 environment between campaigns, not during one.
 

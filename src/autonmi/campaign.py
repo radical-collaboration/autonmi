@@ -136,8 +136,8 @@ class Campaign:
             self.runtime = DragonRuntime(managers=config.store_managers, manager_gib=config.store_manager_gib)
         else:
             self.runtime = LocalRuntime()
-        # the framework's store (`autonmi.store`, which the demo shares): in memory locally; under
-        # Dragon, RaDEX, started by start_services()
+        # the framework's store (`autonmi.store`): in memory locally; under Dragon, RaDEX, started
+        # by start_services()
         self._store_spec = f"memory:{uuid.uuid4().hex}"
         from autonmi.store import open_store
 
