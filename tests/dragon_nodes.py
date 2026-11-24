@@ -54,7 +54,7 @@ async def main(mode: str, report: Path, args: list[str]) -> dict:
     backend = await DragonNativeExecutionBackend(workers_per_node=0, **options)
     flow = await WorkflowEngine.create(backend=backend)
     config = CampaignConfig(
-        run_dir=str(report.parent / f"run-nodes-{mode}"),
+        run_dir=str(report.with_suffix(".run")),  # a run directory of its own, beside the report
         runtime="dragon",
         populations=populations,
         telemetry=None,
