@@ -18,16 +18,16 @@ import urllib.request
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from rascal.config import Benchmark, HostConfig, ModelConfig
-from rascal.host.agent_host import host_main
-from rascal.launch import characterize as ch
-from rascal.launch.runtime import DragonRuntime, LocalRuntime
-from rascal.launch.verify import rank, read_reports, verify
-from rascal.store import open_store
-from rascal.telemetry import CATEGORY, STATE_NAMES, percentiles
-from rascal.telemetry.vllm import VllmSampler, kv_capacity
-from rascal.toolservice.mcp_server import cpu_s, start_servers, stop_servers
-from rascal.toolservice.service import pack, service_main
+from autonmi.demo.config import Benchmark, HostConfig, ModelConfig
+from autonmi.demo.host.agent_host import host_main
+from autonmi.demo.launch import characterize as ch
+from autonmi.demo.launch.runtime import DragonRuntime, LocalRuntime
+from autonmi.demo.launch.verify import rank, read_reports, verify
+from autonmi.demo.store import open_store
+from autonmi.demo.telemetry import CATEGORY, STATE_NAMES, percentiles
+from autonmi.demo.telemetry.vllm import VllmSampler, kv_capacity
+from autonmi.demo.toolservice.mcp_server import cpu_s, start_servers, stop_servers
+from autonmi.demo.toolservice.service import pack, service_main
 
 
 @dataclass
@@ -60,7 +60,7 @@ class LaunchConfig:
     replica_rate: float | None = None  # model calls/s one replica serves (G2), for the model's lower bound
     vllm_interval_s: float = 2.0  # how often the model servers' counters are read
     step_s: float = 5.0  # bins of the time series in the summary
-    keep_conversations: int = 0  # agents 0..k-1 write their conversations to raw/ (for `rascal.launch.rate`)
+    keep_conversations: int = 0  # agents 0..k-1 write their conversations to raw/ (for `autonmi.demo.launch.rate`)
 
 
 class ComponentFailed(RuntimeError):
@@ -269,7 +269,8 @@ def versions() -> dict:
         out["radex_path"] = os.path.dirname(radex.__file__)
     except ImportError:
         pass
-    out["rascal_commit"] = os.environ.get("RASCAL_COMMIT")
+    out["autonmi_commit"] = os.environ.get("AUTONMI_COMMIT")
+    out["rascal_commit"] = out["autonmi_commit"]  # the old key, for readers of earlier runs
     return out
 
 
@@ -466,9 +467,9 @@ def lookup_record(raw_dir: Path, services: int, t_go: float, step: float) -> dic
 
 
 def load_calls(raw_dir: Path, processes: int) -> dict:
-    """Every model call's record (`rascal.fleet.CALL_FIELDS`, and `THINK_FIELDS` with the reasoning
+    """Every model call's record (`autonmi.demo.fleet.CALL_FIELDS`, and `THINK_FIELDS` with the reasoning
     knob), over the agent processes."""
-    from rascal.fleet import CALL_FIELDS, THINK_FIELDS
+    from autonmi.demo.fleet import CALL_FIELDS, THINK_FIELDS
 
     calls: dict[str, list] = {f: [] for f in CALL_FIELDS}
     for i in range(processes):
@@ -637,7 +638,7 @@ def summarize(cfg, runtime, timeline, t_go, t_done, hosts, service, verification
     lookups_again = sum(max(0, r["lookups"] - bench.lookup_calls) for r in rows)
     if lookups_again:
         deviations["lookup_asked_again"] = lookups_again  # after a failed lookup, or by the model's choice
-    from rascal.fleet import outage_percentiles
+    from autonmi.demo.fleet import outage_percentiles
 
     calls = load_calls(Path(cfg.run_dir) / "raw", cfg.processes)
     waits, services = calls["wait"], calls["service"]

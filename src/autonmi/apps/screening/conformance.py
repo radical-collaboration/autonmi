@@ -11,7 +11,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from autonmi.apps.screening import Screening
-from rascal.config import Benchmark
+from autonmi.demo.config import Benchmark
 
 
 def definition(agents: int, run_dir: Path, lookup_calls: int = 0) -> Screening:

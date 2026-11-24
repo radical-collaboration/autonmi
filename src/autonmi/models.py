@@ -3,7 +3,7 @@
 The demo's model job (`jobs/model.sh`) starts one `vllm serve` per GPU and writes, once every server
 answers, `endpoints` (one base URL per server, without `/v1`) and `api-key`. A campaign waits for
 them (`wait_for_servers`), and each population's fleet gets one Flowgentic `HTTPTransport` per server
-(`model_transports`) with the demo's settings (`rascal.fleet.openai_model`): temperature 0,
+(`model_transports`) with the demo's settings (`autonmi.demo.fleet.openai_model`): temperature 0,
 `max_tokens` 512, a 600 s timeout, and the model's thinking off as chat-template arguments of every
 call. It waits out a server that went away, as the demo's fleet does (`model_recovery`). The settings
 travel as a plain dict, so they cross into a population's process; the key stays in its file, since
@@ -119,7 +119,7 @@ def model_transports(model: dict) -> list:
 
 class ServerRecovery:
     """The check behind Flowgentic's `Recovery` for a model job's servers, as the demo's fleet has it
-    (`rascal.fleet.Recovery`).
+    (`autonmi.demo.fleet.Recovery`).
 
     Flowgentic waits out a replica whose calls failed with a transient error (a refused connection, a
     timeout, a 5xx, a 401 after a new key), for at most the fleet's `outage_s`, calling `check` every

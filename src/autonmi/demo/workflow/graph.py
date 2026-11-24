@@ -36,8 +36,8 @@ from langchain_core.runnables import RunnableConfig
 from langgraph.graph import END, START, MessagesState, StateGraph
 from langgraph.prebuilt import ToolNode
 
-from rascal.config import Benchmark
-from rascal.workflow import physics
+from autonmi.demo.config import Benchmark
+from autonmi.demo.workflow import physics
 
 DECIDES_AFTER = ("lookup_reference", "analyze")
 NOTE = "note"

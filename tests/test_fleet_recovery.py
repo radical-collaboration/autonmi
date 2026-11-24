@@ -14,9 +14,9 @@ from flowgentic.fleet import Fleet as FlowgenticFleet
 from flowgentic.fleet import Recovery as FlowgenticRecovery
 from langchain_core.messages import AIMessage, HumanMessage
 
-from rascal.config import ModelConfig
-from rascal.fleet import Fleet, Recovery, make_fleet
-from rascal.telemetry import HOST, AgentStates
+from autonmi.demo.config import ModelConfig
+from autonmi.demo.fleet import Fleet, Recovery, make_fleet
+from autonmi.demo.telemetry import HOST, AgentStates
 
 
 class APIConnectionError(Exception):
@@ -134,8 +134,8 @@ def test_the_summary_reads_each_calls_recovery_from_the_hosts_records(tmp_path):
     over the calls that met an outage; the summary also says which Flowgentic counted the waits."""
     from importlib import metadata
 
-    from rascal.fleet import CALL_FIELDS, outage_percentiles
-    from rascal.launch.campaign import load_calls, versions
+    from autonmi.demo.fleet import CALL_FIELDS, outage_percentiles
+    from autonmi.demo.launch.campaign import load_calls, versions
 
     n = 6
     rec = {f: [0.0] * n for f in CALL_FIELDS}
@@ -331,7 +331,7 @@ def serve(key: str, port: int = 0) -> ThreadingHTTPServer:
 
 @pytest.mark.live
 def test_the_launcher_waits_past_a_stale_endpoints_file(tmp_path):
-    from rascal.launch.campaign import LaunchConfig, wait_models
+    from autonmi.demo.launch.campaign import LaunchConfig, wait_models
 
     dead = serve("k1")
     stale = f"http://127.0.0.1:{dead.server_port}"

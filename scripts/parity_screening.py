@@ -1,4 +1,4 @@
-"""Per-agent parity between a campaign of the demo (`rascal-launch`) and the AUTONMI screening mini-app.
+"""Per-agent parity between a campaign of the demo (`autonmi-launch`) and the AUTONMI screening mini-app.
 
     python scripts/parity_screening.py DEMO_RUN_DIR FRAMEWORK_RUN_DIR
     python scripts/parity_screening.py FRAMEWORK_RUN_DIR FRAMEWORK_RUN_DIR   # two runs of the mini-app

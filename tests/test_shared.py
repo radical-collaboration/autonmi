@@ -7,12 +7,12 @@ import importlib
 import pytest
 
 SHARED = {
-    "rascal.launch.runtime": ("autonmi.runtime", ("DragonRuntime", "LocalRuntime")),
-    "rascal.store": ("autonmi.store", ("open_store", "forget_store", "MemoryStore")),
-    "rascal.toolservice.service": ("autonmi.toolservice", ("service_main", "pack")),
-    "rascal.toolservice.mcp_server": ("autonmi.toolservice", ("free_ports", "wait_port", "stop_servers")),
-    "rascal.telemetry.vllm": ("autonmi.vllm", ("VllmSampler", "fetch", "parse")),
-    "rascal.telemetry": ("autonmi.toolservice", ("percentiles",)),
+    "autonmi.demo.launch.runtime": ("autonmi.runtime", ("DragonRuntime", "LocalRuntime")),
+    "autonmi.demo.store": ("autonmi.store", ("open_store", "forget_store", "MemoryStore")),
+    "autonmi.demo.toolservice.service": ("autonmi.toolservice", ("service_main", "pack")),
+    "autonmi.demo.toolservice.mcp_server": ("autonmi.toolservice", ("free_ports", "wait_port", "stop_servers")),
+    "autonmi.demo.telemetry.vllm": ("autonmi.vllm", ("VllmSampler", "fetch", "parse")),
+    "autonmi.demo.telemetry": ("autonmi.toolservice", ("percentiles",)),
 }
 
 
@@ -31,8 +31,8 @@ def test_the_demo_s_names_are_the_framework_s_objects(old):
 def test_one_store_registry():
     from autonmi.store import forget_store, open_store
 
-    rascal_store = pytest.importorskip("rascal.store")
+    demo_store = pytest.importorskip("autonmi.demo.store")
     try:
-        assert rascal_store.open_store("memory:shared-test") is open_store("memory:shared-test")
+        assert demo_store.open_store("memory:shared-test") is open_store("memory:shared-test")
     finally:
         forget_store("memory:shared-test")

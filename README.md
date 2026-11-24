@@ -1,8 +1,11 @@
 # AUTONMI
 
 AUTONMI runs agents at HPC scale on RHAPSODY (task execution), RaDEX (in-memory data on Dragon's
-distributed dictionary) and Dragon. Its first code, the `rascal` package, runs LangGraph agents and
-keeps its name until the repository's rename; the framework grows beside it (`src/autonmi`, below).
+distributed dictionary) and Dragon. Its first code, the demo (`autonmi.demo`, in `src/autonmi/demo`;
+the `rascal` package until 25 Nov 2026), runs LangGraph agents; the framework grows beside it
+(`src/autonmi`, below). The old names still work for now, with a warning: `import rascal`,
+`rascal-launch`, `jobs/rascal_launch.py`, and the `RASCAL_*` variables, read when the `AUTONMI_*` ones
+are unset.
 This repository holds its benchmark: an
 application-independent, parameterized workload of agent workflows, not a mini-app. Each agent has
 a local model, tools (simulations and MCP) and memory, and a run reports how many agents are
@@ -36,7 +39,7 @@ agent finishes, its report lies within 5 % of its candidate's best, and it ran 1
 
 ## The knobs
 
-The workflow above is one setting of the benchmark's parameters (`rascal.config.Benchmark`), and
+The workflow above is one setting of the benchmark's parameters (`autonmi.demo.config.Benchmark`), and
 every run records the parameters it used:
 
 | Parameter | Flag | Default |
@@ -57,7 +60,7 @@ every run records the parameters it used:
 The candidates' domain is only vocabulary. The code still uses a materials one: candidates are
 named `mat-000123`, the two parameters are a synthesis temperature and a dopant fraction, and the
 reference data is a related compound's. Those words appear in the prompt, the tools' arguments and
-the scoring function (`rascal.workflow.physics`); the knobs, not the domain, set the workload.
+the scoring function (`autonmi.demo.workflow.physics`); the knobs, not the domain, set the workload.
 
 ### The reasoning knob
 
@@ -83,18 +86,18 @@ candidate's best, after 1 to `--max-sims` simulations), and the summary says so
 (`verification.simulations_known_in_advance`). With the gain on the budget asked for, every agent's
 decision calls have the same budget, so the scoring function knows each agent's simulations in
 advance. The model servers need a reasoning
-parser: set `RASCAL_REASONING=qwen3` when submitting the model job. The knob does not depend on
+parser: set `AUTONMI_REASONING=qwen3` when submitting the model job. The knob does not depend on
 Qwen3: the model's settings are configuration, Qwen3-8B's by default. The model job takes
-`RASCAL_MODEL_NAME`, `RASCAL_TOOL_PARSER`, `RASCAL_REASONING` and the strings that start and end the
-thinking (`RASCAL_REASONING_START`, `RASCAL_REASONING_END`; see `jobs/local.env.example`), and
-`rascal-launch` takes the thinking switch (`--thinking-off`, `--thinking-on`, as chat-template
+`AUTONMI_MODEL_NAME`, `AUTONMI_TOOL_PARSER`, `AUTONMI_REASONING` and the strings that start and end the
+thinking (`AUTONMI_REASONING_START`, `AUTONMI_REASONING_END`; see `jobs/local.env.example`), and
+`autonmi-launch` takes the thinking switch (`--thinking-off`, `--thinking-on`, as chat-template
 arguments in JSON) and `--model-name`. A budget of 0 with thinking on does not stop the thinking in
 vLLM 0.19.1, so calls without a budget keep thinking off.
 
-NVIDIA Nemotron 3 Nano 30B-A3B (FP8) runs with `RASCAL_MODEL_NAME=Nemotron-3-Nano
-RASCAL_TOOL_PARSER=qwen3_coder RASCAL_REASONING=nemotron_v3` and the same thinking switch, with
+NVIDIA Nemotron 3 Nano 30B-A3B (FP8) runs with `AUTONMI_MODEL_NAME=Nemotron-3-Nano
+AUTONMI_TOOL_PARSER=qwen3_coder AUTONMI_REASONING=nemotron_v3` and the same thinking switch, with
 vLLM's built-in parsers. Where FlashInfer cannot build its attention kernels for the FP8 KV cache,
-add `RASCAL_VLLM_ARGS="--attention-backend TRITON_ATTN"`. With thinking off it runs the workflow
+add `AUTONMI_VLLM_ARGS="--attention-backend TRITON_ATTN"`. With thinking off it runs the workflow
 and verifies, but vLLM caches a Mamba hybrid's prefixes only in whole blocks of several thousand
 tokens, so the workflow's contexts get no prefix-cache hits. With a budget it does not take vLLM's
 forced end of thinking: it keeps reasoning in its answer, and some decision calls lose their tool
@@ -136,7 +139,7 @@ With either knob on, the check `decision_calls_give_tool_calls` fails when a dec
 without a tool call, or a reply at a decision point before its N-th note does: either way the agent
 stops there, before its next simulation or its report. The summary records prompt and completion tokens per call, and the notes per decision point.
 
-A model larger than one GPU runs with tensor parallelism: `RASCAL_TP=k jobs/submit model ...`
+A model larger than one GPU runs with tensor parallelism: `AUTONMI_TP=k jobs/submit model ...`
 starts one vLLM server per k GPUs of the job (`--tensor-parallel-size k`), and the fleet sees one
 replica per group, with its admission caps.
 
@@ -145,7 +148,7 @@ and needs two settings in `jobs/local.env`:
 
 ```bash
 export NCCL_P2P_DISABLE=1                        # else NCCL hangs at start-up; with it, NCCL goes through host memory
-RASCAL_VLLM_ARGS="--disable-custom-all-reduce"   # else vLLM's own all-reduce hangs after a few minutes of serving
+AUTONMI_VLLM_ARGS="--disable-custom-all-reduce"   # else vLLM's own all-reduce hangs after a few minutes of serving
 ```
 
 The first must be exported: the job scripts read `jobs/local.env` but pass on only what is
@@ -156,13 +159,13 @@ minutes, then its engine times out waiting for its workers (`shm_broadcast` `Tim
 
 | Package | What |
 |---|---|
-| `rascal.workflow` | the candidates and their seeded scoring function, the four tools, the agent graph, the prompt, the stub model |
-| `rascal.fleet` | the model fleet: a `ChatOpenAI` per vLLM replica behind Flowgentic's fleet client (stable routing by thread id, admission per replica in tokens of live context and in requests, shared by the agent processes), with the characterization's per-call records |
-| `rascal.host` | an agent process on Flowgentic's agent host (agents in batches, the collector defaults, suspend and resume), with its own RHAPSODY session for simulations as Flowgentic task tools |
-| `rascal.store` | RaDEX (Flowgentic's client, timed) or an in-process dictionary; Flowgentic's LangGraph checkpointer keeps the agents' state in it |
-| `rascal.toolservice` | the tool service processes (Flowgentic's tool service and supervised MCP pool, fed over queues), the reference-data MCP servers, and a benchmark of the two |
-| `rascal.telemetry` | agents in each state over time (working, waiting, making a model request), loop lag, collector pauses, CPU and memory; the model servers' own counters |
-| `rascal.launch` | `rascal-launch`: starts the store, the MCP servers and the tool services, checks the model fleet, starts the agent processes, runs the campaign, verifies, ranks, writes `summary.json`, tears down |
+| `autonmi.demo.workflow` | the candidates and their seeded scoring function, the four tools, the agent graph, the prompt, the stub model |
+| `autonmi.demo.fleet` | the model fleet: a `ChatOpenAI` per vLLM replica behind Flowgentic's fleet client (stable routing by thread id, admission per replica in tokens of live context and in requests, shared by the agent processes), with the characterization's per-call records |
+| `autonmi.demo.host` | an agent process on Flowgentic's agent host (agents in batches, the collector defaults, suspend and resume), with its own RHAPSODY session for simulations as Flowgentic task tools |
+| `autonmi.demo.store` | RaDEX (Flowgentic's client, timed) or an in-process dictionary; Flowgentic's LangGraph checkpointer keeps the agents' state in it |
+| `autonmi.demo.toolservice` | the tool service processes (Flowgentic's tool service and supervised MCP pool, fed over queues), the reference-data MCP servers, and a benchmark of the two |
+| `autonmi.demo.telemetry` | agents in each state over time (working, waiting, making a model request), loop lag, collector pauses, CPU and memory; the model servers' own counters |
+| `autonmi.demo.launch` | `autonmi-launch`: starts the store, the MCP servers and the tool services, checks the model fleet, starts the agent processes, runs the campaign, verifies, ranks, writes `summary.json`, tears down |
 
 The agent host, the tools' placement, the checkpointer, the tool service and the fleet's client are
 [Flowgentic](https://github.com/stride-research/flowgentic)'s; this repository holds the benchmark,
@@ -179,16 +182,16 @@ Locally, with the stub model and no Dragon (the same code paths, with threads an
 uv venv --python 3.12 .venv
 uv pip install --python .venv/bin/python -r requirements-ci.txt -e '.[test,demo]'
 .venv/bin/pytest -q
-.venv/bin/rascal-launch --runtime local --agents 200 --sim-median 0.05 --no-burn
+.venv/bin/autonmi-launch --runtime local --agents 200 --sim-median 0.05 --no-burn
 ```
 
 Flowgentic is pinned to its 0.5.1 release (the tag's commit), in `requirements-ci.txt`. In a cluster's
-environment (`RASCAL_VENV`), add it alone: the demo's own requirements (`.[demo]`) bring what it needs.
+environment (`AUTONMI_VENV`), add it alone: the demo's own requirements (`.[demo]`) bring what it needs.
 0.5.1 keys tool calls and names RHAPSODY tasks differently from 0.5.0, so change a cluster's
 environment between campaigns, not during one.
 
 ```bash
-uv pip install --python "$RASCAL_VENV/bin/python" --no-deps \
+uv pip install --python "$AUTONMI_VENV/bin/python" --no-deps \
     "flowgentic @ git+https://github.com/stride-research/flowgentic@f9e82b8e52d964a0327875e7e2ff99da45d3efb7"
 ```
 
@@ -250,9 +253,9 @@ Every `summary.json` has a `characterization` section:
 How many GPUs a setting needs depends on what one GPU sustains for its calls: their context
 lengths, reply lengths and thinking. Two tools measure that and size a run from it:
 
-- `rascal-launch --keep-conversations k` writes the conversations of agents 0 to k-1 to the run's
+- `autonmi-launch --keep-conversations k` writes the conversations of agents 0 to k-1 to the run's
   `raw/` directory.
-- `python -m rascal.launch.rate --run RUN --endpoints-file FLEET/endpoints --api-key-file
+- `python -m autonmi.demo.launch.rate --run RUN --endpoints-file FLEET/endpoints --api-key-file
   FLEET/api-key --ns 64,128 --modes cached,evicted --think-budgets 0,256` replays them against one
   model server at N requests in flight, with the run's tools and a thinking budget on the decision
   calls, and reports calls/s and generated tokens/s over a steady-state window, with tokens per
@@ -260,7 +263,7 @@ lengths, reply lengths and thinking. Two tools measure that and size a run from 
   call by call, so the N agents' contexts can stay in the prefix cache; `evicted` takes many
   conversations in first-come first-served order, so every call recomputes its context, as in a
   campaign where thousands of agents wait.
-- `python -m rascal.launch.size sizing.json` gives, for A agents and target times, the GPUs
+- `python -m autonmi.demo.launch.size sizing.json` gives, for A agents and target times, the GPUs
   (model calls over T times a replica's rate, times its GPUs) and the cores (simulation
   core-seconds over T), from settings measured by campaigns and rates measured by the probe or by
   campaigns. A new machine's rates drop in as new entries.
@@ -277,7 +280,7 @@ processes, and from those, over MCP, to the reference-data server processes:
 - the summary's `toolservice.lookups` records when the first lookup was asked and the last answered,
   each lookup's time at its service, the peak rate, and lookups asked and answered over time.
 
-What they get through, from `python -m rascal.toolservice.bench` (`jobs/submit bench`), which hands
+What they get through, from `python -m autonmi.demo.toolservice.bench` (`jobs/submit bench`), which hands
 a burst of lookups to the services at once, on AMD EPYC 9745 (Zen 5c) cores: 20,000 in a 48-CPU job
 on an otherwise idle node, and 100,000 in a 104-CPU job beside 80 processes that spin a CPU each, as
 a 100K run's simulation workers do:
@@ -320,14 +323,14 @@ CI runs everything but the Dragon test.
 
 ## The framework (experimental)
 
-`src/autonmi/` grows the framework beside `rascal`, which runs the demo. A mini-app is an AsyncFlow
+`src/autonmi/` grows the framework beside the demo (`autonmi.demo`). A mini-app is an AsyncFlow
 application: its script owns the engine, its telemetry and workflow-mini-apps' `MiniApp`. AUTONMI adds
 populations of agents to its graph, each population with an AsyncFlow engine of its own, so every
 simulation is an AsyncFlow task. An application gives an agent definition: a tool-calling agent run by
 Flowgentic's loop, or a scripted agent whose code chooses each step.
 
-- `autonmi.apps.screening`: this benchmark's workload, imported from `rascal`, on Flowgentic's loop.
-  With the stub model its per-agent results equal `rascal-launch`'s (`scripts/parity_screening.py`).
+- `autonmi.apps.screening`: this benchmark's workload, imported from the demo, on Flowgentic's loop.
+  With the stub model its per-agent results equal `autonmi-launch`'s (`scripts/parity_screening.py`).
 - Scripted agents (`autonmi.scripted`): the application's code chooses each step, and the model is one
   of its services. A step may be a coroutine that calls the model through the fleet (`ask`), and a
   `SimulateAll` submits several simulations at once and waits for all of them: a fan-out with a
@@ -378,7 +381,7 @@ Flowgentic's loop, or a scripted agent whose code chooses each step.
 
 The services and the store are the framework's, and the demo uses them too: the runtimes
 (`autonmi.runtime`), the store (`autonmi.store`), the tool service and the MCP server processes'
-helpers (`autonmi.toolservice`), and the model servers' sampler (`autonmi.vllm`); `rascal`'s old
+helpers (`autonmi.toolservice`), and the model servers' sampler (`autonmi.vllm`); the demo's own
 modules re-export them. Under Dragon the store is
 `CampaignConfig.store_managers` RaDEX managers of `store_manager_gib` each (4 of 2 GiB by default).
 On one node, run the mini-app with `dragon -s`:
@@ -389,7 +392,7 @@ python -m dragon -s examples/screening/miniapp.py --runtime dragon --populations
 ```
 
 **Across nodes,** under one Dragon runtime that spans the job's nodes (`dragon` with the cluster's
-transport and network, as the demo's `RASCAL_DRAGON_ARGS`), the campaign uses every node:
+transport and network, as the demo's `AUTONMI_DRAGON_ARGS`), the campaign uses every node:
 
 - the populations go to the nodes in contiguous blocks (`autonmi.runtime.assign_hosts`): with 6 on 3
   nodes, 2 per node. Each one's process runs on its node, and its engine's native backend keeps its

@@ -1,6 +1,6 @@
 """The synthetic reference-data MCP server: one tool, `lookup_reference`, over Streamable HTTP.
 
-    python -m rascal.toolservice.mcp_server --port 21234 --bench '<Benchmark as JSON>'
+    python -m autonmi.demo.toolservice.mcp_server --port 21234 --bench '<Benchmark as JSON>'
 
 `start_servers(n, bench, log_dir)` starts `n` such processes on ports of their own, for the tool
 services' pools to spread their clients over (MTU-120). On one core of an AMD EPYC 9745 (Zen 5c),
@@ -10,7 +10,7 @@ MCP clients spend about three times as much per lookup; a 100K-agent run asks fo
 Stateless HTTP with JSON responses, so any client in a pool can send any call. Served by uvicorn
 with a 600 s keep-alive: at uvicorn's 5 s default the server can close an idle connection just as
 a client reuses it (MTU-80). Each call waits a latency drawn from the material, 5-50 ms by default,
-as a database or web API would, and returns the reference data of `rascal.workflow.physics.lookup`.
+as a database or web API would, and returns the reference data of `autonmi.demo.workflow.physics.lookup`.
 """
 
 from __future__ import annotations
@@ -26,12 +26,12 @@ from pathlib import Path
 from mcp.server.mcpserver import MCPServer
 
 from autonmi.toolservice import cpu_s, free_ports, stop_servers, wait_port  # noqa: F401 - cpu_s for the demo's callers
-from rascal.config import Benchmark
-from rascal.workflow import physics
+from autonmi.demo.config import Benchmark
+from autonmi.demo.workflow import physics
 
 
 def make_server(bench: Benchmark) -> MCPServer:
-    server = MCPServer("rascal-reference-data", log_level="WARNING")
+    server = MCPServer("autonmi-reference-data", log_level="WARNING")
 
     @server.tool()
     async def lookup_reference(material: str) -> dict:
@@ -63,7 +63,7 @@ def start_servers(
             with open(log_dir / f"mcp-server-{i}.log", "w") as log:
                 procs.append(
                     subprocess.Popen(
-                        [sys.executable, "-m", "rascal.toolservice.mcp_server", "--port", str(port),
+                        [sys.executable, "-m", "autonmi.demo.toolservice.mcp_server", "--port", str(port),
                          "--bench", json.dumps(bench.asdict())],
                         stdout=log, stderr=subprocess.STDOUT,
                     )

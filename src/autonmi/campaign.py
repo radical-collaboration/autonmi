@@ -561,7 +561,7 @@ class _Unwound:
 
 class _Control:
     """Reads the control queue the tool services report on: `(kind, ...)` messages (the demo's
-    `rascal.launch.campaign.Control`, kept here so that the framework does not import the demo's
+    `autonmi.demo.launch.campaign.Control`, kept here so that the framework does not import the demo's
     launcher)."""
 
     def __init__(self, q) -> None:

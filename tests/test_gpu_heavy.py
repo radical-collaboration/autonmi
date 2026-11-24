@@ -12,15 +12,15 @@ import pytest
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 from test_end_to_end import campaign, check
 
-from rascal.config import Benchmark
-from rascal.host.agent_host import AgentRecord
-from rascal.launch.cli import parse
-from rascal.store import MemoryStore
-from rascal.telemetry import AgentStates
-from rascal.workflow import physics, prompts
-from rascal.workflow.graph import decision_call, note_runs, notes_at_decision_point, trailing_notes
-from rascal.workflow.stub import WorkflowStub
-from rascal.workflow.tools import inline_tools
+from autonmi.demo.config import Benchmark
+from autonmi.demo.host.agent_host import AgentRecord
+from autonmi.demo.launch.cli import parse
+from autonmi.demo.store import MemoryStore
+from autonmi.demo.telemetry import AgentStates
+from autonmi.demo.workflow import physics, prompts
+from autonmi.demo.workflow.graph import decision_call, note_runs, notes_at_decision_point, trailing_notes
+from autonmi.demo.workflow.stub import WorkflowStub
+from autonmi.demo.workflow.tools import inline_tools
 
 
 # --- the defaults ------------------------------------------------------------------------------
@@ -311,7 +311,7 @@ def test_note_runs_with_several_lookups_and_after_a_nudge():
 
 
 def test_the_notes_summary_counts_what_a_straying_model_does():
-    from rascal.launch.campaign import notes_summary
+    from autonmi.demo.launch.campaign import notes_summary
 
     rows = [
         {"sims": [1, 2], "note_runs": [2, 2, 2], "notes": 6, "note_chars": 600},  # exact

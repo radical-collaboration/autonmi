@@ -393,7 +393,8 @@ def test_an_agent_done_without_its_result_fails_the_run(tmp_path):
 
 
 def test_the_framework_imports_neither_the_demo_nor_langgraph():
-    """Every framework module loads without `rascal` (the demo) and without LangGraph or LangChain."""
+    """Every framework module loads without the demo (`autonmi.demo`, or its old name `rascal`) and
+    without LangGraph or LangChain."""
     import subprocess
     import sys
 
@@ -403,7 +404,8 @@ def test_the_framework_imports_neither_the_demo_nor_langgraph():
         "import autonmi.runtime, autonmi.scripted, autonmi.store, autonmi.telemetry, autonmi.toolservice, autonmi.vllm\n"
         "from autonmi import Campaign, CampaignConfig\n"
         "bad = ('rascal', 'langgraph', 'langchain', 'langchain_core', 'langchain_openai')\n"
-        "print(sorted({m.split('.')[0] for m in sys.modules} & set(bad)))\n"
+        "demo = sorted(m for m in sys.modules if m == 'autonmi.demo' or m.startswith('autonmi.demo.'))\n"
+        "print(sorted({m.split('.')[0] for m in sys.modules} & set(bad)) + demo)\n"
     )
     out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=False)
     assert out.returncode == 0, out.stderr[-2000:]

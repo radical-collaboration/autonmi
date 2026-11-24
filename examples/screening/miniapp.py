@@ -44,7 +44,7 @@ from autonmi.apps.screening import Screening
 from autonmi.models import api_key, read_endpoints, wait_for_servers
 from autonmi.population import PopulationConfig
 from autonmi.telemetry import Telemetry
-from rascal.config import Benchmark
+from autonmi.demo.config import Benchmark
 
 
 def parse(argv=None) -> argparse.Namespace:
@@ -212,7 +212,7 @@ async def miniapp_workflow(cfg, flow, run_dir: Path, logger, app) -> bool:
         @flow.function_task
         async def rank_candidates(store_spec: str, agents: int) -> list:
             from autonmi.store import open_store
-            from rascal.launch.verify import rank, read_reports
+            from autonmi.demo.launch.verify import rank, read_reports
 
             return rank(read_reports(open_store(store_spec), agents))
 

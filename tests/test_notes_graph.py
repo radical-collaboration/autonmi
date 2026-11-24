@@ -17,14 +17,14 @@ from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.errors import GraphRecursionError
 from langgraph.types import Command, interrupt
 
-from rascal.config import Benchmark
-from rascal.fleet import Fleet
-from rascal.host.agent_host import AgentHost, AgentRecord, _Runner
-from rascal.store import MemoryStore
-from rascal.workflow import physics
-from rascal.workflow.graph import build_graph, note_runs
-from rascal.workflow.prompts import NUDGE
-from rascal.workflow.tools import inline_tools
+from autonmi.demo.config import Benchmark
+from autonmi.demo.fleet import Fleet
+from autonmi.demo.host.agent_host import AgentHost, AgentRecord, _Runner
+from autonmi.demo.store import MemoryStore
+from autonmi.demo.workflow import physics
+from autonmi.demo.workflow.graph import build_graph, note_runs
+from autonmi.demo.workflow.prompts import NUDGE
+from autonmi.demo.workflow.tools import inline_tools
 
 CID = "mat-000003"
 

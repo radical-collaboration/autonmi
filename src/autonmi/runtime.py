@@ -1,6 +1,6 @@
 """Where the components run: under one Dragon runtime, or in threads of this process.
 
-Both give a campaign (and the demo's launcher, `rascal.launch.runtime`) the same four things: a
+Both give a campaign (and the demo's launcher, `autonmi.demo.launch.runtime`) the same four things: a
 store, queues, a way to start a component (a function and its arguments), and a teardown.
 
 - `DragonRuntime`: RaDEX on a Dragon distributed dictionary started through RHAPSODY's

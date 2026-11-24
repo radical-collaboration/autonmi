@@ -2,7 +2,7 @@
 processes, simulations through RHAPSODY, verification and ranking.
 
 Locally (CI) everything runs in threads of this process, with a thread pool in place of RHAPSODY's
-native backend. On a cluster, `RASCAL_DRAGON_TEST=1 dragon -s -m pytest -m dragon` runs the same
+native backend. On a cluster, `AUTONMI_DRAGON_TEST=1 dragon -s -m pytest -m dragon` runs the same
 campaign under Dragon (see `jobs/`).
 """
 
@@ -12,9 +12,9 @@ import os
 
 import pytest
 
-from rascal.config import Benchmark, ModelConfig
-from rascal.launch.campaign import LaunchConfig, run
-from rascal.workflow import physics
+from autonmi.demo.config import Benchmark, ModelConfig
+from autonmi.demo.launch.campaign import LaunchConfig, run
+from autonmi.demo.workflow import physics
 
 
 def bench_for(agents: int, **bench) -> Benchmark:
@@ -158,10 +158,10 @@ def test_local_campaign_with_several_mcp_servers_and_tool_services(tmp_path):
 
 @pytest.mark.dragon
 @pytest.mark.skipif(
-    not os.environ.get("RASCAL_DRAGON_TEST"), reason="needs a Dragon runtime: set RASCAL_DRAGON_TEST=1 under dragon"
+    not os.environ.get("AUTONMI_DRAGON_TEST"), reason="needs a Dragon runtime: set AUTONMI_DRAGON_TEST=1 under dragon"
 )
 def test_dragon_campaign(tmp_path):
-    agents = int(os.environ.get("RASCAL_DRAGON_AGENTS", "100"))
+    agents = int(os.environ.get("AUTONMI_DRAGON_AGENTS", "100"))
     summary = campaign(tmp_path, "dragon", agents, sim_median_s=0.5, sim_burn=True)
     check(summary, agents, bench_for(agents, sim_median_s=0.5, sim_burn=True))
 

@@ -3,12 +3,12 @@ requires = ["setuptools>=69"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "rascal"
+name = "autonmi"
 version = "0.1.0"
-description = "AUTONMI: agents at HPC scale on RHAPSODY, RaDEX and Dragon (the rascal package runs its LangGraph demo)"
+description = "AUTONMI: agents at HPC scale on RHAPSODY, RaDEX and Dragon (autonmi.demo runs its LangGraph demo)"
 readme = "README.md"
 requires-python = ">=3.12"
-# What the framework (src/autonmi) and the demo (src/rascal) both need. The demo's LangGraph agents
+# What the framework (src/autonmi) and the demo (src/autonmi/demo) both need. The demo's LangGraph agents
 # need the `demo` extra: the framework installs without LangGraph.
 dependencies = [
     "mcp>=2.3,<2.4",
@@ -21,7 +21,7 @@ dependencies = [
 
 [project.optional-dependencies]
 test = ["pytest>=8", "anyio>=4"]
-# The demo (src/rascal, `rascal-launch`): LangGraph agents, on Flowgentic 0.5.1 (requirements-ci.txt)
+# The demo (src/autonmi/demo, `autonmi-launch`): LangGraph agents, on Flowgentic 0.5.1 (requirements-ci.txt)
 demo = [
     "langgraph>=1.2,<1.3",
     "langgraph-checkpoint>=4.3,<5",
@@ -34,7 +34,7 @@ demo = [
 # with its joinable shutdown (radical.asyncflow#139: on main), wfMiniAPI's MiniApp for runs of many
 # engines (radical-cybertools/workflow-mini-apps#49: not merged; 0.2.0 lacks it), and RHAPSODY with
 # rhapsody#121's native backend. Install the commits in requirements-framework.txt; the demo
-# (src/rascal) stays on requirements-ci.txt's Flowgentic 0.5.1.
+# (src/autonmi/demo) stays on requirements-ci.txt's Flowgentic 0.5.1.
 framework = [
     "flowgentic[rhapsody,mcp]>=0.6,<0.7",
     "radical.asyncflow>=0.7",
@@ -45,7 +45,8 @@ framework = [
 ]
 
 [project.scripts]
-rascal-launch = "rascal.launch.cli:main"
+autonmi-launch = "autonmi.demo.launch.cli:main"
+rascal-launch = "autonmi.demo.launch.cli:old_name_main"  # the old name: warns, then runs autonmi-launch
 
 [tool.setuptools.packages.find]
 where = ["src"]

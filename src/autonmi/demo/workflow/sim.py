@@ -13,9 +13,9 @@ from __future__ import annotations
 import socket
 import time
 
-from rascal.config import Benchmark
-from rascal.store import open_store
-from rascal.workflow import physics
+from autonmi.demo.config import Benchmark
+from autonmi.demo.store import open_store
+from autonmi.demo.workflow import physics
 
 
 def _spin(seconds: float) -> int:
