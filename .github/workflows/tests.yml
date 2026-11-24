@@ -46,4 +46,4 @@ jobs:
       - name: The framework installs without LangGraph (the demo's `demo` extra)
         run: python -c "import importlib.util, sys; sys.exit(importlib.util.find_spec('langgraph') is not None)"
       - name: Test
-        run: pytest -q tests/test_autonmi.py tests/test_autonmi_units.py tests/test_scripted.py tests/test_conformance.py tests/test_recovery.py -rs
+        run: pytest -q tests/test_autonmi.py tests/test_autonmi_units.py tests/test_scripted.py tests/test_conformance.py tests/test_recovery.py tests/test_nodes.py -rs

@@ -14,6 +14,23 @@ from dataclasses import dataclass, field
 
 import pytest
 
+
+def _missing(*modules: str) -> list[str]:
+    import importlib.util
+
+    out = []
+    for m in modules:
+        try:
+            if importlib.util.find_spec(m) is None:
+                out.append(m)
+        except ModuleNotFoundError:
+            out.append(m)
+    return out
+
+
+NEEDS = _missing("flowgentic.loop", "wfMiniAPI.api", "radical.asyncflow")
+pytestmark = pytest.mark.skipif(bool(NEEDS), reason=f"needs {NEEDS}")
+
 # --- a fake Dragon: nodes, policies, queues and processes -------------------------------------------
 
 
