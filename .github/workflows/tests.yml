@@ -20,8 +20,8 @@ jobs:
           pip install -r requirements-ci.txt -e '.[test,demo]'
       - name: Test
         # The Dragon campaign test skips itself without a Dragon runtime; everything else runs here,
-        # including the end-to-end campaign in local mode. The framework's tests skip here: they need
-        # the unreleased commits the `framework` job installs.
+        # including the end-to-end campaign in local mode, without the optional OpenTelemetry SDK.
+        # The framework's tests skip here: they need the unreleased commits the `framework` job installs.
         run: pytest -q
 
   framework:
@@ -47,3 +47,20 @@ jobs:
         run: python -c "import importlib.util as u, sys; sys.exit(any(u.find_spec(m) for m in ('langgraph', 'langchain_core')))"
       - name: Test
         run: pytest -q tests/test_autonmi.py tests/test_autonmi_units.py tests/test_scripted.py tests/test_contract.py tests/test_conformance.py tests/test_recovery.py tests/test_nodes.py tests/test_shared.py -rs
+
+  live:
+    # The optional live dashboard: its tests with the OpenTelemetry SDK, which the demo does not
+    # install. The job above runs the demo's tests without it.
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements-ci.txt -r requirements-live.txt -e '.[test,demo]'
+      - name: Test
+        run: pytest -q tests/test_live_dashboard.py

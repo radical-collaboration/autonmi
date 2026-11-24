@@ -1,0 +1,18 @@
+apiVersion: 1
+
+providers:
+  # AUTONMI's view of the whole run, Grafana's home page.
+  - name: application
+    type: file
+    folder: Application
+    allowUiUpdates: false
+    options:
+      path: /autonmi-live-dashboards/AUTONMI
+  # The components' own dashboards, one folder each, when COMPONENT_DASHBOARDS gives them (such as
+  # Flowgentic's examples/live-dashboard/dashboards); empty otherwise.
+  - name: components
+    type: file
+    allowUiUpdates: false
+    options:
+      path: /autonmi-live-components
+      foldersFromFilesStructure: true

@@ -164,7 +164,7 @@ minutes, then its engine times out waiting for its workers (`shm_broadcast` `Tim
 | `autonmi.demo.host` | an agent process on Flowgentic's agent host (agents in batches, the collector defaults, suspend and resume), with its own RHAPSODY session for simulations as Flowgentic task tools |
 | `autonmi.demo.store` | RaDEX (Flowgentic's client, timed) or an in-process dictionary; Flowgentic's LangGraph checkpointer keeps the agents' state in it |
 | `autonmi.demo.toolservice` | the tool service processes (Flowgentic's tool service and supervised MCP pool, fed over queues), the reference-data MCP servers, and a benchmark of the two |
-| `autonmi.demo.telemetry` | agents in each state over time (working, waiting, making a model request), loop lag, collector pauses, CPU and memory; the model servers' own counters |
+| `autonmi.demo.telemetry` | agents in each state over time (working, waiting, making a model request), loop lag, collector pauses, CPU and memory; the model servers' own counters; the optional stream to the live dashboard (`live`) |
 | `autonmi.demo.launch` | `autonmi-launch`: starts the store, the MCP servers and the tool services, checks the model fleet, starts the agent processes, runs the campaign, verifies, ranks, writes `summary.json`, tears down |
 
 The agent host, the tools' placement, the checkpointer, the tool service and the fleet's client are
@@ -314,6 +314,18 @@ a 100K run's simulation workers do:
   verified 100,000 of 100,000 agents: the lookups arrived at up to 1,200/s over the first two
   minutes, and each took at most 1.2 s at its service (0.12 s at the median); all were answered
   149 s after the start. With one server and one service, 12,457 had timed out.
+
+## The live dashboard (optional)
+
+The demo runs without it, and without anything it needs. Asked for with `autonmi-launch --otlp`, each
+agent process also streams what Flowgentic and RHAPSODY already record (agents by state, model
+requests, simulations) over OTLP to an OpenTelemetry collector, and a dashboard shows the run while
+it goes, with the model servers' own metrics. Streaming needs the OpenTelemetry SDK and its exporter,
+which the demo does not install (`requirements-live.txt`); without them, `--otlp` stops at once and
+says what to install. `live/` has a convenience stack (a collector, Prometheus and Grafana, with Docker
+on a laptop or Apptainer on a cluster's node) and AUTONMI's dashboard; `live/README.md` says how to use
+them and how they stay private on a shared node. Nothing in the demo, its launcher or its job scripts
+needs a container runtime.
 
 ## Tests
 
