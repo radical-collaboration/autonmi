@@ -46,7 +46,7 @@ def main(argv: list[str]) -> int:
     out = {
         "agents_demo": len(base),
         "agents_autonmi": len(new),
-        "identical": len(base) == len(new) and not differ,
+        "identical": bool(base) and len(base) == len(new) and not differ,  # no agents: nothing matched
         "differ": len(differ),
         "examples": dict(list(differ.items())[:5]),
         "simulations": [sum(len(r["sims"]) for r in base.values()), sum(len(r["sims"]) for r in new.values())],

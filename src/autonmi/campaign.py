@@ -34,7 +34,10 @@ Under Dragon the campaign runs on one node: populations are not placed on nodes 
 native backend would start its workers on every node of the allocation.
 
 The populations run as one: when one fails, or the run outlasts `timeout_s`, the campaign cancels
-the others, waits for them, records why in the run's report, and raises.
+the others, waits for them to end (at most `cancel_grace_s`), records why in the run's report, and
+raises. Locally a cancelled population still waits for the simulations it has running, which a
+thread cannot stop, so `timeout_s` bounds the run up to the longest of them. Under Dragon,
+RHAPSODY's native backend ends a cancelled population's process.
 """
 
 from __future__ import annotations
@@ -176,33 +179,44 @@ class Campaign:
         await control.expect("service-ready", services, self.config.service_timeout_s)
 
     async def stop_services(self) -> None:
-        if self._services is not None:
-            from rascal.toolservice.service import pack
+        """Stop the tool services, then the application's MCP servers, whatever fails before."""
+        try:
+            if self._services is not None:
+                from rascal.toolservice.service import pack
 
-            req_qs, _, control, services = self._services
-            for q in req_qs:
-                q.put(pack(None))
-            try:
+                req_qs, _, control, services = self._services
+                self._services = None
+                for q in req_qs:
+                    q.put(pack(None))
                 done = await control.expect("service-done", services, self.config.service_timeout_s)
                 for msg in done:
                     k = msg[1].get("index", done.index(msg)) if isinstance(msg[1], dict) else done.index(msg)
                     (self.run_dir / "services" / f"toolservice-{k}.json").write_text(
                         json.dumps(msg[1], indent=1, default=str) + "\n"
                     )
-            finally:
-                self._services = None
-        if self._mcp_procs:
-            from rascal.toolservice.mcp_server import stop_servers
+        finally:
+            if self._mcp_procs:
+                from rascal.toolservice.mcp_server import stop_servers
 
-            await asyncio.to_thread(stop_servers, self._mcp_procs)
-            self._mcp_procs = []
+                procs, self._mcp_procs = self._mcp_procs, []
+                await asyncio.to_thread(stop_servers, procs)
 
     async def close(self) -> None:
-        """Stop the runtime (join its processes, shut the store down: RaDEX under Dragon), and shut
-        down the OpenTelemetry export the campaign configured."""
+        """Stop the services if they still run (a script whose `start_services` failed half way),
+        stop the runtime (join its processes, shut the store down: RaDEX under Dragon), and shut down
+        the OpenTelemetry export the campaign configured."""
         try:
+            if self._services is not None or self._mcp_procs:
+                try:
+                    await self.stop_services()
+                except Exception:  # the runtime's stop below ends what is left
+                    log.warning("the services did not stop cleanly", exc_info=True)
             await self.runtime.stop()
         finally:
+            if self._store_spec.startswith("memory:"):
+                from rascal.store import forget_store
+
+                forget_store(self._store_spec)
             if self._otel_shutdown is not None:
                 self._otel_shutdown()
                 self._otel_shutdown = None
@@ -250,10 +264,14 @@ class Campaign:
         flush()  # every agent has ended: the OpenTelemetry export now holds the run's final counts
         return self.results
 
-    async def _all_or_none(self, runs: list) -> list:
+    async def _all_or_none(self, runs: list, ended: list | None = None) -> list:
         """Every population's run to its end. When one fails, or `timeout_s` passes, cancel the
-        others, wait for them (at most `cancel_grace_s`), record why in the run's report and raise:
-        the services stop only once no population uses them."""
+        others, wait for them to end (at most `cancel_grace_s`), record why in the run's report and
+        raise: the services stop only once no population uses them.
+
+        `ended`, for populations in this process: per population, whether its block started, and
+        a future set once its run has unwound. AsyncFlow's future for a block is done as soon as it
+        is cancelled, before the block's own task has ended, so the wait is on these."""
         tasks = [asyncio.ensure_future(r) for r in runs]
         try:
             done, pending = await asyncio.wait(
@@ -274,13 +292,23 @@ class Campaign:
             _dump_stacks(self.run_dir / "campaign-stacks.txt")
         for t in pending:
             t.cancel()
-        if pending:
-            await asyncio.wait(pending, timeout=self.config.cancel_grace_s)
+        waiting = [i for i, t in enumerate(tasks) if t in pending]
+        if ended is not None:
+            for _ in range(3):  # AsyncFlow cancels a block's own task from its future's callback
+                await asyncio.sleep(0)
+            waiting = [i for i in waiting if ended[i].started and not ended[i].future.done()]
+            gone = [ended[i].future for i in waiting]
+        else:
+            gone = [tasks[i] for i in waiting]
+        if gone:
+            await asyncio.wait(gone, timeout=self.config.cancel_grace_s)
         unfinished = [f"p{i:03d}" for i, t in enumerate(tasks) if t in pending]
+        abandoned = [f"p{i:03d}" for i in waiting if ended is not None and not ended[i].future.done()]
         self.failure = {
             "failed": {f"p{i:03d}": f"{type(e).__name__}: {e}"[:2000] for i, e in failed.items()},
             "cancelled": unfinished if failed else [],
             "timed_out": [] if failed else unfinished,
+            "abandoned": abandoned,  # still running `cancel_grace_s` after they were cancelled
             "timeout_s": self.config.timeout_s,
         }
         (self.run_dir / "app").mkdir(parents=True, exist_ok=True)
@@ -294,9 +322,19 @@ class Campaign:
 
     async def _run_in_blocks(self, parts, pcfg, refs) -> list[PopulationResult]:
         results: list[PopulationResult] = []
+        loop = asyncio.get_running_loop()
+        ended = [_Unwound(loop.create_future()) for _ in parts]
 
         @self.flow.block
         async def population(index: int) -> dict:
+            ended[index].started = True
+            try:
+                return await one(index)
+            finally:
+                if not ended[index].future.done():
+                    ended[index].future.set_result(None)
+
+        async def one(index: int) -> dict:
             client = self._service_of(index)
             if client is not None:
                 client.start()
@@ -318,7 +356,7 @@ class Campaign:
             results.append(result)
             return {"index": index, "agents": result.agents, "telemetry_complete": _complete(result)}
 
-        await self._all_or_none([population(i) for i in range(len(parts))])
+        await self._all_or_none([population(i) for i in range(len(parts))], ended)
         return results
 
     async def _run_in_processes(self, parts, pcfg, refs) -> list[PopulationResult]:
@@ -352,8 +390,16 @@ class Campaign:
         """The application's checks, and the campaign's own; written to the run and its telemetry."""
         rows = self.rows()
         checks = list(self.definition.verify(rows, self.store))
-        expected = sum(1 for _ in self.definition.agents())
-        checks.append(Check("every_agent_has_a_row", len(rows) == expected, {"rows": len(rows), "agents": expected}))
+        expected = [a.id for a in self.definition.agents()]
+        got = [r.get("agent_id") for r in rows]
+        missing, extra = sorted(set(expected) - set(got)), sorted(set(got) - set(expected))
+        checks.append(
+            Check(
+                "every_agent_has_a_row",
+                len(got) == len(expected) and not missing and not extra,
+                {"rows": len(got), "agents": len(expected), "missing": missing[:20], "not_agents": extra[:20]},
+            )
+        )
         checks.append(_every_done_agent_has_its_result(rows))
         if self.app is None:  # with a MiniApp, the run's verify() checks every population's part
             checks.append(
@@ -376,11 +422,13 @@ class Campaign:
         """The run's components and checks, for the run's `app.verify()` (see `autonmi.assemble`)."""
         app = self.app
         telemetry = self.config.telemetry
-        # Flowgentic's export: configured by the campaign, or locally by the script itself; under
-        # Dragon with `telemetry=None` the populations export nothing, and nothing reads it
-        exported = telemetry is not None or (
-            self.config.runtime == "local" and any((self.run_dir / "otel").rglob("metrics.jsonl"))
-        )
+        # Flowgentic's export: locally, whatever this run's directory holds (the campaign's, or the
+        # script's own; none when another campaign of this process configured OpenTelemetry first);
+        # under Dragon the populations', unless `telemetry=None`
+        if self.config.runtime == "local":
+            exported = any((self.run_dir / "otel").rglob("metrics.jsonl"))
+        else:
+            exported = telemetry is not None
         app.component("application", self.run_dir / "app", verify="autonmi.assemble:verify_rows")
         app.check("simulation_tasks_match_the_application", verify="autonmi.assemble:simulations_match")
         if exported:
@@ -392,6 +440,14 @@ class Campaign:
             app.check("tokens_match_the_servers", verify="autonmi.assemble:tokens_match_the_servers")
         for c in checks:  # the application's own, computed in the run
             app.check(c.name, ok=c.ok, detail=c.detail)
+
+
+@dataclass
+class _Unwound:
+    """A population in this process: whether its block started, and a future set once it has unwound."""
+
+    future: asyncio.Future
+    started: bool = False
 
 
 class _Control:

@@ -206,12 +206,15 @@ class ScriptRunner:
         many = isinstance(action, SimulateAll)
         tool, calls, jobs, suspends = self.agent.simulate, [], [], False
         ids = count.setdefault("ids", [])
-        for sim in action.calls if many else (action,):
-            call_id, scope = sim.call_id or f"sim{count['sims']}", str(count["calls"])
-            if f"{scope}/{call_id}" in ids:
+        sims = action.calls if many else (action,)
+        scope = str(count["calls"])
+        named = [sim.call_id or f"sim{count['sims'] + n}" for n, sim in enumerate(sims)]
+        for call_id in named:  # every id before any task is submitted: none runs for a refused action
+            if f"{scope}/{call_id}" in ids or named.count(call_id) > 1:
                 raise ValueError(
                     f"agent {agent_id!r} used call_id {call_id!r} again: it would get the earlier task's value"
                 )
+        for call_id, sim in zip(named, sims, strict=True):
             ids.append(f"{scope}/{call_id}")
             if tool.suspends(agent_id, sim.args):  # asked of every call, as a suspend policy counts them
                 suspends = True

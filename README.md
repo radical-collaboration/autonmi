@@ -395,7 +395,7 @@ thinking off), the demo's admission caps (`--cap-tokens`, `--cap-requests`), and
 | `telemetry_complete`, for Flowgentic's export | also Flowgentic's own check (`Export.check`): every process's metrics, no file cut short, and each fleet's `chat` spans against its calls (with sampled spans, never more spans than calls) |
 | `simulation_tasks_match_the_application` | per population, the tasks its engine completed (it runs only its agents' task tools) and the simulations its agents counted |
 | `fleet_calls_match_the_rows` | the fleets' successful calls in Flowgentic's metrics and the model calls in the agents' rows: a call sent again after an outage counts once |
-| `tokens_match_the_servers` | with `--model openai`: the prompt and generated tokens and the successful calls the fleets counted, against the servers' own counters (`Export.check_servers`) |
+| `tokens_match_the_servers` | with `--model openai`: the prompt and generated tokens and the successful calls the fleets counted, against the servers' own counters (`Export.check_servers`); not compared when a server restarted or the model job moved in the run, whose counters then miss part of it |
 | `every_agent_has_a_row`, `every_done_agent_has_its_result` | every agent has a row; no agent ended `done` without its result (`finished`), the failed, cancelled and interrupted ones named in the detail |
 | the application's | for the screening benchmark: every agent verifies, the model calls are as scripted, the tensors go to the store and back |
 
@@ -427,7 +427,7 @@ AUTONMI_DRAGON_TEST=1 python -m pytest -m dragon tests/test_autonmi.py
 ```
 
 `AUTONMI_STACKS=<s>` writes every thread's stack every s seconds: in the mini-app's process
-(`RUN/launcher-stacks.txt`), and in a population's process once it has returned
+(`RUN/launcher-stacks.txt`), and under Dragon in a population's process once it has returned
 (`RUN/populations/p<index>/stacks.txt`), where it should exit at once. It found a population's process
 stuck at exit releasing a Dragon queue; populations now close their queues before they return,
 whatever fails before, and RHAPSODY's native backend reports a function task on its result

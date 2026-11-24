@@ -41,7 +41,7 @@ from wfMiniAPI.api import MiniApp
 
 from autonmi import Campaign, CampaignConfig
 from autonmi.apps.screening import Screening
-from autonmi.models import api_key, wait_for_servers
+from autonmi.models import api_key, read_endpoints, wait_for_servers
 from autonmi.population import PopulationConfig
 from autonmi.telemetry import Telemetry
 from rascal.config import Benchmark
@@ -178,7 +178,12 @@ async def miniapp_workflow(cfg, flow, run_dir: Path, logger, app) -> bool:
             if sampler is not None:
                 await asyncio.to_thread(sampler.stop)
                 (run_dir / "vllm").mkdir(parents=True, exist_ok=True)
-                (run_dir / "vllm" / "vllm.json").write_text(json.dumps(sampler.raw()) + "\n")
+                # where the model job's servers are now: a requeued job moves, and the sampler doesn't
+                try:
+                    moved = {"endpoints_at_end": read_endpoints(cfg.endpoints_file)}
+                except OSError:  # a job that is starting again: no comparison of endpoints
+                    moved = {}
+                (run_dir / "vllm" / "vllm.json").write_text(json.dumps({**sampler.raw(), **moved}) + "\n")
             await campaign.stop_services()
 
         @flow.function_task
