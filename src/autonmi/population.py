@@ -28,7 +28,7 @@ from pathlib import Path
 from typing import Any
 
 from flowgentic.fleet import Fleet, RequestAdmission, TokenAdmission
-from flowgentic.host import Agent, AgentHost, Collector, Stagger
+from flowgentic.host import Agent, AgentHost, Collector, Finished, Stagger
 from flowgentic.loop import LoopRunner
 from flowgentic.tools import ToolRuntime
 
@@ -108,9 +108,9 @@ async def run_population(
     `MiniApp` of its own that reports into the run's, as workflow-mini-apps' runs of many engines
     do; without it, the population verifies its checkpoint alone.
 
-    Whatever fails, the population shuts down what it started, in order: the engine (with its
-    telemetry and its `MiniApp`), the fleet's transports, the OpenTelemetry export, the tool-service
-    client, and last the Dragon queues it was handed, so that its process can exit.
+    Whatever fails, the population shuts down what it started, in order: the fleet's transports, the
+    engine (with its telemetry and its `MiniApp`), the OpenTelemetry export, the tool-service client,
+    and last the Dragon queues it was handed, so that its process can exit.
     """
     run_dir = Path(run_dir)
     pdir = run_dir / "populations" / f"p{index:03d}"
@@ -198,6 +198,8 @@ async def run_population(
                     model_kwargs=agent.model_kwargs,
                     key_prefix=f"loop/p{index:03d}/",
                 )
+                if agent.nudge is not None:
+                    runner = _Nudged(runner, agent.nudge)
             outcomes: dict[str, dict] = {}
 
             def on_done(result, output) -> None:
@@ -249,7 +251,8 @@ async def run_population(
     app.mkdir(parents=True, exist_ok=True)
     (app / f"agents-p{index:03d}.jsonl").write_text("".join(json.dumps(r, default=str) + "\n" for r in rows))
     (pdir / "population.json").write_text(json.dumps(stats, indent=1, default=str) + "\n")
-    _stacks_if_stuck(pdir / "stacks.txt")
+    if cfg.backend == "dragon":  # a process of its own; locally the mini-app's process has one timer
+        _stacks_if_stuck(pdir / "stacks.txt")
     return PopulationResult(index, len(specs), rows, stats, stats["telemetry"])
 
 
@@ -324,6 +327,44 @@ async def _close_transports(replicas: list, recovery: Any) -> None:
         seen.add(id(t))
         with contextlib.suppress(Exception):
             await close()
+
+
+class _Nudged:
+    """A loop runner whose agents are nudged once: when an agent ends, `nudge(agent id)` may give a
+    message, and the agent goes on with its conversation and that message. Everything else is the
+    runner's.
+
+    The agent goes on where it ended, as the runner resumes a suspended agent: from its state in the
+    store (its messages and its model calls so far), so that its model-call limit counts over its
+    whole run, and its later tool calls are keyed after its earlier ones, never as one of them."""
+
+    def __init__(self, runner, nudge) -> None:
+        self._runner = runner
+        self._nudge = nudge
+        self._nudged: set[str] = set()
+
+    def __getattr__(self, name: str):
+        return getattr(self._runner, name)
+
+    async def start(self, agent):
+        return await self._after(agent, await self._runner.start(agent))
+
+    async def resume(self, agent, done):
+        return await self._after(agent, await self._runner.resume(agent, done))
+
+    async def _after(self, agent, step):
+        if not isinstance(step, Finished) or agent.id in self._nudged:
+            return step
+        text = self._nudge(agent.id)
+        if not text:
+            return step
+        self._nudged.add(agent.id)
+        out = step.output
+        messages = [*out.messages, {"role": "user", "content": text}]
+        # the state LoopRunner saves when an agent suspends; resume() reads it, goes on from its
+        # model-call count with the runner's token, and deletes it when the agent ends
+        self._runner.store.put(self._runner.key(agent.id), {"messages": messages, "model_calls": out.model_calls})
+        return await self.resume(agent, {})
 
 
 def _executor(cfg: PopulationConfig):
