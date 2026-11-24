@@ -13,10 +13,12 @@ from __future__ import annotations
 import asyncio
 import importlib.util
 import json
+import logging
 import multiprocessing
 import os
 import subprocess
 import sys
+import textwrap
 from concurrent.futures import ProcessPoolExecutor
 from concurrent.futures.process import BrokenProcessPool
 from pathlib import Path
@@ -87,6 +89,10 @@ def test_lost_tells_a_dead_worker_from_the_tasks_own_error():
     assert lost(f"SimulationFailed: the simulation's task failed: RuntimeError: {dragon}")  # as a row does
     assert lost("BrokenProcessPool: A process in the process pool was terminated abruptly")
     assert not lost(ValueError("Dragon worker 3 on node1 exited with code -9 while running task.000009"))
+    # in text, only the errors' own types count, not words in another error's message
+    assert not lost("ValueError: Dragon worker 3 on node1 exited with code -9 while running task.000009")
+    assert not lost("ValueError: the BrokenProcessPool of my own code")
+    assert not lost("ValueError: no Dragon worker for this input")
     assert not lost(RuntimeError("the simulation diverged"))
     assert not lost("ValueError: no double of -1")
     assert not lost(None)
@@ -107,7 +113,92 @@ def test_a_spawn_pool_replaces_itself_when_a_worker_dies():
         pool.shutdown()
 
 
-def test_a_dead_worker_fails_only_the_tasks_it_ran_and_the_population_goes_on(tmp_path):
+def test_a_spawn_pool_refuses_tasks_after_shutdown():
+    """A pool that broke and was then shut down stays shut: it does not replace itself."""
+    from recovery_toy import simulate
+
+    from autonmi.pools import GpuPools, SpawnPool
+
+    pool = SpawnPool(1)
+    with pytest.raises(BrokenProcessPool):
+        pool.submit(simulate, 1, True).result(timeout=60)
+    pool.shutdown()
+    with pytest.raises(RuntimeError, match="after shutdown"):
+        pool.submit(simulate, 2)
+    assert pool.replaced == 0
+    pools = GpuPools([0])
+    pools.shutdown()
+    with pytest.raises(RuntimeError, match="after shutdown"):
+        pools.submit(simulate, 2)
+
+
+def test_gpu_pools_do_not_deadlock_when_a_worker_dies_while_tasks_are_submitted():
+    """The pool's manager thread fails a dead pool's tasks under its own lock, and their callbacks
+    count them down, while the event loop's thread goes on submitting: the two must not wait for each
+    other. A slow callback widens the window. In a process of its own, with a watchdog."""
+    code = textwrap.dedent(
+        f"""
+        import faulthandler, multiprocessing, os, signal, sys, threading, time
+        sys.path.insert(0, {str(HERE)!r})
+        from concurrent.futures.process import BrokenProcessPool
+        from recovery_toy import simulate
+        from autonmi.pools import GpuPools
+
+        def watchdog():
+            time.sleep(40)
+            faulthandler.dump_traceback(all_threads=True)
+            for p in multiprocessing.active_children():
+                os.kill(p.pid, signal.SIGKILL)
+            os._exit(3)
+
+        for v in ("CUDA_VISIBLE_DEVICES", "ROCR_VISIBLE_DEVICES", "HIP_VISIBLE_DEVICES"):
+            os.environ.pop(v, None)
+        pools = GpuPools([0], slots=2)
+        pools.submit(simulate, 0).result(timeout=60)  # both workers up
+        threading.Thread(target=watchdog, daemon=True).start()
+        killer = pools.submit(simulate, 1, True)
+        queued = [pools.submit(simulate, i) for i in range(200)]
+        queued[0].add_done_callback(lambda f: time.sleep(0.5))
+        t0 = time.time()
+        while time.time() - t0 < 3:
+            try:
+                pools.submit(simulate, 2)
+            except BrokenProcessPool:
+                pass
+            time.sleep(0.0005)
+        print("no deadlock", pools.replaced, type(killer.exception(timeout=30)).__name__, flush=True)
+        for p in multiprocessing.active_children():
+            os.kill(p.pid, signal.SIGKILL)
+        os._exit(0)
+        """
+    )
+    env = {**os.environ, "PYTHONPATH": os.pathsep.join([str(HERE), os.environ.get("PYTHONPATH", "")])}
+    proc = subprocess.run(
+        [sys.executable, "-c", code], env=env, capture_output=True, text=True, timeout=120, check=False
+    )
+    assert proc.returncode == 0 and "no deadlock" in proc.stdout, proc.stdout[-2000:] + proc.stderr[-4000:]
+    assert proc.stdout.split()[-1] == "BrokenProcessPool"
+
+
+def test_locally_a_dead_worker_fails_every_task_in_its_pool(tmp_path):
+    """A process pool breaks as a whole: the dead worker's tasks fail, and so do the others running
+    or queued in it then; later tasks go to its replacement. The population goes on."""
+    from recovery_toy import Toy, total
+
+    from autonmi.pools import lost
+
+    result = _population(tmp_path, Toy(12, killer=2), workers=2, executor="autonmi.pools:spawn_pool")
+    rows = {r["agent_id"]: r for r in result.rows}
+    failed = sorted(a for a, r in rows.items() if r["status"] == "failed")
+    assert "a2" in failed and len(failed) > 1, failed  # more than the killer: its pool's other tasks
+    assert all(lost(rows[a]["error"]) for a in failed), [rows[a]["error"] for a in failed]
+    for a, r in rows.items():
+        if a not in failed:
+            assert r["status"] == "done" and r["result"]["total"] == total(int(a[1:])), r
+    assert result.stats["lost_tasks"] >= len(failed), result.stats  # a pool is replaced at the next task, if any
+
+
+def test_one_agent_at_a_time_a_dead_worker_fails_only_its_agent(tmp_path):
     """One agent at a time, so the broken pool held only the killer's tasks."""
     from recovery_toy import Toy, total
 
@@ -382,6 +473,43 @@ def test_a_campaign_refuses_simulation_gpus_it_cannot_read(tmp_path, monkeypatch
         campaign = Campaign(None, Toy(2), CampaignConfig(run_dir=str(tmp_path / bad), simulation_gpus=bad))
         with pytest.raises(ValueError, match=match):
             campaign._simulation_gpus()
+
+
+def test_a_campaign_shares_its_gpus_the_same_way_under_dragon(tmp_path):
+    """Under Dragon, as locally, a population may get several GPUs: a population of scripted agents
+    takes them, and one of tool-calling agents refuses them when it builds its agent."""
+    from recovery_toy import Toy
+
+    from autonmi import Campaign, CampaignConfig
+
+    def shares(name: str, runtime: str, gpus: list[int], n: int):
+        cfg = CampaignConfig(run_dir=str(tmp_path / name), runtime=runtime, simulation_gpus=gpus)
+        return Campaign(None, Toy(2), cfg)._gpu_shares(n)
+
+    assert shares("dragon", "dragon", [0, 1, 2, 3], 2) == [[0, 2], [1, 3]]
+    assert shares("dragon-shared", "dragon", [0, 1], 3) == [[0], [1], [0]]
+    assert shares("local", "local", [0, 1, 2, 3], 2) == [[0, 2], [1, 3]]
+
+
+def test_gpu_slots_must_be_at_least_one():
+    from autonmi.population import PopulationConfig
+
+    with pytest.raises(ValueError, match="gpu_slots"):
+        PopulationConfig(gpus=[0], gpu_slots=0)
+
+
+def test_an_executor_whose_simulations_lose_the_gpus_says_so(tmp_path, caplog):
+    """An application's own process pool: its simulations are made to see no GPU, and the population
+    warns, since they may have used the job's GPUs before (`gpus` runs them on GPUs)."""
+    from recovery_toy import Toy
+
+    with caplog.at_level(logging.WARNING, logger="autonmi.population"):
+        _population(tmp_path, Toy(2), workers=1, executor=f"{__name__}:plain_spawn_pool")
+    assert any("see no GPU" in r.getMessage() for r in caplog.records), caplog.text
+    caplog.clear()
+    with caplog.at_level(logging.WARNING, logger="autonmi.population"):
+        _population(tmp_path / "own", Toy(2), workers=1, executor="autonmi.pools:spawn_pool")
+    assert not any("see no GPU" in r.getMessage() for r in caplog.records), caplog.text
 
 
 def test_a_population_with_gpus_and_an_executor_is_refused(tmp_path):
