@@ -73,8 +73,9 @@ A run directory holds one run: remove `runs/toy` before you run it again.
 The documentation is in `docs/`, built with MkDocs:
 
 ```bash
-pip install -r docs/requirements.txt
-mkdocs serve
+uv venv --python 3.12 .venv/docs
+uv pip install --python .venv/docs/bin/python -r docs/requirements.txt
+.venv/docs/bin/mkdocs serve
 ```
 
 - [Getting started](docs/getting-started.md): the two environments and a first run.
