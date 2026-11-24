@@ -11,7 +11,9 @@ backend. `cpu`: each population has 2 CPU workers. `gpu`: GPU-only populations (
 PyTorch when it is here. Every simulation reports the node it ran on and the GPU it saw. The report
 holds the runtime's nodes and each population's node, GPUs and simulations.
 
-The process ends with `os._exit` once the report is written, as `dragon_recovery.py` does.
+`AUTONMI_KILL_GRACE` sets the mini-app's backend's `kill_grace`: how long a population's process may
+take to exit after its result before RHAPSODY kills it. The process ends with `os._exit` once the
+report is written, as `dragon_recovery.py` does.
 """
 
 from __future__ import annotations
@@ -46,7 +48,10 @@ async def main(mode: str, report: Path, args: list[str]) -> dict:
         gpus = json.loads(args[1]) if len(args) > 1 else "all"
     else:
         raise ValueError(f"unknown mode {mode!r}")
-    backend = await DragonNativeExecutionBackend(workers_per_node=0)  # population tasks are processes
+    # population tasks are processes; AUTONMI_KILL_GRACE: how long one may take to exit after its result
+    grace = os.environ.get("AUTONMI_KILL_GRACE")
+    options = {"kill_grace": float(grace)} if grace else {}
+    backend = await DragonNativeExecutionBackend(workers_per_node=0, **options)
     flow = await WorkflowEngine.create(backend=backend)
     config = CampaignConfig(
         run_dir=str(report.parent / f"run-nodes-{mode}"),

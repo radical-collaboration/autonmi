@@ -60,6 +60,13 @@ def parse(argv=None) -> argparse.Namespace:
         help="one event loop per worker thread for simulation tasks (needs RHAPSODY with rhapsody#163)",
     )
     p.add_argument("--runtime", choices=["local", "dragon"], default="local")
+    p.add_argument(
+        "--kill-grace",
+        type=float,
+        default=None,
+        help="under Dragon, seconds a population's process may take to exit after its result before "
+        "RHAPSODY kills it (its kill_grace; RHAPSODY's default is 2 s)",
+    )
     p.add_argument("--mcp-servers", type=int, default=4)
     p.add_argument("--toolservices", type=int, default=8, help="at most one per population")
     p.add_argument("--lookup-calls", type=int, default=d.lookup_calls)
@@ -99,7 +106,8 @@ async def make_backend(cfg: argparse.Namespace):
     if cfg.runtime == "dragon":
         from rhapsody.backends import DragonNativeExecutionBackend
 
-        return await DragonNativeExecutionBackend(workers_per_node=2)
+        options = {} if cfg.kill_grace is None else {"kill_grace": cfg.kill_grace}
+        return await DragonNativeExecutionBackend(workers_per_node=2, **options)
     from rhapsody.backends import ConcurrentExecutionBackend
 
     return await ConcurrentExecutionBackend(ThreadPoolExecutor(max_workers=4))
