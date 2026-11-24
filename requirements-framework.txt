@@ -1,0 +1,23 @@
+# AUTONMI's framework (src/autonmi), for CI's `framework` job and for runs: the commits it needs until
+# they are released. The demo (src/rascal) stays on requirements-ci.txt: Flowgentic 0.6.0 changes the
+# fleet API that the demo uses, so the two run in separate environments.
+mcp==2.3.0
+mcp-types==2.3.0
+# RHAPSODY main at its merge of rhapsody#121 (eac7ceb), the native Dragon backend: a function task
+# that runs as its own Dragon process is reported on its result, not on its process's exit, and gets
+# kill_grace to exit before shutdown kills it; with rhapsody#164 (the Concurrent backend releases a
+# finished task) and its telemetry (the engines' checkpoints). The demo stays on 2523ead
+rhapsody-py[telemetry] @ git+https://github.com/radical-cybertools/rhapsody@eac7ceb033e4cd7b7ed64e572461d77b8f68e812
+# Flowgentic 0.6.0, the tag v0.6.0 (not on PyPI): its loop, task tools on AsyncFlow, the runner API
+# (current_agent, activity, wait, per-call model arguments) and the telemetry reader (read_export)
+flowgentic[rhapsody,mcp] @ git+https://github.com/stride-research/flowgentic@22434ac9bb8e75b8b4aedd6256e57ecddd393a34
+# AsyncFlow main's merge of radical.asyncflow#139 (the joinable shutdown), as wfMiniAPI 0.2.0 pins it
+radical.asyncflow @ git+https://github.com/radical-cybertools/radical.asyncflow@3f18cc86596aaafa6a7efff20b7fefb8e11e9fc9
+opentelemetry-sdk>=1.30
+# simulations on spawned processes (PopulationConfig.executor): RHAPSODY's process pools pickle with it
+cloudpickle>=3
+# wfMiniAPI: workflow-mini-apps main with #49 merged (57a886ac81ccc3c805ea9f0b64b1da262e02ceb3). CI installs it from a
+# clone, whose tests/equivalence/contract_check.py checks the examples' shape:
+#   git clone https://github.com/radical-cybertools/workflow-mini-apps ../workflow-mini-apps
+#   git -C ../workflow-mini-apps checkout 57a886ac81ccc3c805ea9f0b64b1da262e02ceb3
+#   pip install -r requirements-framework.txt -e ../workflow-mini-apps -e '.[test,framework]'

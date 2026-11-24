@@ -317,3 +317,129 @@ a 100K run's simulation workers do:
 `pytest` runs the unit tests and a local end-to-end campaign (100 agents, two agent processes). The
 same campaign under Dragon, with RaDEX and RHAPSODY's native backend, runs with `jobs/submit test`.
 CI runs everything but the Dragon test.
+
+## The framework (experimental)
+
+`src/autonmi/` grows the framework beside `rascal`, which runs the demo. A mini-app is an AsyncFlow
+application: its script owns the engine, its telemetry and workflow-mini-apps' `MiniApp`. AUTONMI adds
+populations of agents to its graph, each population with an AsyncFlow engine of its own, so every
+simulation is an AsyncFlow task. An application gives an agent definition: a tool-calling agent run by
+Flowgentic's loop, or a scripted agent whose code chooses each step.
+
+- `autonmi.apps.screening`: this benchmark's workload, imported from `rascal`, on Flowgentic's loop.
+  With the stub model its per-agent results equal `rascal-launch`'s (`scripts/parity_screening.py`).
+- Scripted agents (`autonmi.scripted`): the application's code chooses each step, and the model is one
+  of its services. A step may be a coroutine that calls the model through the fleet (`ask`), and a
+  `SimulateAll` submits several simulations at once and waits for all of them: a fan-out with a
+  barrier, suspended until the last one ends.
+- The fusion mini-app's layer for AUTONMI belongs in fusion's own repository (mattebaughman/fusion_miniapp,
+  proposed as `fusion_miniapp/layer_autonmi.py`, beside its LangGraph and Academy layers): its campaigns
+  are scripted agents, and their results equal the other two layers'.
+- The run's telemetry: the run's `MiniApp` assembles and verifies it. Each population's engine is a
+  part of the run, with a `MiniApp` of its own; Flowgentic's OpenTelemetry export and the
+  application's rows are components with verifiers (`autonmi.telemetry.verify_export`, on Flowgentic's
+  own reader `flowgentic.telemetry.read_export`, and `autonmi.assemble.verify_rows`); the checks across
+  them are in `autonmi.assemble`. The report is `RUN/launcher/*.wfminiapi.report.json`;
+  `python -m wfMiniAPI.verify RUN/launcher` verifies the run again from its files. `autonmi.assemble`
+  then writes the summary, `summary.json`.
+- The export (`CampaignConfig.telemetry`, `autonmi.telemetry.Telemetry`) is Flowgentic's setup for
+  scale by default: a tenth of the agents' spans, no exemplars, metrics every 10 s. A parity run keeps
+  every span (`Telemetry.every_span()`, or the example's `--span-ratio 1`), and the export's check then
+  compares each fleet's `chat` spans with its calls.
+- An application's rows carry `agent_id`, `finished` and `simulations`, the tasks its agent's task
+  tools completed (an agent that failed included); AUTONMI adds the agent's end and its model calls
+  (`AgentDefinition.rows`).
+- The populations run as one. When one fails, or the run outlasts `CampaignConfig.timeout_s`, the
+  campaign cancels the others, waits for them, records why (`RUN/app/failure.json`, and the check
+  `every_population_ran` in the run's report) and raises; the services stop only after.
+
+```bash
+.venv/bin/python examples/screening/miniapp.py --agents 200 --populations 2 --sim-median 0.05 --no-burn
+```
+
+### Where it runs
+
+| | `--runtime local` (default) | `--runtime dragon` |
+|---|---|---|
+| The mini-app's engine | RHAPSODY's Concurrent backend | RHAPSODY's native Dragon backend |
+| A population | an AsyncFlow block, in the mini-app's process | an AsyncFlow function task with `process_template={}`: a Dragon process of its own |
+| Its engine, for the simulations | a Concurrent backend (`--reuse-event-loop`: one event loop per worker thread, rhapsody#163) | a native backend of its own (`--workers` pool workers) |
+| The store | in memory | RaDEX, through RHAPSODY's `DragonDataBackend` |
+| Tool services | threads, one per population (at most `--toolservices`) | Dragon processes on Dragon queues, one per population |
+| MCP servers | `--mcp-servers` processes on 127.0.0.1 (4, as the demo) | the same |
+| Flowgentic's OpenTelemetry export | `RUN/otel/` | one per population process, `RUN/otel/p<index>/`, merged by the assembly |
+
+The services and the store are the demo's own (`rascal.launch.runtime`); under Dragon the store is
+`CampaignConfig.store_managers` RaDEX managers of `store_manager_gib` each (4 of 2 GiB by default).
+Under Dragon a campaign runs on one node, and refuses more: populations are not placed on nodes yet,
+and each one's native backend would start its workers on every node. Run the mini-app with
+`dragon -s`:
+
+```bash
+python -m dragon -s examples/screening/miniapp.py --runtime dragon --populations 2 --workers 52 \
+    --model openai --endpoints-file FLEET/endpoints --api-key-file FLEET/api-key
+```
+
+`--model openai` calls the demo's model job (`jobs/model.sh`), once every server in its `endpoints`
+answers: one Flowgentic `HTTPTransport` per server, with the demo's settings (temperature 0, 512 tokens,
+thinking off), the demo's admission caps (`--cap-tokens`, `--cap-requests`), and the demo's recovery
+(a server that goes away is waited for up to 30 minutes, its files read again after a requeue;
+`autonmi.models`). The mini-app samples the servers' counters over the campaign (the demo's
+`VllmSampler`) into `RUN/vllm/vllm.json`, and the run's checks compare them with Flowgentic's records.
+
+### The run's checks
+
+| Check | What it compares |
+|---|---|
+| `telemetry_complete` | every part (the mini-app's engine, each population's) and component (Flowgentic's export, the rows, the servers' counters) complete |
+| `telemetry_complete`, for Flowgentic's export | also Flowgentic's own check (`Export.check`): every process's metrics, no file cut short, and each fleet's `chat` spans against its calls (with sampled spans, never more spans than calls) |
+| `simulation_tasks_match_the_application` | per population, the tasks its engine completed (it runs only its agents' task tools) and the simulations its agents counted |
+| `fleet_calls_match_the_rows` | the fleets' successful calls in Flowgentic's metrics and the model calls in the agents' rows: a call sent again after an outage counts once |
+| `tokens_match_the_servers` | with `--model openai`: the prompt and generated tokens and the successful calls the fleets counted, against the servers' own counters (`Export.check_servers`); not compared when a server restarted or the model job moved in the run, whose counters then miss part of it |
+| `every_agent_has_a_row`, `every_done_agent_has_its_result` | every agent has a row; no agent ended `done` without its result (`finished`), the failed, cancelled and interrupted ones named in the detail |
+| the application's | for the screening benchmark: every agent verifies, the model calls are as scripted, the tensors go to the store and back |
+
+### What it needs
+
+Flowgentic 0.6.0 (its loop, task tools on AsyncFlow, the public runner API and the telemetry reader;
+tagged `v0.6.0`, not on PyPI), AsyncFlow with its joinable shutdown (radical.asyncflow#139, merged on
+`main`), workflow-mini-apps' `MiniApp` for runs of many engines (radical-cybertools/workflow-mini-apps#49,
+not merged yet), RHAPSODY's native Dragon backend (rhapsody#121, merged on `main`) and its telemetry, `opentelemetry-sdk`, and
+`cloudpickle` for simulations on spawned processes (`PopulationConfig.executor`).
+`requirements-framework.txt` pins the commits; the `framework` extra names the packages. The demo stays
+on `requirements-ci.txt`: Flowgentic 0.6.0 changes the fleet API the demo uses, so the two need
+separate environments.
+
+### Tests
+
+`tests/test_autonmi.py`, `tests/test_autonmi_units.py` and `tests/test_scripted.py`, in CI's `framework`
+job; they skip without the framework's dependencies, as in the `unit` job. `tests/test_scripted.py` runs a
+toy scripted application through a population: the fan-out, steps that call the model, suspension, the
+cap on live agents, simulations on spawned processes, the runner's refusals, and a campaign whose
+populations fail or run out of time. The others run the example, the demo's tool path (4 MCP servers, a
+tool service per population), the vLLM path against two fake servers (`tests/fake_vllm.py`: the
+screening stub behind OpenAI's chat API, with vLLM's `/health` and counters), a model outage the fleet
+waits out, and workflow-mini-apps' contract check on the example. The Dragon test starts its own
+runtime, so run it on a node with Dragon, outside `dragon`:
+
+```bash
+AUTONMI_DRAGON_TEST=1 python -m pytest -m dragon tests/test_autonmi.py
+```
+
+`AUTONMI_STACKS=<s>` writes every thread's stack every s seconds: in the mini-app's process
+(`RUN/launcher-stacks.txt`), and under Dragon in a population's process once it has returned
+(`RUN/populations/p<index>/stacks.txt`), where it should exit at once. It found a population's process
+stuck at exit releasing a Dragon queue; populations now close their queues before they return,
+whatever fails before, and RHAPSODY's native backend reports a function task on its result
+(rhapsody#121).
+
+### Runs
+
+The first runs: one process with the stub at 1K and 10K agents, and end to end under Dragon with vLLM
+at the demo's 1K setting, 1,000 of 1,000 agents identical to the demo's. Their records, with their job
+scripts, are kept with the project's experiment records. `scripts/parity_screening.py` compares a run's
+agents with the demo's, and `scripts/compare_e2e.py` puts the demo's and the framework's runs side by
+side.
+
+Not yet ported to the screening application: notes, the reasoning knob, the nudge, long tool results.
+Not yet built: the services as AsyncFlow services, populations placed across nodes.

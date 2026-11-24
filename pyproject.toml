@@ -24,6 +24,19 @@ dependencies = [
 
 [project.optional-dependencies]
 test = ["pytest>=8", "anyio>=4"]
+# AUTONMI's framework (src/autonmi). It needs Flowgentic 0.6.0 (tagged v0.6.0, not on PyPI), AsyncFlow
+# with its joinable shutdown (radical.asyncflow#139: on main), wfMiniAPI's MiniApp for runs of many
+# engines (radical-cybertools/workflow-mini-apps#49: merged, not released; 0.2.0 lacks it), and RHAPSODY with
+# rhapsody#121's native backend. Install the commits in requirements-framework.txt; the demo
+# (src/rascal) stays on requirements-ci.txt's Flowgentic 0.5.1.
+framework = [
+    "flowgentic[rhapsody,mcp]>=0.6,<0.7",
+    "radical.asyncflow>=0.7",
+    "wfMiniAPI",
+    "rhapsody-py[telemetry]",
+    "opentelemetry-sdk>=1.30",
+    "cloudpickle>=3",
+]
 
 [project.scripts]
 rascal-launch = "rascal.launch.cli:main"
