@@ -1,0 +1,128 @@
+site_name: AUTONMI
+site_description: "AUTONMI runs populations of agents as nodes of an AsyncFlow application's graph, at HPC scale, on Flowgentic, RHAPSODY, RaDEX and Dragon."
+repo_url: https://github.com/radical-experiments/autonmi
+repo_name: radical-experiments/autonmi
+
+nav:
+  - Home: index.md
+  - Getting started: getting-started.md
+  - Concepts:
+      - The mini-app: concepts/miniapp.md
+      - Populations: concepts/populations.md
+      - Agent definitions: concepts/agents.md
+      - Services: concepts/services.md
+      - Placement: concepts/placement.md
+      - Failures: concepts/failures.md
+      - Telemetry and checks: concepts/telemetry.md
+  - Guides:
+      - Write an application: guides/write-an-application.md
+      - Run under Dragon: guides/dragon.md
+      - Model servers: guides/model-servers.md
+      - GPUs for simulations: guides/gpus.md
+      - Live dashboard: guides/live-dashboard.md
+  - The demo:
+      - Screening benchmark: demo/index.md
+      - Knobs: demo/knobs.md
+      - Running on Slurm: demo/slurm.md
+      - Measuring a run: demo/measuring.md
+  - Reference:
+      - Command line: reference/cli.md
+      - Settings: reference/settings.md
+      - Run directory: reference/run-directory.md
+      - API: api/
+  - Changelog: changelog.md
+
+# Report every link MkDocs cannot resolve, so that the strict build fails on it.
+validation:
+  omitted_files: warn
+  absolute_links: warn
+  unrecognized_links: warn
+  anchors: warn
+
+# Runnable examples, included in pages; the build's own files. Not pages, and not published.
+exclude_docs: |
+  examples/
+  generate_api_reference.py
+  requirements.txt
+
+theme:
+  name: material
+  features:
+    - navigation.tabs
+    - navigation.sections
+    - navigation.top
+    - toc.follow
+    - search.suggest
+    - search.highlight
+    - content.code.copy
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: indigo
+      accent: teal
+      toggle:
+        icon: material/weather-night
+        name: Switch to dark mode
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: indigo
+      accent: teal
+      toggle:
+        icon: material/weather-sunny
+        name: Switch to light mode
+
+extra_css:
+  - styles/overrides.css
+
+markdown_extensions:
+  - admonition
+  - toc:
+      permalink: true
+  - tables
+  - def_list
+  - attr_list
+  - md_in_html
+  - pymdownx.details
+  - pymdownx.superfences
+  - pymdownx.highlight:
+      anchor_linenums: true
+  - pymdownx.inlinehilite
+  # Code blocks include files from the repository root; a missing file fails the build.
+  - pymdownx.snippets:
+      base_path: ["."]
+      check_paths: true
+  - pymdownx.tabbed:
+      alternate_style: true
+
+plugins:
+  - search
+  - gen-files:
+      scripts:
+        - docs/generate_api_reference.py
+  - literate-nav:
+      nav_file: SUMMARY.md
+  - section-index
+  - mkdocstrings:
+      default_handler: python
+      handlers:
+        python:
+          # Read from the source tree: the docs build needs neither the package nor its dependencies.
+          paths: [src]
+          options:
+            docstring_style: google
+            docstring_options:
+              ignore_init_summary: true
+            merge_init_into_class: true
+            show_source: false
+            members_order: source
+            separate_signature: true
+            show_signature_annotations: true
+            signature_crossrefs: true
+            show_root_heading: true
+            show_root_full_path: true
+            show_root_toc_entry: true
+            show_symbol_type_heading: true
+            show_symbol_type_toc: true
+            show_submodules: false
+            filters: ["!^_"]
+            summary: true
