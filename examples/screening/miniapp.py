@@ -198,6 +198,12 @@ async def miniapp_workflow(cfg, flow, run_dir: Path, logger, app) -> bool:
         ranking = await rank_candidates(campaign.store_spec, bench.agents)
         (run_dir / "app" / "ranking.json").write_text(json.dumps(ranking, indent=1) + "\n")
         return campaign.check()
+    except BaseException:  # why, written before the teardown, which can hang under Dragon
+        import traceback
+
+        (run_dir / "app").mkdir(parents=True, exist_ok=True)
+        (run_dir / "app" / "workflow-error.txt").write_text(traceback.format_exc())
+        raise
     finally:
         await campaign.close()
 
