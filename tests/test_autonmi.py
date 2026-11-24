@@ -145,7 +145,7 @@ def test_screening_against_model_servers(tmp_path):
     from fake_vllm import FakeVllm
 
     from autonmi.apps.screening.stub import ScreeningStub
-    from rascal.config import Benchmark
+    from autonmi.demo.config import Benchmark
 
     bench = Benchmark(agents=30, lookup_calls=0)
     with FakeVllm(ScreeningStub(bench), key="secret") as a, FakeVllm(ScreeningStub(bench), key="secret") as b:
@@ -178,7 +178,7 @@ def test_a_model_outage_the_fleet_waits_out_passes(tmp_path):
     from fake_vllm import FakeVllm
 
     from autonmi.apps.screening.stub import ScreeningStub
-    from rascal.config import Benchmark
+    from autonmi.demo.config import Benchmark
 
     bench = Benchmark(agents=30, lookup_calls=0)
     with (
@@ -217,7 +217,7 @@ def test_screening_under_dragon(tmp_path):
     from fake_vllm import FakeVllm
 
     from autonmi.apps.screening.stub import ScreeningStub
-    from rascal.config import Benchmark
+    from autonmi.demo.config import Benchmark
 
     agents = int(os.environ.get("AUTONMI_DRAGON_AGENTS", "100"))
     bench = Benchmark(agents=agents)

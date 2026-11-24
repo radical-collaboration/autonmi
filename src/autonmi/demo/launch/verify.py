@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from rascal.config import Benchmark
-from rascal.workflow import physics
+from autonmi.demo.config import Benchmark
+from autonmi.demo.workflow import physics
 
 
 def read_reports(store, n: int) -> dict[str, dict | None]:

@@ -1,6 +1,6 @@
 """Size a campaign: the GPUs and cores that A agents need to finish in time T, from measured rates.
 
-    python -m rascal.launch.size sizing.json [--agents 100000] [--times 3600,1800] [--out table.md]
+    python -m autonmi.demo.launch.size sizing.json [--agents 100000] [--times 3600,1800] [--out table.md]
 
 For a campaign that should finish in time T:
 
@@ -21,7 +21,7 @@ replica for that setting's calls, on one machine. New machines' rates drop in as
         {"setting": "<setting>", "model": "Qwen3-8B", "gpu": "RTX PRO 6000 Blackwell 96 GB",
          "gpus_per_replica": 1, "calls_per_s": 9.4, "contexts": "evicted", "source": "..."},
         {"setting": "<setting>", "model": ..., "gpu": ..., "probe": "rate.json", "n": 128, "mode": "evicted",
-         "think_budget": 0},                                        # a point of `rascal.launch.rate`'s output
+         "think_budget": 0},                                        # a point of `autonmi.demo.launch.rate`'s output
         {..., "probe": "rate.json", "n": 128, "mode": "evicted", "rate": "after_warmup"},  # its rate after the warm-up
         {"setting": "<setting>", "model": ..., "gpu": ..., "campaign": "RUN/summary.json"},  # calls/s per replica
         ...]}
@@ -43,7 +43,7 @@ import json
 import math
 from pathlib import Path
 
-from rascal.config import Benchmark
+from autonmi.demo.config import Benchmark
 
 
 def setting_from_summary(path: Path) -> dict:

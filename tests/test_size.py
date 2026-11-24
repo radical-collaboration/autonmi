@@ -4,8 +4,8 @@ import json
 
 import pytest
 
-from rascal.config import Benchmark
-from rascal.launch import size
+from autonmi.demo.config import Benchmark
+from autonmi.demo.launch import size
 
 
 def summary(path, agents, calls, sims, core_s, calls_per_s, replicas):

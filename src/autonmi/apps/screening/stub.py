@@ -1,6 +1,6 @@
 """The screening stub as a Flowgentic transport: it plays the workflow from OpenAI-format messages.
 
-The same decisions as `rascal.workflow.stub.WorkflowStub.next_call`, read from Flowgentic's loop's
+The same decisions as `autonmi.demo.workflow.stub.WorkflowStub.next_call`, read from Flowgentic's loop's
 messages (dicts, tool results named through their call's id), so a run without GPUs keeps the
 workflow's shape and its per-agent results equal the demo's. Usage is counted as characters / 4, as
 there. Not yet ported: notes (`plan_calls`), thinking (`think_budget`) and the prefix cache.
@@ -14,8 +14,8 @@ import re
 
 from flowgentic.fleet import Reply, ToolCall, Usage
 
-from rascal.config import Benchmark
-from rascal.workflow import physics
+from autonmi.demo.config import Benchmark
+from autonmi.demo.workflow import physics
 
 CID = re.compile(r"mat-\d{6}")
 

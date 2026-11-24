@@ -21,7 +21,7 @@ import math
 from itertools import pairwise
 from pathlib import Path
 
-from rascal.telemetry import percentiles
+from autonmi.demo.telemetry import percentiles
 
 BLOCK = 16  # vLLM's KV block, in tokens: the prefix cache keeps whole blocks
 GAP_EDGES = (0, 5, 15, 30, 60, 120, 300, math.inf)

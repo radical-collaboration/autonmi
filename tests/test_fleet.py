@@ -1,4 +1,4 @@
-"""The fleet client (Flowgentic's, with rascal's records): stable routing, the admission cap,
+"""The fleet client (Flowgentic's, with the demo's records): stable routing, the admission cap,
 timings and deviation counts."""
 
 import asyncio
@@ -9,8 +9,8 @@ from flowgentic import _agents
 from flowgentic.fleet import AgentAffinity, ReplicaLoad
 from langchain_core.messages import AIMessage, HumanMessage
 
-from rascal.fleet import Fleet
-from rascal.telemetry import HOST, MODEL, AgentStates
+from autonmi.demo.fleet import Fleet
+from autonmi.demo.telemetry import HOST, MODEL, AgentStates
 
 
 def route(thread_id: str, replicas: int) -> int:

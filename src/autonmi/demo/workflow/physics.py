@@ -37,7 +37,7 @@ import math
 import random
 from dataclasses import dataclass
 
-from rascal.config import Benchmark
+from autonmi.demo.config import Benchmark
 
 T_RANGE = (300.0, 1500.0)  # K
 D_RANGE = (0.0, 0.25)  # dopant fraction
@@ -97,6 +97,7 @@ def _clip(x: float, lo_hi: tuple[float, float]) -> float:
 
 def candidate(index: int, bench: Benchmark) -> Candidate:
     """Candidate `index` of the run with `bench`'s seed. `random.Random(str)` is stable across processes."""
+    # the seed's string keeps the demo's old name: the workload's results depend on it
     r = random.Random(f"rascal/{bench.seed}/{index}")
     t_opt = r.uniform(600.0, 1200.0)
     d_opt = r.uniform(0.05, 0.20)
@@ -119,6 +120,7 @@ def cost_scale(index: int, bench: Benchmark) -> float:
     """Candidate `index`'s simulation-cost scale: lognormal, median 1, shape `sim_cost_sigma` (1 with 0)."""
     if bench.sim_cost_sigma <= 0:
         return 1.0
+    # the seed's string keeps the demo's old name: the workload's results depend on it
     return random.Random(f"rascal-cost/{bench.seed}/{index}").lognormvariate(0.0, bench.sim_cost_sigma)
 
 
@@ -220,6 +222,7 @@ def suspends(cid: str, n: int, bench: Benchmark) -> bool:
         return True
     if f <= 0.0:
         return False
+    # the seed's string keeps the demo's old name: the workload's results depend on it
     return random.Random(f"rascal-suspend/{bench.seed}/{cid}/{n}").random() < f
 
 
@@ -233,6 +236,7 @@ def sim_seconds(c: Candidate, temperature: float, doping: float, bench: Benchmar
     if bench.sim_distribution == "fixed":
         seconds = bench.sim_median_s
     else:
+        # the seed's string keeps the demo's old name: the workload's results depend on it
         r = random.Random(f"rascal-sim/{bench.seed}/{c.cid}/{temperature:.3f}/{doping:.5f}")
         if bench.sim_distribution == "uniform":
             seconds = r.uniform(*bench.sim_range_s)
@@ -279,6 +283,7 @@ def reference_document(c: Candidate, bench: Benchmark, tokens: int | None = None
     """Seeded text of about `tokens` (default `bench.tool_result_tokens`) tokens: sentences of 8 to
     18 one-token words, each one more token for its full stop."""
     k = bench.tool_result_tokens if tokens is None else tokens
+    # the seed's string keeps the demo's old name: the workload's results depend on it
     r = random.Random(f"rascal-doc/{bench.seed}/{c.cid}")
     sentences, t = [], 0
     while t < k:
@@ -296,6 +301,7 @@ def spectrum_sample(values, tokens: int, key: str) -> list[float]:
     n = max(1, round(tokens / TOKENS_PER_VALUE))
     if m == 0:
         return []
+    # the seed's string keeps the demo's old name: the workload's results depend on it
     r = random.Random(f"rascal-spectrum/{key}")
     step = (m - 1) / (n - 1) if n > 1 else 0.0
     return [round(float(values[round(i * step)]) + r.uniform(0.001, 0.01), 4) for i in range(n)]
@@ -303,4 +309,5 @@ def spectrum_sample(values, tokens: int, key: str) -> list[float]:
 
 def mcp_latency_ms(cid: str, call: int, bench: Benchmark) -> float:
     lo, hi = bench.mcp_latency_ms
+    # the seed's string keeps the demo's old name: the workload's results depend on it
     return random.Random(f"rascal-mcp/{bench.seed}/{cid}/{call}").uniform(lo, hi)

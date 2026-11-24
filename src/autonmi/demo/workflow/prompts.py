@@ -4,8 +4,8 @@ With `bench.plan_calls` N the prompt adds the `note` tool and N notes at each de
 before the first simulation, a reflection after each analysis. Without it the prompt is the one
 before that knob, word for word."""
 
-from rascal.config import Benchmark
-from rascal.workflow.physics import D_RANGE, T_RANGE, Candidate, reference
+from autonmi.demo.config import Benchmark
+from autonmi.demo.workflow.physics import D_RANGE, T_RANGE, Candidate, reference
 
 SYSTEM = """You are a materials-screening agent. You optimize the synthesis conditions of one candidate \
 material: the temperature in kelvin ({t_lo:.0f} to {t_hi:.0f}) and the dopant fraction ({d_lo} to {d_hi}). \

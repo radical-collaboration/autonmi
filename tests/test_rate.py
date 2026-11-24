@@ -7,7 +7,7 @@ import time
 import pytest
 from test_end_to_end import campaign
 
-from rascal.launch import rate
+from autonmi.demo.launch import rate
 
 
 @pytest.fixture(scope="module")
@@ -280,7 +280,7 @@ class FakeServer:
 
 
 def test_the_sender_asks_for_the_budget_and_reads_the_reply():
-    from rascal.config import ModelConfig
+    from autonmi.demo.config import ModelConfig
 
     srv = FakeServer(kv_tokens=16_000)
     try:

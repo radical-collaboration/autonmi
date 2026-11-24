@@ -5,7 +5,7 @@ on its population's AsyncFlow engine; it suspends while the task runs), analyzes
 and repeats until the analysis converges, then reports (inline). The scoring is seeded, so every
 agent's best is known and the run verifies itself.
 
-The workload is the demo's, imported from its package (`rascal`): the knobs (`rascal.config.Benchmark`), the physics, the
+The workload is the demo's, imported from its package (`autonmi.demo`): the knobs (`autonmi.demo.config.Benchmark`), the physics, the
 prompt, the simulation's body and the verification. What is new is the agent on Flowgentic's loop
 (OpenAI-format messages, no LangGraph), the stub as a transport, and the simulation as an AsyncFlow
 task. Not yet ported: notes (`plan_calls`), the reasoning knob (`think_budget`), the nudge to an agent
@@ -26,12 +26,12 @@ from pydantic import BaseModel, Field
 
 from autonmi.agent import AgentSpec, Check, PopulationContext, ToolAgent
 from autonmi.apps.screening.stub import ScreeningStub
-from rascal.config import Benchmark
-from rascal.host.compute import Budget, SimulateArgs
-from rascal.launch.verify import read_reports, verify
-from rascal.workflow import physics
-from rascal.workflow.prompts import system_prompt, task_message
-from rascal.workflow.sim import run_simulation
+from autonmi.demo.config import Benchmark
+from autonmi.demo.host.compute import Budget, SimulateArgs
+from autonmi.demo.launch.verify import read_reports, verify
+from autonmi.demo.workflow import physics
+from autonmi.demo.workflow.prompts import system_prompt, task_message
+from autonmi.demo.workflow.sim import run_simulation
 
 _UNSAFE = re.compile(r"[^A-Za-z0-9_.-]")
 
@@ -83,7 +83,7 @@ class Screening:
     def services(self, run_dir: Path, servers: int = 1) -> tuple[list, list[str]]:
         if not self.knobs.lookup_calls:
             return [], []
-        from rascal.toolservice.mcp_server import start_servers
+        from autonmi.demo.toolservice.mcp_server import start_servers
 
         run_dir.mkdir(parents=True, exist_ok=True)
         return start_servers(servers, self.knobs, run_dir)

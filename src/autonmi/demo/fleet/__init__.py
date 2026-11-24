@@ -49,13 +49,13 @@ from flowgentic.fleet import Fleet as FlowgenticFleet
 from flowgentic.fleet import Recovery as FlowgenticRecovery
 from langchain_core.messages import AIMessage, BaseMessage
 
-from rascal.config import ModelConfig
-from rascal.telemetry import AgentStates, percentiles
+from autonmi.demo.config import ModelConfig
+from autonmi.demo.telemetry import AgentStates, percentiles
 
 # Flowgentic 0.5.0's CallRecord has no recovery_s: every call would then fail in `_record`, after
 # the campaign's whole start-up. Stop here instead.
 if "recovery_s" not in {f.name for f in dataclasses.fields(CallRecord)}:
-    raise ImportError("rascal needs Flowgentic 0.5.1 or later: its CallRecord has no recovery_s")
+    raise ImportError("the demo needs Flowgentic 0.5.1 or later: its CallRecord has no recovery_s")
 
 
 def message_chars(messages: list[BaseMessage]) -> int:
@@ -144,7 +144,7 @@ class Fleet:
         self.over_budget = 0  # calls whose thinking tokens exceeded their budget
         self.over_budget_max = 0  # by how many tokens, at most
         self.thinking_counted = "usage"  # how the replicas count thinking tokens (`make_fleet` says)
-        # decision calls (`rascal.workflow.graph.decision_call`), with or without the knob, and those
+        # decision calls (`autonmi.demo.workflow.graph.decision_call`), with or without the knob, and those
         # whose reply had no tool call: the agent then ends without its next simulation or report
         self.decisions = 0
         self.decisions_no_tool_call = 0
@@ -518,7 +518,7 @@ def make_fleet(cfg: ModelConfig, states: AgentStates | None, bench: Any = None, 
             tokenizer = models[0]._tokenizer if models else None  # loaded once by `openai_models`
             recovery = Recovery(cfg, build=lambda url, key: openai_model(cfg, url, key, tokenizer=tokenizer))
     elif cfg.kind == "stub":
-        from rascal.workflow.stub import WorkflowStub
+        from autonmi.demo.workflow.stub import WorkflowStub
 
         stub = {
             "latency_s": cfg.stub_latency_s, "kv_tokens": cfg.stub_kv_tokens, "tool_retries": cfg.stub_tool_retries,

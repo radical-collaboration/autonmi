@@ -1,12 +1,14 @@
 # Sourced by the job scripts: this cluster's settings, the environment, and the Dragon guard.
 # shellcheck source=/dev/null
-source "${RASCAL_REPO:?set by jobs/submit}/jobs/local.env"
+source "${AUTONMI_REPO:?set by jobs/submit}/jobs/local.env"
 # shellcheck source=/dev/null
-source "$RASCAL_VENV/bin/activate"
-export PYTHONPATH="$RASCAL_REPO/src${RASCAL_OVERLAY:+:$RASCAL_OVERLAY}"
-export LD_LIBRARY_PATH="${RASCAL_CUDART:+$RASCAL_CUDART:}${LD_LIBRARY_PATH:-}"
-RASCAL_COMMIT=$(git -C "$RASCAL_REPO" rev-parse --short HEAD 2>/dev/null || cat "$RASCAL_REPO/.git-commit" 2>/dev/null || echo unknown)
-export RASCAL_COMMIT
+source "$AUTONMI_REPO/jobs/old_names.sh"
+# shellcheck source=/dev/null
+source "$AUTONMI_VENV/bin/activate"
+export PYTHONPATH="$AUTONMI_REPO/src${AUTONMI_OVERLAY:+:$AUTONMI_OVERLAY}"
+export LD_LIBRARY_PATH="${AUTONMI_CUDART:+$AUTONMI_CUDART:}${LD_LIBRARY_PATH:-}"
+AUTONMI_COMMIT=$(git -C "$AUTONMI_REPO" rev-parse --short HEAD 2>/dev/null || cat "$AUTONMI_REPO/.git-commit" 2>/dev/null || echo unknown)
+export AUTONMI_COMMIT
 ulimit -n "$(ulimit -Hn)"
 
 # One Dragon runtime per node: stop if another running job of ours on this node has "dragon" in its name.

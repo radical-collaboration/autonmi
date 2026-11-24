@@ -4,8 +4,8 @@ import math
 
 import pytest
 
-from rascal.config import Benchmark
-from rascal.workflow import physics
+from autonmi.demo.config import Benchmark
+from autonmi.demo.workflow import physics
 
 B = Benchmark(agents=2000)
 

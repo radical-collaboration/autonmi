@@ -34,16 +34,16 @@ from flowgentic.langgraph import GraphRunner, KeyValueSaver
 from langchain_core.messages import HumanMessage, SystemMessage, messages_to_dict
 from langchain_core.utils.function_calling import convert_to_openai_tool
 
-from rascal.config import HostConfig
-from rascal.fleet import make_fleet
-from rascal.host.compute import Compute, backend_workers, make_session
-from rascal.store import open_store
-from rascal.telemetry import AgentStates, ProcessSampler, percentiles
-from rascal.toolservice.client import ToolServiceClient
-from rascal.workflow import physics
-from rascal.workflow.graph import build_graph, note_runs
-from rascal.workflow.prompts import NUDGE, system_prompt, task_message
-from rascal.workflow.tools import make_tools
+from autonmi.demo.config import HostConfig
+from autonmi.demo.fleet import make_fleet
+from autonmi.demo.host.compute import Compute, backend_workers, make_session
+from autonmi.demo.store import open_store
+from autonmi.demo.telemetry import AgentStates, ProcessSampler, percentiles
+from autonmi.demo.toolservice.client import ToolServiceClient
+from autonmi.demo.workflow import physics
+from autonmi.demo.workflow.graph import build_graph, note_runs
+from autonmi.demo.workflow.prompts import NUDGE, system_prompt, task_message
+from autonmi.demo.workflow.tools import make_tools
 
 
 @dataclass(slots=True)

@@ -38,9 +38,9 @@ from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, ToolMe
 from langchain_core.outputs import ChatGeneration, ChatResult
 from pydantic import ConfigDict
 
-from rascal.config import Benchmark
-from rascal.workflow import physics
-from rascal.workflow.graph import DECIDES_AFTER, NOTE, trailing_notes
+from autonmi.demo.config import Benchmark
+from autonmi.demo.workflow import physics
+from autonmi.demo.workflow.graph import DECIDES_AFTER, NOTE, trailing_notes
 
 CID = re.compile(r"mat-\d{6}")
 
@@ -71,7 +71,7 @@ class WorkflowStub(BaseChatModel):
 
     @property
     def _llm_type(self) -> str:
-        return "rascal-workflow-stub"
+        return "autonmi-workflow-stub"
 
     def bind_tools(self, tools: list, **kwargs: Any) -> WorkflowStub:
         return self
@@ -139,6 +139,7 @@ class WorkflowStub(BaseChatModel):
         found = CID.search(str(human.content)) if human is not None else None
         n = sum(1 for m in messages if isinstance(m, AIMessage))
         seed = (self.bench or Benchmark()).seed
+        # the seed's string keeps the demo's old name: the workload's results depend on it
         r = random.Random(f"rascal-think/{seed}/{found.group(0) if found else ''}/{n}")
         return min(budget, max(1, round(r.lognormvariate(math.log(self.think_median), self.think_sigma))))
 

@@ -6,7 +6,7 @@ import weakref
 import pytest
 from flowgentic.host import Agent, Finished
 
-from rascal.host.agent_host import AgentRecord, _Runner
+from autonmi.demo.host.agent_host import AgentRecord, _Runner
 
 
 class Snapshot:
@@ -58,7 +58,7 @@ def test_the_host_records_cancelled_agents_and_keeps_each_simulations_budget():
     from collections import Counter
     from types import SimpleNamespace
 
-    from rascal.host.agent_host import AgentHost
+    from autonmi.demo.host.agent_host import AgentHost
 
     host = AgentHost.__new__(AgentHost)
     host.records = {"a": AgentRecord("a"), "b": AgentRecord("b")}

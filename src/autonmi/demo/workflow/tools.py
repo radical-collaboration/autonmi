@@ -1,7 +1,7 @@
 """The tools: four, and `note` with notes on.
 
 - `simulate(temperature, doping)`: a Flowgentic task tool, a RHAPSODY function task in the agent
-  process's session (see `rascal.host.compute`). Returns the RaDEX key of its result tensor. The
+  process's session (see `autonmi.demo.host.compute`). Returns the RaDEX key of its result tensor. The
   agent suspends before it with a seeded draw, and a repeat (LangGraph runs the call again when a
   suspended agent resumes) returns the first call's result without running again.
 - `lookup_reference(material)`: a Flowgentic MCP tool on the reference-data server, called through
@@ -23,7 +23,7 @@ about K tokens of numbers (`physics.spectrum_sample`), after its other fields.
 
 `analyze`, `report` and `note` run inline and return a JSON object as text; their errors are JSON too
 (`{"error": ...}`), so the model reads them. `ctx` is the agent host
-(`rascal.host.agent_host.AgentHost`): its `bench`, `compute`, `store`, `records` and `candidates`.
+(`autonmi.demo.host.agent_host.AgentHost`): its `bench`, `compute`, `store`, `records` and `candidates`.
 """
 
 from __future__ import annotations
@@ -40,8 +40,8 @@ from langchain_core.tools import InjectedToolCallId, tool
 from langgraph.prebuilt import InjectedState
 from pydantic import BaseModel, Field
 
-from rascal.workflow import physics
-from rascal.workflow.graph import trailing_notes
+from autonmi.demo.workflow import physics
+from autonmi.demo.workflow.graph import trailing_notes
 
 
 class LookupArgs(BaseModel):

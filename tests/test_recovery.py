@@ -62,7 +62,7 @@ def _cuda_gpus() -> list[int]:
 
 def _population(tmp_path, toy, **settings):
     from autonmi.population import PopulationConfig, run_population
-    from rascal.store import forget_store, open_store
+    from autonmi.demo.store import forget_store, open_store
 
     cfg = PopulationConfig(stagger_interval_s=0.0, **settings)
     spec = f"memory:recovery-{tmp_path.name}"

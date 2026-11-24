@@ -8,7 +8,7 @@ into the run directory, where `autonmi.assemble` reads it back.
 An application gives an `AgentDefinition`: how its agents decide, their tools, their knobs and
 their checks. The synthetic screening benchmark is `autonmi.apps.screening`.
 
-Experimental: the framework grows beside the demo (the `rascal` package), and replaces it once parity
+Experimental: the framework grows beside the demo (`autonmi.demo`), and replaces it once parity
 holds. The demo uses the framework's store, runtimes, tool service and model-server sampler
 (`autonmi.store`, `autonmi.runtime`, `autonmi.toolservice`, `autonmi.vllm`), which need neither
 Flowgentic 0.6.0 nor LangGraph; so the names below load only when they are used. In the demo's

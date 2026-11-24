@@ -1,14 +1,14 @@
 """One model server's rate on a setting's own conversations: calls/s and generated tokens/s at N
 requests in flight, as spike part 2's G2 measured it, for any setting of the benchmark.
 
-    python -m rascal.launch.rate --run RUN_DIR --endpoints-file FLEET/endpoints --api-key-file FLEET/api-key \\
+    python -m autonmi.demo.launch.rate --run RUN_DIR --endpoints-file FLEET/endpoints --api-key-file FLEET/api-key \\
         --ns 64,128 --modes cached,evicted --think-budgets 0,256 --out rates.json
 
-The load replays the conversations a campaign kept (`rascal-launch --keep-conversations k`): each
+The load replays the conversations a campaign kept (`autonmi-launch --keep-conversations k`): each
 call sends a recorded conversation up to one of its model calls, with the run's tools and the
 model's settings, and lets the server answer; the answer is counted and dropped. So the prompts have
 the setting's exact shape (its tool results, notes, context lengths), and the replies are the
-model's own. A decision call (`rascal.workflow.graph.decision_call`) gets the thinking budget.
+model's own. A decision call (`autonmi.demo.workflow.graph.decision_call`) gets the thinking budget.
 
 Two ways to walk the conversations:
 
@@ -28,10 +28,10 @@ Two ways to walk the conversations:
 
 A point's window opens when every worker has made its first call and closes after `min_calls`
 calls, `min_s` seconds and twice the median latency so far, or at `max_s`. Rates count the calls
-that end in the window; the server's counters (`rascal.telemetry.vllm`) are read every second. A
+that end in the window; the server's counters (`autonmi.demo.telemetry.vllm`) are read every second. A
 window that has not opened by `max_s` starts at the point's start, and the point says so
 (`window_opened: false`); a window that `max_s` cut off before the rule closed it says so too
-(`window_complete: false`): its rate is not G2's steady state, and `rascal.launch.size` refuses it
+(`window_complete: false`): its rate is not G2's steady state, and `autonmi.demo.launch.size` refuses it
 unless the entry asks for the rate after the warm-up. For slow points that rate, after the first
 `warmup_s`, is given too, when that span is at least `min_s`.
 """
@@ -50,8 +50,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Awaitable, Callable
 
-from rascal.config import Benchmark, ModelConfig
-from rascal.telemetry import percentiles
+from autonmi.demo.config import Benchmark, ModelConfig
+from autonmi.demo.telemetry import percentiles
 
 
 @dataclass(frozen=True)
@@ -72,7 +72,7 @@ def conversations(run_dir: str | Path, limit: int = 0) -> tuple[Benchmark, list[
     `limit` of them, or the first N a walk takes, have the setting's mix of calls."""
     from langchain_core.messages import AIMessage, convert_to_openai_messages, messages_from_dict
 
-    from rascal.workflow.graph import decision_call
+    from autonmi.demo.workflow.graph import decision_call
 
     run_dir = Path(run_dir)
     bench = Benchmark.from_dict(json.loads((run_dir / "summary.json").read_text())["params"]["benchmark"])
@@ -107,8 +107,8 @@ def tool_schemas(bench: Benchmark) -> list[dict]:
     `raw/tools.json`."""
     from langchain_core.utils.function_calling import convert_to_openai_tool
 
-    from rascal.host.compute import SimulateArgs
-    from rascal.workflow.tools import LOOKUP, LookupArgs, inline_tools
+    from autonmi.demo.host.compute import SimulateArgs
+    from autonmi.demo.workflow.tools import LOOKUP, LookupArgs, inline_tools
 
     def schema(name: str, description: str, args) -> dict:
         params = args.model_json_schema()
@@ -219,6 +219,7 @@ async def run_point(
         raise ValueError(f"evicted needs more conversations ({len(convs)}) than requests in flight ({n})")
     if mode == "cached" and len(convs) < n:  # agents sharing a conversation would share its cached context
         raise ValueError(f"cached needs a conversation per agent ({len(convs)} for {n}): give copies (`pool`)")
+    # the seed's string keeps the demo's old name: the workload's results depend on it
     rng = random.Random(f"rascal-rate/{seed}/{mode}/{n}/{budget}")
     records: list[dict] = []
     started: set[int] = set()  # workers that finished their first call
@@ -366,7 +367,7 @@ def summarize(
 
 def vllm_window(raw: dict, t0: float, t1: float) -> dict:
     """The server's gauges (mean, max) and counters (per second) over a window, from `VllmSampler.raw()`."""
-    from rascal.telemetry.vllm import kv_capacity
+    from autonmi.demo.telemetry.vllm import kv_capacity
 
     out: dict[str, Any] = {}
     for url, s in raw["series"].items():
@@ -415,8 +416,8 @@ def table(points: list[dict]) -> str:
 
 
 async def main_async(a: argparse.Namespace) -> dict:
-    from rascal.fleet import load_tokenizer
-    from rascal.telemetry.vllm import VllmSampler
+    from autonmi.demo.fleet import load_tokenizer
+    from autonmi.demo.telemetry.vllm import VllmSampler
 
     bench, convs, tools = conversations(a.run, a.conversations)
     url = a.endpoint or Path(a.endpoints_file).read_text().split()[0]
@@ -429,7 +430,7 @@ async def main_async(a: argparse.Namespace) -> dict:
     copies = a.copies
     kv = None
     if copies == 0:  # enough copies that the evicted walk's contexts make twice the KV cache
-        from rascal.telemetry.vllm import fetch, kv_capacity, parse
+        from autonmi.demo.telemetry.vllm import fetch, kv_capacity, parse
 
         kv = kv_capacity(parse(fetch(url, key))[1])
         tokens = sum(context_tokens(c) for c in convs)

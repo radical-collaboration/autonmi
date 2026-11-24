@@ -1,7 +1,7 @@
 """How many reference lookups per second the tool service gets through, by MCP server count and
 tool-service process count (MTU-120).
 
-    python -m rascal.toolservice.bench --servers 1 2 4 8 --services 1 2 4 --calls 20000
+    python -m autonmi.demo.toolservice.bench --servers 1 2 4 8 --services 1 2 4 --calls 20000
 
 For each setting: start the servers (`mcp_server.start_servers`) and `services` processes, each a
 `ToolService` whose supervised pool spreads `clients` clients over every server, as the
@@ -30,10 +30,10 @@ from array import array
 from flowgentic.tools.mcp import SupervisedMcpPool
 from flowgentic.tools.service import ToolService
 
-from rascal.config import Benchmark
-from rascal.telemetry import percentiles
-from rascal.toolservice.mcp_server import cpu_s, start_servers, stop_servers
-from rascal.workflow import physics
+from autonmi.demo.config import Benchmark
+from autonmi.demo.telemetry import percentiles
+from autonmi.demo.toolservice.mcp_server import cpu_s, start_servers, stop_servers
+from autonmi.demo.workflow import physics
 
 
 def _spin(stop) -> None:

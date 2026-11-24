@@ -11,7 +11,7 @@ from array import array
 
 from flowgentic.tools.service import ToolServiceClient as FlowgenticClient
 
-from rascal.telemetry import percentiles
+from autonmi.demo.telemetry import percentiles
 
 
 class ToolServiceClient(FlowgenticClient):

@@ -1,8 +1,8 @@
-"""`rascal-launch`: run a materials-screening campaign.
+"""`autonmi-launch`: run a materials-screening campaign.
 
 Local, without Dragon or a GPU (the stub model, a thread pool for simulations):
 
-    rascal-launch --runtime local --agents 100 --processes 2 --sim-median 0.05 --no-burn
+    autonmi-launch --runtime local --agents 100 --processes 2 --sim-median 0.05 --no-burn
 
 Under one Dragon runtime, with vLLM servers from a separate GPU job:
 
@@ -10,7 +10,7 @@ Under one Dragon runtime, with vLLM servers from a separate GPU job:
         --model openai --endpoints-file RUN/endpoints --api-key-file RUN/api-key --stop-file RUN/stop
 
 Writes `<runs>/<run id>/summary.json` and raw data under `<runs>/<run id>/raw/`. `<runs>` is
-`--runs-dir`, or `$RASCAL_RUNS`, or `./runs`. Exit status 0 when every check passes.
+`--runs-dir`, or `$AUTONMI_RUNS`, or `./runs`. Exit status 0 when every check passes.
 """
 
 from __future__ import annotations
@@ -23,8 +23,8 @@ import sys
 import time
 from pathlib import Path
 
-from rascal.config import Benchmark, ModelConfig
-from rascal.launch.campaign import LaunchConfig, run
+from autonmi.demo.config import Benchmark, ModelConfig
+from autonmi.demo.launch.campaign import LaunchConfig, run
 
 
 def parse(argv: list[str] | None = None) -> LaunchConfig:
@@ -162,7 +162,7 @@ def parse(argv: list[str] | None = None) -> LaunchConfig:
     p.add_argument("--label", default="")
     p.add_argument(
         "--keep-conversations", type=int, default=0,
-        help="agents 0 to k-1 write their conversations to raw/, for the rate probe (rascal.launch.rate)",
+        help="agents 0 to k-1 write their conversations to raw/, for the rate probe (autonmi.demo.launch.rate)",
     )  # fmt: skip
     a = p.parse_args(argv)
     bench = Benchmark(
@@ -184,7 +184,7 @@ def parse(argv: list[str] | None = None) -> LaunchConfig:
         endpoints_file=a.endpoints_file, api_key_file=a.api_key_file,
     )  # fmt: skip
     run_id = a.run_id or f"{a.runtime}-{a.model}-{a.agents}-{time.strftime('%Y%m%dT%H%M%S')}"
-    runs = Path(a.runs_dir or os.environ.get("RASCAL_RUNS", "runs"))
+    runs = Path(a.runs_dir or os.environ.get("AUTONMI_RUNS", "runs"))
     return LaunchConfig(
         run_id=run_id, run_dir=str(runs / run_id), runtime=a.runtime, bench=bench, model=model,
         processes=a.processes, workers=a.workers, managers=a.managers, manager_gib=a.manager_gib,
@@ -216,6 +216,12 @@ def main(argv: list[str] | None = None) -> int:
         flush=True,
     )
     return 0 if summary["ok"] else 1
+
+
+def old_name_main(argv: list[str] | None = None) -> int:
+    """`rascal-launch`, the old name of `autonmi-launch`: says so, then runs it."""
+    print("warning: rascal-launch is now autonmi-launch; the old name goes away in a later release", file=sys.stderr)
+    return main(argv)
 
 
 if __name__ == "__main__":

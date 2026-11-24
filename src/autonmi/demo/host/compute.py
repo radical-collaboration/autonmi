@@ -2,7 +2,7 @@
 
 `Compute.tool()` is the `simulate` tool: the model sees two arguments, the temperature and the
 dopant fraction, and reads back `{"result_key", "seconds"}`. Flowgentic runs
-`rascal.workflow.sim.run_simulation` as one RHAPSODY function task per call, keyed by the agent and
+`autonmi.demo.workflow.sim.run_simulation` as one RHAPSODY function task per call, keyed by the agent and
 the tool-call id, so a call made again (as LangGraph does when a suspended agent resumes) returns
 the first call's task and submits nothing. `prepare` adds what the model never sees: the store, the
 result key, the candidate and the benchmark. The agent suspends before its n-th simulation with the
@@ -18,10 +18,10 @@ from array import array
 from flowgentic.tools import TaskInfo, TaskRecord, ToolRuntime, task_tool
 from pydantic import BaseModel, Field
 
-from rascal.config import Benchmark
-from rascal.telemetry import percentiles
-from rascal.workflow import physics
-from rascal.workflow.sim import run_simulation
+from autonmi.demo.config import Benchmark
+from autonmi.demo.telemetry import percentiles
+from autonmi.demo.workflow import physics
+from autonmi.demo.workflow.sim import run_simulation
 
 _UNSAFE = re.compile(r"[^A-Za-z0-9_.-]")
 
