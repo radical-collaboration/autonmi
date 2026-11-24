@@ -1,9 +1,9 @@
 # AUTONMI
 
 AUTONMI runs populations of agents as nodes of an AsyncFlow application's graph, at HPC scale. An
-application gives an agent definition; AUTONMI runs its agents in populations on Flowgentic's agent
-host, each population with an AsyncFlow engine of its own for the agents' simulations, on RHAPSODY,
-RaDEX and Dragon. A run in a workflow mini-app checks itself across Flowgentic's telemetry, the
+application gives an agent definition. AUTONMI runs its agents in populations on Flowgentic's agent
+host, on RHAPSODY, RaDEX and Dragon. Each population has an AsyncFlow engine of its own for its
+agents' simulations. A run in a workflow mini-app checks itself across Flowgentic's telemetry, the
 application's records and, when it samples them, the model servers' counters.
 
 ## Status
