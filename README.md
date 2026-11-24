@@ -1,7 +1,9 @@
-# rascal
+# AUTONMI
 
-RASCAL runs LangGraph agents at HPC scale on RHAPSODY (task execution), RaDEX (in-memory data on
-Dragon's distributed dictionary) and Dragon. This repository holds its benchmark: an
+AUTONMI runs agents at HPC scale on RHAPSODY (task execution), RaDEX (in-memory data on Dragon's
+distributed dictionary) and Dragon. Its first code, the `rascal` package, runs LangGraph agents and
+keeps its name until the repository's rename; the framework grows beside it (`src/autonmi`, below).
+This repository holds its benchmark: an
 application-independent, parameterized workload of agent workflows, not a mini-app. Each agent has
 a local model, tools (simulations and MCP) and memory, and a run reports how many agents are
 working, waiting and making model requests over time, with time to solution, throughput and
