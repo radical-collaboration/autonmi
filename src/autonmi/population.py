@@ -87,6 +87,13 @@ class PopulationConfig:
     # RHAPSODY's telemetry for the population's engine, its checkpoint, and its part of the run's
     # MiniApp; False: none of them, and the run's checks leave the population's checkpoint out
     rhapsody_telemetry: bool = True
+    # with RHAPSODY's telemetry under Dragon: its node samplers (RHAPSODY's Dragon resource adapter,
+    # a Dragon process group of one sampler per node of the runtime). False: the population's
+    # checkpoint keeps its tasks' events but no node resources, which the mini-app's own engine
+    # samples on every node. None: on one node yes; across nodes (a `host`) no, as several
+    # populations' samplers on several nodes made Dragon's Global Services stop answering once the
+    # populations ended (on 2 nodes, 4 runs of 6 with them, none of 10 without)
+    node_samplers: bool | None = None
     # agents live at once, suspended ones included (Flowgentic's max_live_agents); None: all of them
     max_live: int | None = None
     # None: the application's stub. Otherwise an OpenAI-compatible fleet: `endpoints` (base URLs) or
@@ -350,6 +357,8 @@ async def _start_engine(stack: contextlib.AsyncExitStack, cfg: PopulationConfig,
         if part is not None:
             raise ValueError("a population's part of the run's MiniApp needs its RHAPSODY telemetry")
         return engine
+    if cfg.backend == "dragon" and not node_samplers(cfg):
+        _without_node_samplers()
     engine.telemetry = await engine.flow.start_telemetry(
         checkpoint_path=str(pdir / "rhapsody"), resource_poll_interval=cfg.resource_poll_interval
     )
@@ -380,6 +389,22 @@ def native_backend_kwargs(cfg: PopulationConfig) -> dict:
             "RHAPSODY's DragonNativeExecutionBackend has no hosts=: its CPU workers would start on every node"
         )
     return kwargs
+
+
+def node_samplers(cfg: PopulationConfig) -> bool:
+    """Whether the population's RHAPSODY telemetry samples the nodes: as asked, else only on one node."""
+    return cfg.node_samplers if cfg.node_samplers is not None else cfg.host is None
+
+
+def _without_node_samplers() -> None:
+    """RHAPSODY's Dragon resource adapter, in this process, never starts its samplers.
+
+    RHAPSODY attaches it to every Dragon backend's telemetry, with no option to leave it out; it
+    starts a Dragon process group of one sampler per node of the runtime. Only for a population in
+    a process of its own (under Dragon), where the population's backend is the only one."""
+    from rhapsody.telemetry.adapters.dragon import DragonTelemetryAdapter
+
+    DragonTelemetryAdapter.start = lambda self: None
 
 
 async def _close_transports(replicas: list, recovery: Any) -> None:

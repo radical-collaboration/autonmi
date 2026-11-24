@@ -97,6 +97,13 @@ def parse(argv=None) -> argparse.Namespace:
         action="store_false",
         help="the populations start no RHAPSODY telemetry, checkpoint or MiniApp part",
     )
+    p.add_argument(
+        "--node-samplers",
+        choices=["auto", "on", "off"],
+        default="auto",
+        help="under Dragon, whether the populations' RHAPSODY telemetry samples the nodes (the mini-app's "
+        "does); auto: on one node yes, across nodes no",
+    )
     p.add_argument("--run-dir", default=None)
     return p.parse_args(argv)
 
@@ -173,6 +180,7 @@ async def miniapp_workflow(cfg, flow, run_dir: Path, logger, app) -> bool:
                 cap_requests=cfg.cap_requests,
                 model=model,
                 rhapsody_telemetry=cfg.rhapsody_telemetry,
+                node_samplers={"auto": None, "on": True, "off": False}[cfg.node_samplers],
             ),
         ),
         app=app,

@@ -455,3 +455,23 @@ def test_under_dragon_each_population_s_simulations_run_on_its_node_s_gpu(tmp_pa
         if sims and sims[0].get("devices") is not None:  # through PyTorch: one device each
             assert {s["devices"] for s in sims} == {1}
         assert all(t == total(int(a[1:])) for a, t in p["totals"].items())
+
+
+def test_placed_populations_start_no_node_samplers_unless_asked(monkeypatch):
+    """Across nodes (a population with a host) RHAPSODY's Dragon resource adapter is left out of the
+    population's telemetry by default; on one node it stays, and either can be asked for. Left out,
+    the adapter starts nothing."""
+    from rhapsody.telemetry.adapters.dragon import DragonTelemetryAdapter
+
+    from autonmi.population import PopulationConfig, _without_node_samplers, node_samplers
+
+    assert node_samplers(PopulationConfig(backend="dragon"))
+    assert not node_samplers(PopulationConfig(backend="dragon", host="n1"))
+    assert node_samplers(PopulationConfig(backend="dragon", host="n1", node_samplers=True))
+    assert not node_samplers(PopulationConfig(backend="dragon", node_samplers=False))
+    monkeypatch.setattr(DragonTelemetryAdapter, "start", DragonTelemetryAdapter.start)  # restored after
+    _without_node_samplers()
+    adapter = DragonTelemetryAdapter(session_id="s", backend_name="b")
+    adapter.start()
+    assert adapter._thread is None and not adapter._running
+    adapter.stop()
