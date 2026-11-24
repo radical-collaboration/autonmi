@@ -22,7 +22,6 @@ from autonmi.demo.workflow.graph import decision_call, note_runs, notes_at_decis
 from autonmi.demo.workflow.stub import WorkflowStub
 from autonmi.demo.workflow.tools import inline_tools
 
-
 # --- the defaults ------------------------------------------------------------------------------
 
 

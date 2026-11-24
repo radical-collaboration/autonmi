@@ -144,15 +144,15 @@ def test_each_note_past_the_nth_takes_the_budget_again_and_only_a_simulation_car
 
 def test_a_reply_before_the_last_note_that_calls_no_tool_counts_as_a_decision_without_one():
     bench = Benchmark(agents=10, plan_calls=2)
-    msgs, fleet, _ = run(bench, [LOOKUP, NOTE, "I have what I need."])
+    _msgs, fleet, _ = run(bench, [LOOKUP, NOTE, "I have what I need."])
     assert (fleet.decisions, fleet.decisions_no_tool_call) == (1, 1)
     # a reply that acts before its notes are written is not a decision call: no budget, not counted
     bench = Benchmark(agents=10, plan_calls=2, think_budget=64)
-    msgs, fleet, _ = run(bench, [LOOKUP, NOTE, SIMULATE, ANALYZE, NOTE, NOTE, REPORT, "DONE"])
+    _msgs, fleet, _ = run(bench, [LOOKUP, NOTE, SIMULATE, ANALYZE, NOTE, NOTE, REPORT, "DONE"])
     assert fleet.budgets == [0, 0, 0, 0, 0, 0, 64, 0]
     assert (fleet.decisions, fleet.decisions_no_tool_call) == (1, 0)
     # a text reply right after the analysis, before any reflection, ends the agent: counted too
-    msgs, fleet, _ = run(bench, [LOOKUP, NOTE, NOTE, SIMULATE, ANALYZE, "DONE"])
+    _msgs, fleet, _ = run(bench, [LOOKUP, NOTE, NOTE, SIMULATE, ANALYZE, "DONE"])
     assert (fleet.decisions, fleet.decisions_no_tool_call) == (2, 1)
 
 

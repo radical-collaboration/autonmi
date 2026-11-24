@@ -79,7 +79,7 @@ def system_prompt(bench: Benchmark) -> str:
     start = START.get(n) or [s.format(n=n) for s in START_MANY]
     steps, note_tool = STEPS, ""
     if bench.plan_calls:
-        start = start[:-1] + [NOTE_PLAN.format(times=times(bench.plan_calls))] + start[-1:]
+        start = [*start[:-1], NOTE_PLAN.format(times=times(bench.plan_calls)), *start[-1:]]
         steps, note_tool = [s.replace("{times}", times(bench.plan_calls)) for s in STEPS_NOTES], NOTE_TOOL
     steps = "\n".join(f"{i}. {s.format(max_sims=bench.max_sims)}" for i, s in enumerate(start + steps, 1))
     return SYSTEM.format(

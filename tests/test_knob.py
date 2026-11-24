@@ -5,6 +5,7 @@ calls, the fleet's requests and records, the stub and the campaign's summary.
 """
 
 import asyncio
+import itertools
 import json
 import math
 import time
@@ -52,7 +53,7 @@ def test_contraction_falls_with_the_budget_with_diminishing_returns():
     k = [physics.contraction(b, KNOB) for b in (0, 256, 768, 1792, 3840)]  # log2(1 + b / 256) = 0, 1, 2, 3, 4
     assert k[0] == KNOB.contraction
     assert k == pytest.approx([KNOB.contraction / (1 + n) for n in range(5)])
-    gains = [a - b for a, b in zip(k, k[1:])]
+    gains = [a - b for a, b in itertools.pairwise(k)]
     assert all(g > 0 for g in gains) and gains == sorted(gains, reverse=True)
     assert physics.contraction(1024, Benchmark(think_gain=2.0)) < physics.contraction(1024, Benchmark(think_gain=1.0))
 

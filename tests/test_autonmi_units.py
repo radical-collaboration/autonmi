@@ -72,8 +72,8 @@ def test_wait_for_servers(tmp_path):
     from fake_vllm import FakeVllm
 
     from autonmi.apps.screening.stub import ScreeningStub
-    from autonmi.models import wait_for_servers
     from autonmi.demo.config import Benchmark
+    from autonmi.models import wait_for_servers
 
     f = tmp_path / "endpoints"
     with pytest.raises(TimeoutError):  # no file yet

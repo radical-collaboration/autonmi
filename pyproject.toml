@@ -60,6 +60,116 @@ markers = [
     "live: starts local servers (an MCP server, an OTLP receiver on 127.0.0.1)",
 ]
 
+[tool.pyright]
+# The framework, in its environment (requirements-framework.txt): CI's `pyright` job, report only
+include = ["src/autonmi", "examples"]
+exclude = ["src/autonmi/demo"]
+typeCheckingMode = "basic"
+pythonVersion = "3.12"
+reportMissingImports = "warning"  # Dragon and PyTorch: on clusters, not in CI
+
 [tool.ruff]
 line-length = 120
 target-version = "py312"
+
+[tool.ruff.lint]
+select = [
+    "E", "W",  # PEP 8's errors and warnings, with lines up to 120
+    "F",  # unused imports and names, undefined names
+    "I",  # one import order, which `ruff check --fix` keeps
+    "UP",  # Python 3.12's syntax
+    "B",  # likely bugs: closures over loop variables, zip() without strict=, mutable defaults
+    "SIM",  # the simpler form of the same code
+    "C4",  # comprehensions without redundant calls
+    "PIE",  # statements that do nothing: a needless pass, a class field set twice
+    "RUF",  # ruff's own, among them noqa codes that suppress nothing (RUF100)
+    "N",  # PEP 8's names
+    "ASYNC",  # blocking calls in async functions, which stall every agent on the event loop
+    "BLE",  # a broad except: each one gives its reason in its noqa, as the code already does
+    "S110",  # try/except/pass, which drops an error unseen
+    "T10",  # a debugger call left behind
+    "ERA",  # commented-out code
+    "D",  # docstrings, in the Google convention ([tool.ruff.lint.pydocstyle])
+    "D401",  # an imperative summary line, which the Google convention leaves out
+    "ANN",  # annotations on the framework's modules, its API; the rest is exempt below
+]
+ignore = [
+    "ANN202",  # a private function's return type: pyright infers it
+    "ANN401",  # Any: the honest type of an application's payloads
+    "D105",  # a magic method's contract is its protocol's
+    "D107",  # the Google style documents __init__'s arguments in the class docstring
+    "N818",  # an exception named for its event (SimulationFailed) needs no Error suffix
+    "SIM105",  # contextlib.suppress hides a broad except, and its noqa reason, from BLE001 and S110
+    "SIM108",  # an if block can read better than a conditional expression
+    "SIM905",  # a word list reads better as one split string than as a list literal
+]
+allowed-confusables = ["×", "–"]
+
+[tool.ruff.lint.pydocstyle]
+convention = "google"
+
+[tool.ruff.lint.per-file-ignores]
+# Code that is not the framework's API: the demo, which the framework replaces, and the tests and scripts
+"src/autonmi/demo/**" = ["ANN"]
+"src/rascal/**" = ["ANN"]
+"examples/**" = ["ANN"]
+"tests/**" = ["ANN", "D"]
+"scripts/**" = ["ANN", "D"]
+"jobs/**" = ["ANN", "D"]
+# The ratchet: each file's findings on 24 Nov 2026, when these rules came in. Remove a file's codes as
+# its cleanup fixes them; never add one. A new file gets no entry.
+"examples/screening/miniapp.py" = ["D103", "D401"]
+"src/autonmi/agent.py" = ["D205", "D209", "D401"]
+"src/autonmi/apps/screening/__init__.py" = ["ANN001", "ANN201", "D101", "D102", "E501"]
+"src/autonmi/apps/screening/conformance.py" = ["D401", "D415"]
+"src/autonmi/apps/screening/stub.py" = ["ANN001", "ANN003", "D102"]
+"src/autonmi/assemble.py" = ["ANN001", "ANN201", "D103", "D205", "D209", "D401"]
+"src/autonmi/campaign.py" = ["ANN001", "ASYNC109", "B905", "D101", "D102", "D205", "D209", "D401"]
+"src/autonmi/conformance/__init__.py" = ["ANN001", "D102", "D205", "D209", "D401"]
+"src/autonmi/conformance/__main__.py" = ["ANN001", "D103"]
+"src/autonmi/conformance/_checks.py" = ["ANN001", "D401", "E501"]
+"src/autonmi/conformance/_instrument.py" = ["ANN001", "D205", "D209", "D401"]
+"src/autonmi/conformance/_run.py" = ["ANN001", "D401"]
+"src/autonmi/conformance/toy.py" = ["ANN001", "ANN003", "ANN201", "D101", "D102", "D401"]
+"src/autonmi/demo/config.py" = ["D102", "D205", "D209"]
+"src/autonmi/demo/fleet/__init__.py" = ["B905", "D102", "D205", "D209", "D401", "D403", "D415", "E501"]
+"src/autonmi/demo/host/agent_host.py" = ["ASYNC109", "D101", "D102", "D205", "D209", "D401"]
+"src/autonmi/demo/host/compute.py" = ["D101", "D102", "D103", "D401"]
+"src/autonmi/demo/launch/__main__.py" = ["D100"]
+"src/autonmi/demo/launch/campaign.py" = ["ASYNC109", "ASYNC230", "ASYNC240", "B905", "D101", "D102", "D103", "D205", "D209", "D401", "D403"]
+"src/autonmi/demo/launch/characterize.py" = ["B905", "D103", "D401"]
+"src/autonmi/demo/launch/cli.py" = ["D103", "D301", "E501"]
+"src/autonmi/demo/launch/rate.py" = ["ASYNC230", "ASYNC240", "B023", "D101", "D103", "D205", "D209", "D301", "D401", "E501"]
+"src/autonmi/demo/launch/size.py" = ["D103", "D401"]
+"src/autonmi/demo/launch/verify.py" = ["D103", "D205", "D209"]
+"src/autonmi/demo/telemetry/__init__.py" = ["B905", "D102", "D205", "D209"]
+"src/autonmi/demo/telemetry/live.py" = ["D102", "D205", "D209", "D401", "N801", "N802"]
+"src/autonmi/demo/toolservice/bench.py" = ["ASYNC109", "B905", "D103", "D205", "D209", "D401", "E501"]
+"src/autonmi/demo/toolservice/client.py" = ["D101", "D102"]
+"src/autonmi/demo/toolservice/mcp_server.py" = ["B905", "D103", "D205", "D209", "D401"]
+"src/autonmi/demo/workflow/graph.py" = ["D103", "D205", "D209", "D401"]
+"src/autonmi/demo/workflow/physics.py" = ["D101", "D103", "D205", "D209", "D401"]
+"src/autonmi/demo/workflow/prompts.py" = ["D103", "D205", "D209", "D401"]
+"src/autonmi/demo/workflow/sim.py" = ["D103"]
+"src/autonmi/demo/workflow/stub.py" = ["D101", "D102", "D401", "E501"]
+"src/autonmi/demo/workflow/stub_server.py" = ["ASYNC110", "ASYNC240", "D102", "D103", "D205", "D209", "D401", "D403", "E501"]
+"src/autonmi/demo/workflow/tools.py" = ["D101", "D205", "D209", "D401"]
+"src/autonmi/models.py" = ["ANN001", "ANN201", "D205", "D209", "D401"]
+"src/autonmi/pools.py" = ["ANN001", "ANN002", "ANN003", "D102", "D103", "D205", "D209", "D401", "E501"]
+"src/autonmi/population.py" = ["ANN001", "ANN204", "D101", "D205", "D209", "D401"]
+"src/autonmi/runtime.py" = ["ANN001", "ANN201", "D101", "D102", "D205", "D209", "D401"]
+"src/autonmi/scripted.py" = ["ANN001", "ANN003", "D101", "D102", "D205", "D209", "D401"]
+"src/autonmi/store.py" = ["ANN001", "ANN002", "ANN201", "D102", "D103", "D205", "D209", "D401"]
+"src/autonmi/telemetry.py" = ["ANN001", "ANN201", "D102", "D205", "D209", "D401"]
+"src/autonmi/toolservice.py" = ["ANN001", "D103", "D205", "D401"]
+"src/autonmi/vllm.py" = ["D102", "D103", "D401", "D403"]
+"tests/dragon_recovery.py" = ["E501"]
+"tests/test_conformance.py" = ["E501"]
+"tests/test_end_to_end.py" = ["E501"]
+"tests/test_fleet_recovery.py" = ["B905"]
+"tests/test_gpu_heavy.py" = ["B905"]
+"tests/test_knob.py" = ["B905"]
+"tests/test_live_dashboard.py" = ["E501"]
+"tests/test_rate.py" = ["B905", "E501"]
+"tests/test_saver.py" = ["SIM118"]
+"tests/test_scripted.py" = ["E501"]

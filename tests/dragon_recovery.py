@@ -30,8 +30,8 @@ async def main(mode: str, report: Path, args: list[str]) -> dict:
     import cloudpickle
     import recovery_toy
 
-    from autonmi.population import PopulationConfig, run_population
     from autonmi.demo.store import open_store
+    from autonmi.population import PopulationConfig, run_population
 
     os.environ["DRAGON_PATCH_MP"] = "True"  # importing RHAPSODY clears it
     cloudpickle.register_pickle_by_value(recovery_toy)  # the workers need not find the module

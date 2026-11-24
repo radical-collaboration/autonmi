@@ -30,11 +30,10 @@ from __future__ import annotations
 
 import json
 import time
+from typing import Annotated
 
 from flowgentic.langgraph import bind_tools
 from flowgentic.tools import mcp_tool
-from typing import Annotated
-
 from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import InjectedToolCallId, tool
 from langgraph.prebuilt import InjectedState

@@ -112,7 +112,7 @@ def demo(run: Path, fleet: Path | None) -> dict:
         "admission_wait_p50_p90_s": [waits.get("p50"), waits.get("p90")],
         **(vllm_series(Path(raw[0])) if raw else {}),
         "gpu_util_mean_percent": gpu_busy(fleet, t0, t0 + tts) if t0 else s.get("gpu"),
-        **{k: v for k, v in time_v(run.parent / f"{run.name}.time").items()},
+        **time_v(run.parent / f"{run.name}.time"),
     }
 
 
@@ -145,7 +145,7 @@ def framework(run: Path, fleet: Path | None) -> dict:
         "admission_wait_p50_p90_s": [round(pct(waits, 50), 3), round(pct(waits, 90), 3)] if waits else None,
         **vllm_series(run / "vllm" / "vllm.json"),
         "gpu_util_mean_percent": gpu_busy(fleet, t0, t0 + tts) if t0 else None,
-        **{k: v for k, v in time_v(run.parent / f"{run.name}.time").items()},
+        **time_v(run.parent / f"{run.name}.time"),
     }
 
 
