@@ -6,3 +6,4 @@ __pycache__/
 runs/
 # The cluster's paths and Slurm settings: local, never committed
 jobs/local.env
+.coverage
