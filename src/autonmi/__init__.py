@@ -8,7 +8,7 @@ into the run directory, where `autonmi.assemble` reads it back.
 An application gives an `AgentDefinition`: how its agents decide, their tools, their knobs and
 their checks. The synthetic screening benchmark is `autonmi.apps.screening`.
 
-Experimental: the framework grows beside `rascal`, which runs the demo, and replaces it once parity
+Experimental: the framework grows beside the demo (the `rascal` package), and replaces it once parity
 holds.
 """
 
