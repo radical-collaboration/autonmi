@@ -389,11 +389,13 @@ python -m dragon -s examples/screening/miniapp.py --runtime dragon --populations
 ```
 
 **Across nodes,** under one Dragon runtime that spans the job's nodes (`dragon` with the cluster's
-transport and network, as the demo's `RASCAL_DRAGON_ARGS`), the campaign uses every node:
+workload manager, transport and network, as below), the campaign uses every node:
 
 - the populations go to the nodes in contiguous blocks (`autonmi.runtime.assign_hosts`): with 6 on 3
-  nodes, 2 per node. Each one's process runs on its node, and its engine's native backend keeps its
-  `--workers` workers there (RHAPSODY's `hosts=`), so give each population its node's share of cores;
+  nodes, 2 per node. An uneven split gives the first nodes one more, the mini-app's node first; with
+  fewer populations than nodes, some nodes get none. Each one's process runs on its node, and its
+  engine's native backend keeps its `--workers` workers there (RHAPSODY's `hosts=`), so give each
+  population its node's share of cores;
 - RaDEX's dictionary has `store_managers` managers on every node;
 - the MCP servers and the tool services run on the mini-app's node, with all their queues: each
   population puts its requests and gets its replies across the nodes. With the replies on the
@@ -407,8 +409,13 @@ placement keys can carry it. Several nodes need RHAPSODY's native backend with `
 unless every population is GPU-only (`workers=0`): without it each population's backend would start its
 CPU workers on every node, and the campaign refuses. On one node nothing is placed.
 
+The run directory and the directory the mini-app starts in must be on a filesystem every node
+shares: each population writes its records into the run directory from its own node, and starts in
+the mini-app's directory (the `cwd` of its `process_template`). `--network-prefix` is a regular
+expression of the network interfaces the nodes reach each other on:
+
 ```bash
-dragon -w slurm -t tcp --network-prefix '<regex of the nodes\' interfaces>' examples/screening/miniapp.py \
+dragon -w slurm -t tcp --network-prefix '^(ib|eth|en|bond)\w*$' examples/screening/miniapp.py \
     --runtime dragon --populations 6 --workers 12 --model openai --endpoints-file FLEET/endpoints ...
 ```
 

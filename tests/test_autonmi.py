@@ -10,6 +10,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
+import socket
 import subprocess
 import sys
 from pathlib import Path
@@ -62,6 +63,11 @@ def test_screening_two_populations_verify_and_assemble(tmp_path):
     report = json.loads(report.read_text())
     assert sorted(report["parts"]) == ["p000", "p001"]
     assert set(report["components"]) == {"flowgentic", "application"}
+    # where each population ran (locally, here), from its population.json, and the run's nodes
+    here = socket.gethostname()
+    assert summary["nodes"] == [here]
+    assert [(p["population"], p["node"]) for p in summary["per_population"]] == [("p000", here), ("p001", here)]
+    assert all("backend_nodes" in p for p in summary["per_population"])
     # and workflow-mini-apps' offline verifier finds the same, from the files alone
     again = subprocess.run(
         [sys.executable, "-m", "wfMiniAPI.verify", str(tmp_path / "launcher")],
@@ -91,6 +97,7 @@ def test_screening_without_rhapsody_telemetry_passes_its_checks(tmp_path):
     assert summary["agents"] == 30 and summary["simulations"] == sum(
         p["tasks_recorded"]["tasks_ok"] for p in summary["per_population"]
     )
+    assert {p["node"] for p in summary["per_population"]} == {socket.gethostname()}  # from the rows' counts too
     for p in tmp_path.glob("populations/p*/population.json"):
         assert json.loads(p.read_text())["telemetry"] == {"checked": False, "rhapsody_telemetry": False}
 

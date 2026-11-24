@@ -312,7 +312,9 @@ async def run_population(
                 "lost_tasks": sum(lost_tasks.values()),
                 "lost_tasks_by_agent": dict(sorted(lost_tasks.items())),
                 "pool_replaced": getattr(engine.executor, "replaced", None),
-                "node": socket.gethostname(),  # where the population's process ran
+                # where the population's process ran: across nodes, its node as Dragon names it (as the
+                # runtime's nodes and simulation_gpus do; its backend checked it landed there); else this host
+                "node": cfg.host or socket.gethostname(),
                 "backend_nodes": _backend_nodes(engine.backend),  # where its engine's workers may run
             }
     if engine.miniapp is not None:
