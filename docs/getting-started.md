@@ -10,7 +10,7 @@ install into separate environments:
 
 | Environment | Requirements | Extra | Flowgentic | Runs |
 |---|---|---|---|---|
-| Framework | `requirements-framework.txt` | `framework` | 0.6.0 | `autonmi`, the mini-apps in `examples/` |
+| Framework | `requirements-framework.txt` | `framework` | 0.6.0 | `autonmi`, the mini-app in `examples/` |
 | Demo | `requirements-ci.txt` | `demo` | 0.5.1 | `autonmi.demo`, `autonmi-launch` |
 
 The framework's environment has no LangGraph. Its core modules do not import the demo; the screening
@@ -94,7 +94,8 @@ uv pip install --python .venv/demo/bin/python -r requirements-ci.txt -e '.[test,
 .venv/demo/bin/autonmi-launch --runtime local --agents 200 --sim-median 0.05 --no-burn
 ```
 
-`pytest -q` runs the demo's tests and a local campaign; the framework's tests skip in this environment.
+`pytest -q` runs the demo's tests and a local campaign; most of the framework's tests skip in this
+environment.
 `autonmi-launch` writes its run under `runs/` (or `--runs-dir`, or `$AUTONMI_RUNS`). See
 [The demo](demo/index.md).
 

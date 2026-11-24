@@ -2,7 +2,7 @@
 
 An application gives AUTONMI an agent definition: an object that says what its agents are, how they
 decide, what they record, and how the run checks them. The protocol is `autonmi.agent.AgentDefinition`;
-its docstring holds the full contract, clause by clause ([API](../api/autonmi/agent.md)).
+the module's docstring holds the full contract, clause by clause ([API](../api/autonmi/agent.md)).
 
 ## Members
 

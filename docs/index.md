@@ -3,8 +3,8 @@
 AUTONMI runs populations of agents as nodes of an AsyncFlow application's graph, at HPC scale. An
 application gives an agent definition: how its agents decide, their tools, their stub model and
 their checks. AUTONMI splits the agents into populations. Each population runs its agents on
-Flowgentic's agent host, with an AsyncFlow engine of its own for their simulations, a fleet of model
-servers, and a store for their state. Every simulation is an AsyncFlow task. A run in a workflow
+Flowgentic's agent host, with an AsyncFlow engine of its own for their simulations. The populations
+share the model servers and the store that holds the agents' state. Every simulation is an AsyncFlow task. A run in a workflow
 mini-app checks itself across Flowgentic's telemetry, the application's records and, when it samples
 them, the model servers' counters.
 

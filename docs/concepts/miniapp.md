@@ -62,5 +62,5 @@ runtime, the model servers and the telemetry: see [the command line](../referenc
 - A run directory holds one run. Give each run a new one.
 - `app` may be None: the populations then verify their own telemetry, and the campaign adds the check
   `population_telemetry_complete`. Nothing assembles the run.
-- The populations are not AsyncFlow services yet, and neither are the tool services and MCP servers:
-  they become services of the graph once a backend implements service readiness.
+- The tool services and MCP servers are not AsyncFlow services yet: they become services of the
+  graph once a backend implements service readiness.

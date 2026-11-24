@@ -14,7 +14,7 @@ A population is a contiguous share of a campaign's agents, run together. It has:
 
 The campaign makes `CampaignConfig.populations` of them and runs each as one node of the mini-app's
 graph. `PopulationConfig` (`CampaignConfig.population`) sets how each runs; the campaign fills in
-`share`, `host` and `gpus` per population.
+`share`, `host` and `gpus` per population, and under Dragon `backend` and `otel`.
 
 ## Where it runs
 
@@ -39,8 +39,9 @@ are not used, and the campaign warns.
 | `stagger_batch`, `stagger_interval_s` | 100, 0.5 s | the first wave of agents, up to `max_live`, starts in batches, one batch per interval; later agents start as places free up |
 | `gc_threshold` | 100,000 | the collector's first threshold (Flowgentic's `Collector`) |
 
-An agent that suspends while its task runs holds no place in the event loop: its state is in the
-store, and the host resumes it when every task it named has ended.
+An agent that suspends while its task runs keeps only its id and its tasks' futures in the
+population: its state is in the store, and the host resumes it when every task it named has ended.
+It still counts toward `max_live`.
 
 ## What a population writes
 
