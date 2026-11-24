@@ -1,0 +1,5 @@
+# Optional: only to stream a run to the live dashboard (autonmi-launch --otlp, live/). The demo needs
+# none of this. The versions of the cluster's environment where it was tried.
+#   pip install -r requirements-live.txt     (or: pip install '.[live]')
+opentelemetry-sdk==1.45.2
+opentelemetry-exporter-otlp-proto-http==1.45.2

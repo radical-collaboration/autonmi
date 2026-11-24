@@ -1,0 +1,15 @@
+apiVersion: 1
+
+datasources:
+  - name: Prometheus
+    uid: prometheus  # as in Flowgentic's stack, so the dashboards work on either
+    type: prometheus
+    access: proxy
+    url: $PROMETHEUS_URL
+    isDefault: true
+    basicAuth: true
+    basicAuthUser: autonmi
+    secureJsonData:
+      basicAuthPassword: $PROMETHEUS_PASSWORD
+    jsonData:
+      timeInterval: 5s  # the agents' export interval

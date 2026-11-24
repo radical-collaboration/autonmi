@@ -25,6 +25,7 @@ from pathlib import Path
 
 from autonmi.demo.config import Benchmark, ModelConfig
 from autonmi.demo.launch.campaign import LaunchConfig, run
+from autonmi.demo.telemetry.live import INTERVAL_S, NO_COLLECTOR, SAMPLE, LiveConfig, require
 
 
 def parse(argv: list[str] | None = None) -> LaunchConfig:
@@ -164,6 +165,26 @@ def parse(argv: list[str] | None = None) -> LaunchConfig:
         "--keep-conversations", type=int, default=0,
         help="agents 0 to k-1 write their conversations to raw/, for the rate probe (autonmi.demo.launch.rate)",
     )  # fmt: skip
+    live = p.add_argument_group(
+        "live dashboard (optional)",
+        "stream each agent process's telemetry to an OpenTelemetry collector, such as `live/stack.sh`'s; off by "
+        "default, and it needs requirements-live.txt",
+    )
+    live.add_argument(
+        "--otlp", nargs="?", const="", default=None, metavar="URL",
+        help="the collector's OTLP/HTTP base URL; without one, OTEL_EXPORTER_OTLP_ENDPOINT, as `live/stack.sh env` sets it",
+    )  # fmt: skip
+    live.add_argument("--otlp-run", default=None, help="the run's name on the dashboard (default: the run id)")
+    live.add_argument("--otlp-sample", type=float, default=SAMPLE, help="the share of agents whose spans are kept")
+    live.add_argument("--otlp-interval", type=float, default=INTERVAL_S, help="seconds between metric exports")
+    live.add_argument(
+        "--otlp-no-spans", dest="otlp_spans", action="store_false", default=None,
+        help="metrics only (also with OTEL_TRACES_EXPORTER=none, as a stack without a trace store sets it)",
+    )  # fmt: skip
+    live.add_argument(
+        "--otlp-no-rhapsody", dest="otlp_rhapsody", action="store_false",
+        help="no RHAPSODY telemetry in the agent processes: no simulations on the dashboard",
+    )  # fmt: skip
     a = p.parse_args(argv)
     bench = Benchmark(
         agents=a.agents, seed=a.seed, max_sims=a.max_sims, sims_per_agent=a.sims_per_agent, lookup_calls=a.lookup_calls,
@@ -185,6 +206,16 @@ def parse(argv: list[str] | None = None) -> LaunchConfig:
     )  # fmt: skip
     run_id = a.run_id or f"{a.runtime}-{a.model}-{a.agents}-{time.strftime('%Y%m%dT%H%M%S')}"
     runs = Path(a.runs_dir or os.environ.get("AUTONMI_RUNS", "runs"))
+    live_cfg = None
+    if a.otlp is not None:
+        extra = {} if a.otlp_spans is None else {"spans": a.otlp_spans}
+        try:
+            live_cfg = LiveConfig.from_env(
+                a.otlp or None, run=a.otlp_run or run_id, sample=a.otlp_sample, interval_s=a.otlp_interval,
+                rhapsody=a.otlp_rhapsody, **extra,
+            )  # fmt: skip
+        except ValueError as exc:
+            p.error(str(exc))
     return LaunchConfig(
         run_id=run_id, run_dir=str(runs / run_id), runtime=a.runtime, bench=bench, model=model,
         processes=a.processes, workers=a.workers, managers=a.managers, manager_gib=a.manager_gib,
@@ -193,12 +224,23 @@ def parse(argv: list[str] | None = None) -> LaunchConfig:
         start_interval_s=a.start_interval, endpoints_file=a.endpoints_file, api_key_file=a.api_key_file,
         stop_file=a.stop_file, gpu_log=a.gpu_log, model_wait_s=a.model_wait, timeout_s=a.timeout, label=a.label,
         replica_rate=a.replica_rate, vllm_interval_s=a.vllm_interval, step_s=a.step,
-        keep_conversations=a.keep_conversations,
+        keep_conversations=a.keep_conversations, live=live_cfg,
     )  # fmt: skip
 
 
 def main(argv: list[str] | None = None) -> int:
     cfg = parse(argv)
+    if cfg.live is not None:
+        # Both before anything starts. No default address: OpenTelemetry's, localhost:4318, may be another
+        # user's collector on a shared node.
+        if not cfg.live.endpoint:
+            print(f"autonmi-launch: {NO_COLLECTOR}", file=sys.stderr)
+            return 2
+        try:
+            require()
+        except ModuleNotFoundError as exc:
+            print(f"autonmi-launch: {exc}", file=sys.stderr)
+            return 2
     if cfg.runtime == "dragon":
         import multiprocessing
 

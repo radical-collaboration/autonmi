@@ -1,0 +1,75 @@
+# AUTONMI's live dashboard with Docker: an OpenTelemetry collector, Prometheus, Jaeger and Grafana, as
+# in Flowgentic's examples/live-dashboard, plus the model servers' metrics scraped by Prometheus.
+# Start it with stack.sh beside this file, which picks this user's ports and makes the secrets:
+#
+#     live/stack.sh up
+#
+# Only Grafana and the collector publish a port, on 127.0.0.1 unless set. Grafana asks for a login,
+# the collector for a token, and Prometheus for its own password (Grafana and the collector have it).
+# The services run as the user who starts them, with their data in the stack's state directory.
+
+services:
+  collector:
+    image: otel/opentelemetry-collector-contrib:0.165.0
+    user: "${LIVE_UID:?start the stack with stack.sh}:${LIVE_GID:?}"
+    command: ["--config=/autonmi-live-conf/collector.yaml", "--config=/autonmi-live-conf/collector-traces.yaml"]
+    environment:
+      OTLP_TOKEN: ${OTLP_TOKEN:?start the stack with stack.sh}
+      PROMETHEUS_PASSWORD: ${PROMETHEUS_PASSWORD:?start the stack with stack.sh}
+      OTLP_HTTP_LISTEN: 0.0.0.0:4318
+      PROMETHEUS_URL: http://prometheus:9090
+    volumes:
+      - ./:/autonmi-live-conf:ro
+    ports:
+      - "${BIND_ADDRESS:-127.0.0.1}:${OTLP_HTTP_PORT:?}:4318"  # what the agent processes send to
+    depends_on: [prometheus, jaeger]
+    restart: unless-stopped
+
+  prometheus:
+    image: prom/prometheus:v3.16.0
+    user: "${LIVE_UID}:${LIVE_GID}"
+    command:
+      - --config.file=/autonmi-live-conf/prometheus.yaml
+      - --web.config.file=/autonmi-live/web.yaml
+      - --storage.tsdb.path=/autonmi-live/data
+      - --storage.tsdb.retention.time=15d
+      - --web.enable-otlp-receiver
+    volumes:
+      - ./:/autonmi-live-conf:ro
+      - ${LIVE_STATE:?}/prometheus:/autonmi-live
+    extra_hosts:
+      - "host.docker.internal:host-gateway"  # model servers on this machine: `stack.sh scrape` names them so
+    restart: unless-stopped
+
+  jaeger:
+    image: jaegertracing/jaeger:2.23.0  # in memory: traces go when it stops
+    restart: unless-stopped
+
+  grafana:
+    image: grafana/grafana:13.3.1
+    user: "${LIVE_UID}:${LIVE_GID}"
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?start the stack with stack.sh}
+      GF_AUTH_ANONYMOUS_ENABLED: ${GRAFANA_ANONYMOUS:-false}
+      GF_PATHS_DATA: /autonmi-live-grafana
+      GF_PATHS_LOGS: /autonmi-live-grafana/logs
+      GF_PATHS_PLUGINS: /autonmi-live-grafana/plugins
+      GF_PATHS_PROVISIONING: /autonmi-live-provisioning
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+      GF_NEWS_NEWS_FEED_ENABLED: "false"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /autonmi-live-dashboards/AUTONMI/autonmi.json
+      PROMETHEUS_URL: http://prometheus:9090
+      PROMETHEUS_PASSWORD: ${PROMETHEUS_PASSWORD}
+    volumes:
+      - ./grafana/provisioning/dashboards:/autonmi-live-provisioning/dashboards:ro
+      - ./grafana/provisioning/datasources/prometheus.yaml:/autonmi-live-provisioning/datasources/prometheus.yaml:ro
+      - ./grafana/jaeger/jaeger.yaml:/autonmi-live-provisioning/datasources/jaeger.yaml:ro
+      - ./dashboards:/autonmi-live-dashboards:ro
+      - ${COMPONENT_DASHBOARDS:?}:/autonmi-live-components:ro
+      - ${LIVE_STATE}/grafana:/autonmi-live-grafana
+    ports:
+      - "${GRAFANA_BIND:-127.0.0.1}:${GRAFANA_PORT:?}:3000"
+    depends_on: [prometheus, jaeger]
+    restart: unless-stopped

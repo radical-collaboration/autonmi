@@ -43,6 +43,8 @@ framework = [
     "opentelemetry-sdk>=1.30",
     "cloudpickle>=3",
 ]
+# optional: streaming to the live dashboard (autonmi-launch --otlp); the demo needs none of it
+live = ["opentelemetry-sdk>=1.45", "opentelemetry-exporter-otlp-proto-http>=1.45"]
 
 [project.scripts]
 autonmi-launch = "autonmi.demo.launch.cli:main"
@@ -55,7 +57,7 @@ where = ["src"]
 testpaths = ["tests"]
 markers = [
     "dragon: needs a Dragon runtime, RaDEX and RHAPSODY's native backend (run on a cluster, under `dragon`)",
-    "live: starts local servers (an MCP server on 127.0.0.1)",
+    "live: starts local servers (an MCP server, an OTLP receiver on 127.0.0.1)",
 ]
 
 [tool.ruff]
