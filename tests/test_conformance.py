@@ -186,3 +186,44 @@ def test_a_step_past_its_time_is_stopped_with_its_children(tmp_path):
         time.sleep(0.1)
     else:
         pytest.fail(f"the step's child {child} is still running")
+
+
+def test_a_dragon_step_runs_in_the_callers_session(tmp_path, monkeypatch):
+    """Dragon's launcher started in a session of its own hangs before it runs its script: the kit
+    starts a local step in a session of its own, and a Dragon step in the caller's."""
+    import autonmi.conformance as kit
+
+    seen = []
+
+    class Started:
+        def __init__(self, cmd, **kwargs):
+            seen.append((cmd, kwargs))
+            self.pid, self.returncode = 0, 0
+
+        def communicate(self, timeout=None):
+            return b"", b""
+
+    monkeypatch.setattr(kit.subprocess, "Popen", Started)
+    for dragon in (False, True):
+        kit._step(["run", "--run-dir", str(tmp_path / f"dragon-{dragon}")], {}, tmp_path, 5, dragon=dragon)
+    assert seen[1][0][1:4] == ["-m", "dragon", "-s"]
+    assert [kwargs["start_new_session"] for _, kwargs in seen] == [True, False]
+
+
+def test_a_dragon_step_past_its_time_is_interrupted_first(tmp_path):
+    """In the caller's session only the step's own process is signalled: SIGINT first, on which
+    Dragon's launcher stops the processes it started, and what it wrote is kept."""
+    from autonmi.conformance import _output_of
+
+    code = (
+        "import sys, time\n"
+        "print('started', flush=True)\n"
+        "try:\n"
+        "    time.sleep(60)\n"
+        "except KeyboardInterrupt:\n"
+        "    print('interrupted', file=sys.stderr, flush=True)\n"
+    )
+    t0 = time.time()
+    out = _output_of([sys.executable, "-c", code], dict(os.environ), tmp_path, 3, grace_s=20, own_session=False)
+    assert time.time() - t0 < 15  # it ended on SIGINT, not at the end of the grace
+    assert out.startswith("killed after 3 s") and "started" in out and "interrupted" in out, out

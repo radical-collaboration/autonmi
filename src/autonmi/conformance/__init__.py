@@ -246,19 +246,26 @@ def _step(args: list[str], env: dict, cwd: Path, timeout_s: float, dragon: bool 
     else:
         cmd = [sys.executable, "-m", "autonmi.conformance._run", *args]
     cwd.mkdir(parents=True, exist_ok=True)
-    output = _output_of(cmd, env, cwd, timeout_s)
+    output = _output_of(cmd, env, cwd, timeout_s, own_session=not dragon)
     run_dir = Path(args[args.index("--run-dir") + 1])
     run_dir.mkdir(parents=True, exist_ok=True)
     (run_dir / "kit-output.txt").write_text(output)
     return output
 
 
-def _output_of(cmd: list[str], env: dict, cwd: Path, timeout_s: float, grace_s: float = 10.0) -> str:
-    """`cmd`'s output, stdout then stderr. It runs in a session of its own; past `timeout_s` its whole
-    process group is stopped (SIGTERM, then SIGKILL after `grace_s`), so that no process it started
-    keeps running or holds its output open, and what it wrote until then is kept."""
+def _output_of(
+    cmd: list[str], env: dict, cwd: Path, timeout_s: float, grace_s: float = 10.0, own_session: bool = True
+) -> str:
+    """`cmd`'s output, stdout then stderr; past `timeout_s` it is stopped, and what it wrote until
+    then is kept.
+
+    In a session of its own (`own_session`), its whole process group is stopped (SIGTERM, then
+    SIGKILL after `grace_s`), so that no process it started keeps running or holds its output open.
+    Dragon's launcher started in a session of its own hangs before it runs its script (seen with
+    Dragon 0.15), so a Dragon step runs in the caller's session and only its own process is
+    signalled: SIGINT first, on which Dragon stops the processes it started, then SIGTERM and SIGKILL."""
     proc = subprocess.Popen(
-        cmd, env=env, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True
+        cmd, env=env, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=own_session
     )
     try:
         out, err = proc.communicate(timeout=timeout_s)
@@ -266,13 +273,17 @@ def _output_of(cmd: list[str], env: dict, cwd: Path, timeout_s: float, grace_s: 
     except subprocess.TimeoutExpired:
         pass
     out = err = b""
-    for sig, wait_s in ((signal.SIGTERM, grace_s), (signal.SIGKILL, grace_s)):
+    signals = (signal.SIGTERM, signal.SIGKILL) if own_session else (signal.SIGINT, signal.SIGTERM, signal.SIGKILL)
+    for sig in signals:
         try:
-            os.killpg(proc.pid, sig)
+            if own_session:
+                os.killpg(proc.pid, sig)
+            else:
+                proc.send_signal(sig)
         except ProcessLookupError:
             pass
         try:
-            out, err = proc.communicate(timeout=wait_s)
+            out, err = proc.communicate(timeout=grace_s)
             break
         except subprocess.TimeoutExpired as exc:  # what it wrote so far
             out, err = exc.stdout or b"", exc.stderr or b""
