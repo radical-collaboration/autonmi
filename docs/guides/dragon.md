@@ -2,7 +2,7 @@
 
 Under Dragon each population is a Dragon process of its own, with RHAPSODY's native backend for its
 simulations, the store is RaDEX, and the tool services are Dragon processes. The script asks for it
-with `CampaignConfig(runtime="dragon")`; the screening mini-app with `--runtime dragon`. The mini-app's
+with `CampaignConfig(runtime="dragon")`; the example mini-app with `--runtime dragon`. The mini-app's
 own engine must then run on RHAPSODY's native Dragon backend, which starts the populations.
 
 !!! note "Not run for this page"
@@ -14,7 +14,7 @@ own engine must then run on RHAPSODY's native Dragon backend, which starts the p
 Run the mini-app under `dragon -s` (one node, a single-node runtime):
 
 ```bash
-python -m dragon -s examples/screening/miniapp.py --runtime dragon --populations 2 --workers 52 \
+python -m dragon -s examples/miniapp.py --runtime dragon --populations 2 --workers 52 \
     --model openai --endpoints-file FLEET/endpoints --api-key-file FLEET/api-key
 ```
 
@@ -32,7 +32,7 @@ and the network the nodes reach each other on (`--network-prefix`, a regular exp
 names):
 
 ```bash
-dragon -w slurm -t tcp --network-prefix '^(ib|eth|en|bond)\w*$' examples/screening/miniapp.py \
+dragon -w slurm -t tcp --network-prefix '^(ib|eth|en|bond)\w*$' examples/miniapp.py \
     --runtime dragon --populations 6 --workers 12 --model openai --endpoints-file FLEET/endpoints ...
 ```
 
@@ -70,7 +70,7 @@ AUTONMI_DRAGON_TEST=1 python -m pytest -m dragon tests/test_autonmi.py tests/tes
 
 ## When a run hangs
 
-`AUTONMI_STACKS=<s>` writes every thread's stack every s seconds: in the screening mini-app's process, to
+`AUTONMI_STACKS=<s>` writes every thread's stack every s seconds: in the example mini-app's process, to
 `RUN/launcher-stacks.txt`, and in each population's process once the population has returned, to
 `RUN/populations/p<index>/stacks.txt`. A population's process should exit right after it returns, so a
 stack there shows what holds it.

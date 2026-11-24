@@ -13,9 +13,8 @@ install into separate environments:
 | Framework | `requirements-framework.txt` | `framework` | 0.6.0 | `autonmi`, the mini-app in `examples/` |
 | Demo | `requirements-ci.txt` | `demo` | 0.5.1 | `autonmi.demo`, `autonmi-launch` |
 
-The framework's environment has no LangGraph. Its core modules do not import the demo; the screening
-application (`autonmi.apps.screening`) imports the demo's workload, which loads without LangGraph. The
-demo uses the framework's store, runtimes, tool service and model-server sampler (`autonmi.store`,
+The framework's environment has no LangGraph, and the framework does not import the demo. The demo
+uses the framework's store, runtimes, tool service and model-server sampler (`autonmi.store`,
 `autonmi.runtime`, `autonmi.toolservice`, `autonmi.vllm`), which load in both environments.
 
 ## Install the framework
@@ -47,32 +46,51 @@ with Dragon 0.15.
 
 ## A first run
 
-The screening mini-app runs 200 agents in two populations. Each agent looks up its candidate on an
-MCP server, simulates two or three times, and reports. The stub model answers as a model following
-the workflow would. `--no-burn` makes each simulation sleep instead of spinning a CPU, for a median
-of 0.05 s:
+A campaign of the conformance kit's toy application, 100 agents in two populations, with its stub
+model (`docs/examples/toy_campaign.py`). Each agent asks the model how many numbers to double, doubles
+them as tasks on its population's AsyncFlow engine, and reports their sum:
+
+<!-- fmt: off -->
+```python
+--8<-- "docs/examples/toy_campaign.py"
+```
+<!-- fmt: on -->
 
 ```bash
-.venv/framework/bin/python examples/screening/miniapp.py --agents 200 --populations 2 --sim-median 0.05 --no-burn
+.venv/framework/bin/python docs/examples/toy_campaign.py
+```
+
+It takes a second or two and ends with `checks pass: True`. On a machine without NVIDIA's management
+library, RHAPSODY first warns that its GPU metrics are disabled; the run is not affected. The run
+directory, `runs/toy`, holds one run: remove it before you run the script again.
+
+## A mini-app
+
+The example mini-app runs an application as a workflow mini-app, with the run's report
+(workflow-mini-apps' `MiniApp`). Its default application is the kit's tool-calling toy, whose agents
+look a number up on an MCP server, double it and the next ones as tasks, and report their sum:
+
+```bash
+.venv/framework/bin/python examples/miniapp.py --agents 200 --populations 2
 ```
 
 It takes a few seconds and ends with:
 
 ```text
-[screening] checks pass; telemetry complete; runs/screening-200-20261124T212141
-[screening] assembled: 200 agents, 554 simulations, 1708 model calls; checks pass
+[miniapp] checks pass; telemetry complete; runs/miniapp-200-20261125T004240
+[miniapp] assembled: 200 agents, 700 simulations, 1300 model calls; checks pass
 ```
 
-On a machine without NVIDIA's management library, RHAPSODY first warns that its GPU metrics are
-disabled; the run is not affected. The exit status is 0 when every check passes and the telemetry is
-complete. [The run directory](reference/run-directory.md) describes what the run wrote.
+The exit status is 0 when every check passes and the telemetry is complete.
+[The run directory](reference/run-directory.md) describes what the run wrote, and
+[the command line](reference/cli.md) the mini-app's options.
 
 Read the run's summary again from its report, and verify the report with workflow-mini-apps'
 verifier:
 
 ```bash
-.venv/framework/bin/python -m autonmi.assemble runs/screening-200-20261124T212141
-.venv/framework/bin/python -m wfMiniAPI.verify runs/screening-200-20261124T212141/launcher
+.venv/framework/bin/python -m autonmi.assemble runs/miniapp-200-20261125T004240
+.venv/framework/bin/python -m wfMiniAPI.verify runs/miniapp-200-20261125T004240/launcher
 ```
 
 ## Run the tests
@@ -101,6 +119,6 @@ environment.
 
 ## Next
 
-- [The mini-app](concepts/miniapp.md): what the example's script does.
+- [The mini-app](concepts/miniapp.md): what a mini-app's script does.
 - [Write an application](guides/write-an-application.md): your own agents, checked with the
   conformance kit.

@@ -4,7 +4,7 @@ Each run writes everything into its run directory, `CampaignConfig.run_dir`. A c
 directory that already holds a run. Under Dragon across nodes it must be on a filesystem every node
 shares.
 
-The screening mini-app's run with model servers, locally, with one population (`p000`) shown:
+The example mini-app's run with model servers, locally, with one population (`p000`) shown:
 
 ```text
 RUN/
@@ -22,8 +22,7 @@ RUN/
 │       └── <session>/            AsyncFlow's working files
 ├── app/
 │   ├── agents-p000.jsonl         one row per agent of population p000
-│   ├── checks.json               the application's checks and the campaign's
-│   └── ranking.json              the screening mini-app's ranking
+│   └── checks.json               the application's checks and the campaign's
 ├── otel/                         Flowgentic's export: metrics.jsonl, spans.jsonl
 ├── services/                     the MCP servers' logs; each tool service's stats and call times
 └── vllm/vllm.json                the model servers' counters over the run, with model servers only
@@ -38,8 +37,8 @@ merges them.
 |---|---|
 | `app/failure.json` | a population failed, or the run outlasted `timeout_s`: which failed, which were cancelled, timed out, or still running after the grace |
 | `campaign-stacks.txt` | the run outlasted `timeout_s`: every thread's stack in the mini-app's process |
-| `app/workflow-error.txt` | the screening mini-app's workflow raised: the traceback, written before the teardown |
-| `launcher-stacks.txt` | the screening mini-app, with `AUTONMI_STACKS` set |
+| `app/workflow-error.txt` | the example mini-app's workflow raised: the traceback, written before the teardown |
+| `launcher-stacks.txt` | the example mini-app, with `AUTONMI_STACKS` set |
 | `populations/p000/stacks.txt` | a population under Dragon, with `AUTONMI_STACKS` set |
 
 ## `summary.json`

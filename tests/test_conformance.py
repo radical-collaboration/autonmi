@@ -1,9 +1,8 @@
-"""The conformance kit: the toy and screening conform, and each broken definition is caught by the
-check of the clause it breaks."""
+"""The conformance kit: the two toys conform, and each broken definition is caught by the check of
+the clause it breaks."""
 
 from __future__ import annotations
 
-import importlib.util
 import json
 import os
 import subprocess
@@ -11,21 +10,6 @@ import sys
 import time
 
 import pytest
-
-
-def _missing(*modules: str) -> list[str]:
-    out = []
-    for m in modules:
-        try:
-            if importlib.util.find_spec(m) is None:
-                out.append(m)
-        except ModuleNotFoundError:
-            out.append(m)
-    return out
-
-
-NEEDS = _missing("flowgentic.loop", "flowgentic.telemetry", "wfMiniAPI.api", "radical.asyncflow")
-pytestmark = pytest.mark.skipif(bool(NEEDS), reason=f"needs {NEEDS}")
 
 
 def _runs(report) -> set[str]:
@@ -41,27 +25,24 @@ def test_the_toy_conforms(tmp_path):
     assert (tmp_path / "conformance.json").exists()
 
 
-def test_screening_conforms(tmp_path):
+def test_the_tool_calling_toy_conforms(tmp_path):
     from autonmi.conformance import conform
 
-    report = conform("autonmi.apps.screening.conformance:definition", run_dir=tmp_path, stable=("sims", "analyses"))
+    report = conform("autonmi.conformance.toy:tool_definition_without_lookups", run_dir=tmp_path, stable=("result",))
     assert report.ok, report.text()
-    assert _runs(report) >= {"static", "one", "two", "suspended"}
+    assert _runs(report) >= {"static", "one", "two", "suspended", "two vs one", "suspended vs one"}
 
 
 @pytest.mark.live
-def test_screening_with_lookups_conforms(tmp_path):
+def test_the_tool_calling_toy_with_lookups_conforms(tmp_path):
     """The tool path: MCP servers on 127.0.0.1 and a tool service per population."""
     from autonmi.conformance import conform
 
     report = conform(
-        "autonmi.apps.screening.conformance:definition_with_lookups",
-        run_dir=tmp_path,
-        agents=12,
-        runs=("one", "two"),
-        stable=("sims",),
+        "autonmi.conformance.toy:tool_definition", run_dir=tmp_path, agents=12, runs=("one", "two"), stable=("result",)
     )
     assert report.ok, report.text()
+    assert json.loads((tmp_path / "two" / "services" / "toolservice-0.json").read_text())["ok"] == {"lookup": 6}
 
 
 def test_the_command_line(tmp_path):

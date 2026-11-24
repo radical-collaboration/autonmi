@@ -28,7 +28,10 @@ The two cannot share an environment: Flowgentic 0.6.0 changes the fleet API the 
 
 ## Tests
 
-The tests run in a temporary directory (`tests/conftest.py`) and leave nothing in the checkout.
+The tests run in a temporary directory (`tests/conftest.py`) and leave nothing in the checkout. Each
+has 300 s to finish, a test under Dragon 1,800 s. Markers must be declared in `pyproject.toml`
+(`--strict-markers`): `framework` (applied by `tests/conftest.py` to the framework's test files, which
+skip without its environment), `dragon`, `gpu` and `live`.
 
 - Demo environment: `.venv/demo/bin/python -m pytest -q`. The framework's tests skip themselves there.
 - Framework environment: `.venv/framework/bin/python -m pytest -q` with the test files that CI's `framework` job lists in `.github/workflows/tests.yml`.

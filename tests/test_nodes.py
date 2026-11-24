@@ -7,29 +7,14 @@ from __future__ import annotations
 import asyncio
 import os
 import queue
+import shlex
 import socket
 import sys
 import types
 from dataclasses import dataclass, field
+from pathlib import Path
 
 import pytest
-
-
-def _missing(*modules: str) -> list[str]:
-    import importlib.util
-
-    out = []
-    for m in modules:
-        try:
-            if importlib.util.find_spec(m) is None:
-                out.append(m)
-        except ModuleNotFoundError:
-            out.append(m)
-    return out
-
-
-NEEDS = _missing("flowgentic.loop", "wfMiniAPI.api", "radical.asyncflow")
-pytestmark = pytest.mark.skipif(bool(NEEDS), reason=f"needs {NEEDS}")
 
 # --- a fake Dragon: nodes, policies, queues and processes -------------------------------------------
 
@@ -417,28 +402,14 @@ def test_a_gpu_pin_names_the_population_s_node_and_its_gpu(dragon):
 
 # --- under Dragon, by hand ------------------------------------------------------------------------------
 
-DRAGON_LAUNCH = os.environ.get("AUTONMI_DRAGON_LAUNCH", "-s")  # several nodes: "-w slurm -t tcp --network-prefix RE"
-under_dragon = pytest.mark.skipif(
-    not os.environ.get("AUTONMI_DRAGON_TEST"),
-    reason="needs Dragon: set AUTONMI_DRAGON_TEST=1, and AUTONMI_DRAGON_LAUNCH to the launcher's options for "
-    "several nodes (in a job of several nodes, outside `dragon`: the test starts its own runtime)",
-)
+# several nodes: AUTONMI_DRAGON_LAUNCH="-w slurm -t tcp --network-prefix RE", in a job of several nodes
+DRAGON_LAUNCH = os.environ.get("AUTONMI_DRAGON_LAUNCH", "-s")
 
 
-def _nodes_run(tmp_path, mode: str, *args: str) -> dict:
-    import json
-    import shlex
-    import subprocess
-    from pathlib import Path
-
-    here = Path(__file__).resolve().parent
-    out = tmp_path / f"{mode}.json"
-    cmd = [sys.executable, "-m", "dragon", *shlex.split(DRAGON_LAUNCH), str(here / "dragon_nodes.py"), mode, str(out)]
-    subprocess.run([*cmd, *args], check=False, timeout=1200, cwd=here)
-    assert out.exists(), "the Dragon run wrote no report"
-    report = json.loads(out.read_text())
-    assert "error" not in report, report["error"]
-    return report
+def _nodes_run(dragon_report, mode: str, *args: str) -> dict:
+    """`dragon_nodes.py`'s report, run from this directory, which every node of the job sees."""
+    launch = shlex.split(DRAGON_LAUNCH)
+    return dragon_report("dragon_nodes.py", mode, *args, launch=launch, cwd=Path(__file__).parent, timeout_s=1200)
 
 
 def _short(host: str | None) -> str | None:
@@ -446,12 +417,11 @@ def _short(host: str | None) -> str | None:
 
 
 @pytest.mark.dragon
-@under_dragon
-def test_under_dragon_each_population_s_simulations_run_on_its_node(tmp_path):
+def test_under_dragon_each_population_s_simulations_run_on_its_node(dragon_report):
     from recovery_toy import total
 
     populations = int(os.environ.get("AUTONMI_DRAGON_POPULATIONS", "4"))
-    report = _nodes_run(tmp_path, "cpu", str(populations))
+    report = _nodes_run(dragon_report, "cpu", str(populations))
     nodes = report["nodes"]
     assert report["ok"], report["checks"]
     pops = report["populations"]
@@ -468,15 +438,15 @@ def test_under_dragon_each_population_s_simulations_run_on_its_node(tmp_path):
 
 
 @pytest.mark.dragon
-@under_dragon
+@pytest.mark.gpu
 @pytest.mark.skipif(
     not os.environ.get("AUTONMI_DRAGON_NODE_GPUS"), reason="set AUTONMI_DRAGON_NODE_GPUS=1 on GPU nodes"
 )
-def test_under_dragon_each_population_s_simulations_run_on_its_node_s_gpu(tmp_path):
+def test_under_dragon_each_population_s_simulations_run_on_its_node_s_gpu(dragon_report):
     from recovery_toy import total
 
     populations = int(os.environ.get("AUTONMI_DRAGON_POPULATIONS", "2"))
-    report = _nodes_run(tmp_path, "gpu", str(populations))
+    report = _nodes_run(dragon_report, "gpu", str(populations))
     assert report["ok"], report["checks"]
     for p in report["populations"]:
         sims = p["sims"]
@@ -509,15 +479,14 @@ def test_placed_populations_start_no_node_samplers_unless_asked(monkeypatch):
 
 
 def test_the_example_s_kill_grace_and_node_samplers_reach_rhapsody_and_the_populations(monkeypatch):
-    """The screening example's `--kill-grace` goes to the mini-app's native backend under Dragon (none
+    """The example's `--kill-grace` goes to the mini-app's native backend under Dragon (none
     given: RHAPSODY's default), and `--node-samplers` to the populations' `node_samplers`."""
     import importlib.util
-    from pathlib import Path
 
     from rhapsody import backends
 
-    path = Path(__file__).resolve().parents[1] / "examples" / "screening" / "miniapp.py"
-    spec = importlib.util.spec_from_file_location("screening_miniapp", path)
+    path = Path(__file__).resolve().parents[1] / "examples" / "miniapp.py"
+    spec = importlib.util.spec_from_file_location("miniapp", path)
     miniapp = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(miniapp)
     made: list = []

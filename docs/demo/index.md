@@ -4,8 +4,7 @@ The demo (`autonmi.demo`, the `demo` extra) is AUTONMI's first code: a benchmark
 run with LangGraph agents on Flowgentic 0.5.1, RHAPSODY, RaDEX and Dragon. It is a parameterized
 workload, not a mini-app: each agent has a model, tools (simulations and MCP) and memory, and a run
 reports how many agents are working, waiting and making model requests over time, with time to
-solution, throughput and resource use. The framework's screening application
-(`autonmi.apps.screening`) runs the same workload on Flowgentic's loop, and is checked against it.
+solution, throughput and resource use.
 
 ## The workflow
 
@@ -60,26 +59,6 @@ model servers, it runs as Slurm jobs: see [Running on Slurm](slurm.md).
 Everything but the model servers runs under one Dragon runtime. The demo shares the framework's store,
 runtimes, tool service and model-server sampler (`autonmi.store`, `autonmi.runtime`,
 `autonmi.toolservice`, `autonmi.vllm`).
-
-## The framework's screening application
-
-`autonmi.apps.screening` imports the demo's workload (its knobs, physics, prompt, simulation and
-verification) and runs it as tool-calling agents on Flowgentic's loop, without LangGraph, as the
-screening mini-app, `examples/screening/miniapp.py`. With the stub model its agents equal the demo's,
-agent by agent:
-
-```bash
-python scripts/parity_screening.py DEMO_RUN_DIR FRAMEWORK_RUN_DIR
-```
-
-It compares each agent's simulations, model calls, report and end, and exits 0 when all match. The
-runs on [Getting started](../getting-started.md)'s page match: 200 of 200 agents, 554 simulations and
-1,708 model calls each. Under Dragon with vLLM, at the demo's 1,000-agent setting, 1,000 of 1,000
-agents matched. `scripts/compare_e2e.py` puts a demo run and a framework run side by side, from their
-files.
-
-Not ported yet: notes, the reasoning knob, the nudge to an agent that ends without a report, and long
-tool results.
 
 ## The old names
 

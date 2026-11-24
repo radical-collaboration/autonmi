@@ -16,7 +16,7 @@ report. The same report can be rebuilt offline from the run's files.
 
 Flowgentic's export uses `CampaignConfig.telemetry`, an `autonmi.telemetry.Telemetry`. Its defaults
 suit scale: a tenth of the agents' spans, no exemplars, metrics every 10 s. A run that compares spans
-with calls keeps every span: `Telemetry.every_span()`, or the screening mini-app's `--span-ratio 1`.
+with calls keeps every span: `Telemetry.every_span()`, or the example mini-app's `--span-ratio 1`.
 With `telemetry=None` the campaign configures nothing: locally the script may configure OpenTelemetry
 itself; under Dragon the populations export nothing, and the run checks neither the export nor what
 reads it.
@@ -32,7 +32,7 @@ reads it.
 | `every_agent_has_a_row` | one row per agent, no row for an id that is not an agent |
 | `every_done_agent_has_its_result` | no agent ended done without its result; the detail names the failed, cancelled and interrupted ones |
 | `every_population_ran` | recorded, as failed, only when a population failed or the run timed out ([Failures](failures.md)) |
-| the application's | from `definition.verify`: for the screening application, every agent verifies, the model calls are as scripted, the tensors go to the store and back |
+| the application's | from `definition.verify`: for the toys, every agent's sum; the tool-calling toy's, as it went through the store |
 
 The rows' verifier also counts the agents by how they ended (finished, done without a result, failed,
 cancelled, interrupted) into the report and the summary.

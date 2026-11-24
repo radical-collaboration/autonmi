@@ -13,7 +13,8 @@ from autonmi.population import PopulationConfig
 
 async def main() -> bool:
     """Run the campaign on GPUs 0 and 1, and return whether every check passes."""
-    flow = await WorkflowEngine.create(backend=await ConcurrentExecutionBackend(ThreadPoolExecutor(4)))
+    backend = await ConcurrentExecutionBackend(ThreadPoolExecutor(4))
+    flow = await WorkflowEngine.create(backend=backend, work_dir="runs/toy-gpus")
     config = CampaignConfig(
         run_dir="runs/toy-gpus",
         populations=2,

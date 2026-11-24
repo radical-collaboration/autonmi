@@ -6,7 +6,7 @@ agent host and loop, with its own AsyncFlow engine for the agents' tasks, and wr
 into the run directory, where `autonmi.assemble` reads it back.
 
 An application gives an `AgentDefinition`: how its agents decide, their tools, their knobs and
-their checks. The synthetic screening benchmark is `autonmi.apps.screening`.
+their checks. `autonmi.conformance.toy` holds two small ones, a scripted and a tool-calling one.
 
 Experimental: the framework grows beside the demo (`autonmi.demo`), and replaces it once parity
 holds. The demo uses the framework's store, runtimes, tool service and model-server sampler

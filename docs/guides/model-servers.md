@@ -32,7 +32,7 @@ config = CampaignConfig(run_dir=..., population=PopulationConfig(model=model))
 | `outage_s` | 1,800 | how long a call waits for its server to come back ([Failures](../concepts/failures.md)) |
 
 `wait_for_servers` itself waits at most `wait_s` (1,800 s) for every server to answer, checking every
-`poll_s` (5 s), and raises `TimeoutError` past it. The screening mini-app's `--model-wait` sets `wait_s`.
+`poll_s` (5 s), and raises `TimeoutError` past it. The example mini-app's `--model-wait` sets `wait_s`.
 
 Each population gets one Flowgentic `HTTPTransport` per server, with temperature 0. The campaign
 refuses settings that hold the key itself.
@@ -40,23 +40,20 @@ refuses settings that hold the key itself.
 To compare the fleet's token counts with the servers' own, the script samples the servers' counters
 over the campaign with `autonmi.vllm.VllmSampler` and writes them to `RUN/vllm/vllm.json` before it
 calls `campaign.check()`, which then adds the check `tokens_match_the_servers` when the campaign has the
-run's `MiniApp` and Flowgentic's export. The screening mini-app
-does this with `--model openai`.
+run's `MiniApp` and Flowgentic's export. The example mini-app, `examples/miniapp.py`, does this
+with `--model openai`.
 
 ## Try it on a laptop
 
-The demo has stub servers that answer as vLLM does, for the screening workflow, with vLLM's `/health`,
-chat API and counters. They need the demo's environment (LangChain); the mini-app runs in the
-framework's:
+The tests run this path against two fake vLLM servers (`tests/fake_vllm.py`) that answer with the
+tool-calling toy's stub, with vLLM's `/health`, chat API and counters:
 
 ```bash
-.venv/demo/bin/python -m autonmi.demo.workflow.stub_server --fleet runs/fleet --servers 2 --latency 0.05 &
-.venv/framework/bin/python examples/screening/miniapp.py --agents 200 --populations 2 --sim-median 0.05 \
-    --no-burn --model openai --endpoints-file runs/fleet/endpoints --api-key-file runs/fleet/api-key
-touch runs/fleet/stop
+.venv/framework/bin/python -m pytest -q tests/test_autonmi.py -k "model_servers or outage"
 ```
 
-The run's checks include `tokens_match_the_servers`. `touch runs/fleet/stop` stops the stub servers.
+One server refuses its first requests in the second test; the fleet waits it out, and the run's
+checks, `tokens_match_the_servers` among them, pass.
 
 ## The model job on Slurm
 

@@ -1,36 +1,15 @@
 """AUTONMI's framework, piece by piece: the model servers' helpers, the checks across components,
-what a campaign refuses, and a population that fails while it starts.
-
-Skipped where the framework's dependencies are missing (Flowgentic 0.6.0, AsyncFlow, wfMiniAPI), as
-in the `unit` CI job on Flowgentic 0.5.1; the `framework` job runs them.
-"""
+what a campaign refuses, a population that fails while it starts, and the nudge."""
 
 from __future__ import annotations
 
 import asyncio
-import importlib.util
 import json
 import threading
 import time
 from types import SimpleNamespace
 
 import pytest
-
-
-def _missing(*modules: str) -> list[str]:
-    out = []
-    for m in modules:
-        try:
-            if importlib.util.find_spec(m) is None:
-                out.append(m)
-        except ModuleNotFoundError:
-            out.append(m)
-    return out
-
-
-NEEDS = _missing("flowgentic.loop", "flowgentic.telemetry", "wfMiniAPI.api", "radical.asyncflow")
-pytestmark = pytest.mark.skipif(bool(NEEDS), reason=f"needs {NEEDS}")
-
 
 # --- the model servers ---------------------------------------------------------------------------
 
@@ -71,14 +50,13 @@ def test_model_transports_have_the_demos_settings(tmp_path):
 def test_wait_for_servers(tmp_path):
     from fake_vllm import FakeVllm
 
-    from autonmi.apps.screening.stub import ScreeningStub
-    from autonmi.demo.config import Benchmark
+    from autonmi.conformance.toy import ToolStub
     from autonmi.models import wait_for_servers
 
     f = tmp_path / "endpoints"
     with pytest.raises(TimeoutError):  # no file yet
         asyncio.run(wait_for_servers(f, wait_s=0.2, poll_s=0.05))
-    with FakeVllm(ScreeningStub(Benchmark(agents=1))) as server:
+    with FakeVllm(ToolStub()) as server:
         f.write_text(server.url + "\n")
         model = asyncio.run(wait_for_servers(f, tmp_path / "api-key", wait_s=5, poll_s=0.05))
     assert model["endpoints"] == [server.url]
@@ -189,9 +167,9 @@ def test_simulations_count_every_task_a_population_completed():
 
 
 def _toy():
-    from test_scripted import Toy
+    from autonmi.conformance.toy import Toy
 
-    return Toy(4, asks=True, suspend=False)
+    return Toy(4)
 
 
 def test_a_campaign_refuses_a_key_in_its_settings_and_a_used_run_directory(tmp_path):
@@ -251,6 +229,7 @@ def test_under_dragon_a_campaign_sizes_its_store(tmp_path):
     cfg = CampaignConfig(run_dir=str(tmp_path), runtime="dragon", store_managers=8, store_manager_gib=1.5)
     campaign = Campaign(None, _toy(), cfg)
     assert (campaign.runtime.managers, campaign.runtime.manager_gib) == (8, 1.5)
+    assert campaign.store_spec.startswith("memory:")  # until start_services starts RaDEX
 
 
 # --- a population's process ----------------------------------------------------------------------
@@ -389,39 +368,20 @@ class _Reports:
         return []
 
 
-def _reports(tmp_path, nudge: bool):
-    from autonmi.population import PopulationConfig, run_population
-    from autonmi.store import forget_store, open_store
-
-    app = _Reports(nudge)
-    spec = f"memory:nudge-{nudge}"
-    try:
-        result = asyncio.run(
-            run_population(
-                app,
-                0,
-                app.agents(),
-                tmp_path,
-                PopulationConfig(workers=2, stagger_interval_s=0.0),
-                open_store(spec),
-                spec,
-            )
-        )
-    finally:
-        forget_store(spec)
+def _rows(result) -> dict:
     return {r["agent_id"]: r for r in result.rows}
 
 
-def test_an_agent_that_ends_without_its_result_is_nudged_once(tmp_path):
-    rows = _reports(tmp_path, nudge=True)
+def test_an_agent_that_ends_without_its_result_is_nudged_once(population):
+    rows = _rows(population(_Reports(nudge=True), workers=2))
     assert {a: r["finished"] for a, r in rows.items()} == {"a0": True, "a1": True, "a2": False, "a3": True}
     assert {a: r["nudges"] for a, r in rows.items()} == {"a0": 1, "a1": 0, "a2": 1, "a3": 0}  # once at most
     assert {a: r["model_calls"] for a, r in rows.items()} == {"a0": 3, "a1": 2, "a2": 2, "a3": 2}
     assert all(r["status"] == "done" for r in rows.values())
 
 
-def test_without_a_nudge_such_an_agent_ends_as_it_did(tmp_path):
-    rows = _reports(tmp_path / "off", nudge=False)
+def test_without_a_nudge_such_an_agent_ends_as_it_did(population):
+    rows = _rows(population(_Reports(nudge=False), workers=2))
     assert {a: r["finished"] for a, r in rows.items()} == {"a0": False, "a1": True, "a2": False, "a3": True}
     assert all(r["model_calls"] == 1 for a, r in rows.items() if a in ("a0", "a2"))
 

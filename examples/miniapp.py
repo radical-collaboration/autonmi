@@ -1,24 +1,29 @@
-"""The screening benchmark as a workflow mini-app: an AsyncFlow application on AUTONMI.
+"""An application as a workflow mini-app: an AsyncFlow application on AUTONMI.
 
-    python examples/screening/miniapp.py --agents 200 --populations 1 --sim-median 0.05 --no-burn
+    python examples/miniapp.py --agents 200 --populations 2
 
-    # under Dragon, as the demo runs: RaDEX, tool services and populations as Dragon processes
-    python -m dragon -s examples/screening/miniapp.py --runtime dragon --populations 2 --workers 52 \
+    # under Dragon: RaDEX, tool services and populations as Dragon processes
+    python -m dragon -s examples/miniapp.py --runtime dragon --populations 2 --workers 52 \
         --model openai --endpoints-file FLEET/endpoints --api-key-file FLEET/api-key
+
+The application is named by its factory, as the conformance kit names it: `--definition
+module:factory`, a function of a number of agents and a run directory that returns the definition.
+The default is the kit's tool-calling toy, whose agents look a number up on an MCP server, double
+it and the next ones as tasks, and report their sum.
 
 The script has workflow-mini-apps' shape: it builds the engine and its telemetry, attaches
 `wfMiniAPI.api.MiniApp`, runs the workflow inside it, and owns the shutdown. The workflow adds the
-campaign's populations to the engine (one AsyncFlow node each, with an engine of their own for
-their simulations), then ranks the candidates as an ordinary AsyncFlow task.
+campaign's populations to the engine, one AsyncFlow node each, with an engine of their own for
+their agents' tasks.
 
 With `--runtime dragon` the mini-app's engine runs on RHAPSODY's native Dragon backend (2 pool
 workers), and each population is a function task that backend starts as a Dragon process of its
-own. With `--model openai` the fleet calls the model job's vLLM servers, with the demo's settings,
-and the mini-app samples the servers' own counters over the campaign (the demo's `VllmSampler`),
-so the run's checks can compare Flowgentic's token counts with the servers'.
+own. With `--model openai` the fleet calls the model servers whose base URLs `--endpoints-file`
+lists, and the mini-app samples the servers' own counters over the campaign
+(`autonmi.vllm.VllmSampler`), so that the run's checks compare Flowgentic's token counts with theirs.
 
 Writes `<run-dir>/`: `launcher/` (the mini-app's checkpoint and MiniApp's report), `populations/`
-(each population's checkpoint and stats), `app/` (per-agent rows, checks, ranking), `otel/`
+(each population's checkpoint and stats), `app/` (per-agent rows and checks), `otel/`
 (Flowgentic's export, one directory per population process under Dragon; a tenth of the agents'
 spans unless `--span-ratio 1`), `services/`, `vllm/`.
 Exit status 0 when every check passes and the telemetry is complete.
@@ -28,6 +33,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import importlib
 import json
 import logging
 import os
@@ -40,27 +46,31 @@ from radical.asyncflow import WorkflowEngine
 from wfMiniAPI.api import MiniApp
 
 from autonmi import Campaign, CampaignConfig
-from autonmi.apps.screening import Screening
-from autonmi.demo.config import Benchmark
+from autonmi.assemble import assemble
 from autonmi.models import api_key, read_endpoints, wait_for_servers
 from autonmi.population import PopulationConfig
 from autonmi.telemetry import Telemetry
+from autonmi.vllm import VllmSampler
 
 # --node-samplers: the populations' `PopulationConfig.node_samplers`
 NODE_SAMPLERS = {"auto": None, "on": True, "off": False}
 
 
 def parse(argv=None) -> argparse.Namespace:
-    d = Benchmark()
+    """Parse the command line."""
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--agents", type=int, default=d.agents)
-    p.add_argument("--seed", type=int, default=d.seed)
+    p.add_argument(
+        "--definition",
+        default="autonmi.conformance.toy:tool_definition",
+        help="the application's factory, module:function; factory(agents, run_dir) returns its definition",
+    )
+    p.add_argument("--agents", type=int, default=200)
     p.add_argument("--populations", type=int, default=1)
-    p.add_argument("--workers", type=int, default=8, help="simulation workers per population")
+    p.add_argument("--workers", type=int, default=8, help="task workers per population")
     p.add_argument(
         "--reuse-event-loop",
         action="store_true",
-        help="one event loop per worker thread for simulation tasks (needs RHAPSODY with rhapsody#163)",
+        help="one event loop per worker thread for the agents' tasks (needs RHAPSODY with rhapsody#163)",
     )
     p.add_argument("--runtime", choices=["local", "dragon"], default="local")
     p.add_argument(
@@ -70,18 +80,12 @@ def parse(argv=None) -> argparse.Namespace:
         help="under Dragon, seconds a population's process may take to exit after its result before "
         "RHAPSODY kills it (its kill_grace; RHAPSODY's default is 2 s)",
     )
-    p.add_argument("--mcp-servers", type=int, default=4)
+    p.add_argument("--mcp-servers", type=int, default=4, help="the application's MCP servers, if it has any")
     p.add_argument("--toolservices", type=int, default=8, help="at most one per population")
-    p.add_argument("--lookup-calls", type=int, default=d.lookup_calls)
-    p.add_argument("--sims-per-agent", type=int, default=d.sims_per_agent)
-    p.add_argument("--sim-median", type=float, default=d.sim_median_s)
-    p.add_argument("--suspend-fraction", type=float, default=d.suspend_fraction)
-    p.add_argument("--no-burn", dest="burn", action="store_false")
-    p.add_argument("--stub-latency", type=float, default=0.0)
     p.add_argument("--stagger-batch", type=int, default=100)
     p.add_argument("--stagger-interval", type=float, default=0.5)
     p.add_argument("--model", choices=["stub", "openai"], default="stub")
-    p.add_argument("--endpoints-file", default=None, help="the model job's base URLs, one per line")
+    p.add_argument("--endpoints-file", default=None, help="the model servers' base URLs, one per line")
     p.add_argument("--api-key-file", default=None)
     p.add_argument("--model-name", default="Qwen3-8B")
     p.add_argument("--max-tokens", type=int, default=512)
@@ -112,7 +116,7 @@ def parse(argv=None) -> argparse.Namespace:
 
 
 async def make_backend(cfg: argparse.Namespace):
-    """The mini-app's own backend: RHAPSODY's native one under Dragon, a thread pool locally."""
+    """Make the mini-app's own backend: RHAPSODY's native one under Dragon, a thread pool locally."""
     if cfg.runtime == "dragon":
         from rhapsody.backends import DragonNativeExecutionBackend
 
@@ -124,15 +128,15 @@ async def make_backend(cfg: argparse.Namespace):
 
 
 async def run_miniapp(cfg: argparse.Namespace, run_dir: Path) -> int:
-    logger = logging.getLogger("screening")
+    """Run the workflow inside the run's MiniApp, own the shutdown, and return the exit status."""
     backend = await make_backend(cfg)
-    flow = await WorkflowEngine.create(backend=backend)
+    flow = await WorkflowEngine.create(backend=backend, work_dir=str(run_dir))
     telemetry = await flow.start_telemetry(checkpoint_path=str(run_dir / "launcher"))
     app = MiniApp(flow, telemetry)
     ok = False
     try:
-        async with app, flow.workflow_scope("screening"):
-            ok = await miniapp_workflow(cfg, flow, run_dir, logger, app)
+        async with app, flow.workflow_scope("miniapp"):
+            ok = await miniapp_workflow(cfg, flow, run_dir, app)
     finally:
         try:
             await flow.shutdown()
@@ -141,31 +145,25 @@ async def run_miniapp(cfg: argparse.Namespace, run_dir: Path) -> int:
             app.verify()
     report = app.report
     print(
-        f"[screening] checks {'pass' if ok and report.checks_pass else 'FAIL'}; telemetry "
+        f"[miniapp] checks {'pass' if ok and report.checks_pass else 'FAIL'}; telemetry "
         f"{'complete' if report.telemetry_complete else 'INCOMPLETE'}; {run_dir}",
         flush=True,
     )
     return 0 if ok and report.exit_hint == 0 else 1
 
 
-async def miniapp_workflow(cfg, flow, run_dir: Path, logger, app) -> bool:
-    bench = Benchmark(
-        agents=cfg.agents,
-        seed=cfg.seed,
-        lookup_calls=cfg.lookup_calls,
-        sims_per_agent=cfg.sims_per_agent,
-        sim_median_s=cfg.sim_median,
-        sim_burn=cfg.burn,
-        suspend_fraction=cfg.suspend_fraction,
-    )
+async def miniapp_workflow(cfg: argparse.Namespace, flow, run_dir: Path, app) -> bool:
+    """Run the application's campaign on `flow`, and return whether its checks pass."""
+    module, _, factory = cfg.definition.partition(":")
+    definition = getattr(importlib.import_module(module), factory)(cfg.agents, run_dir)
     model = None
-    if cfg.model == "openai":  # the model job's servers, once all answer: the fleet's settings
+    if cfg.model == "openai":  # the model servers, once all answer: the fleet's settings
         model = await wait_for_servers(
             cfg.endpoints_file, cfg.api_key_file, wait_s=cfg.model_wait, name=cfg.model_name, max_tokens=cfg.max_tokens
         )
     campaign = Campaign(
         flow,
-        Screening(bench, stub_latency_s=cfg.stub_latency),
+        definition,
         CampaignConfig(
             run_dir=str(run_dir),
             populations=cfg.populations,
@@ -192,35 +190,23 @@ async def miniapp_workflow(cfg, flow, run_dir: Path, logger, app) -> bool:
         await campaign.start_services()
         sampler = None
         if model is not None:
-            from autonmi.vllm import VllmSampler
-
             sampler = VllmSampler(model["endpoints"], api_key(model), cfg.vllm_interval)
             sampler.start()
         try:
             t0 = time.time()
             await campaign.run()
-            logger.info("campaign done in %.1f s", time.time() - t0)
+            logging.getLogger("miniapp").info("campaign done in %.1f s", time.time() - t0)
         finally:
             if sampler is not None:
                 await asyncio.to_thread(sampler.stop)
                 (run_dir / "vllm").mkdir(parents=True, exist_ok=True)
-                # where the model job's servers are now: a requeued job moves, and the sampler doesn't
+                # where the model servers are now: a requeued model job moves, and the sampler doesn't
                 try:
                     moved = {"endpoints_at_end": read_endpoints(cfg.endpoints_file)}
                 except OSError:  # a job that is starting again: no comparison of endpoints
                     moved = {}
                 (run_dir / "vllm" / "vllm.json").write_text(json.dumps({**sampler.raw(), **moved}) + "\n")
             await campaign.stop_services()
-
-        @flow.function_task
-        async def rank_candidates(store_spec: str, agents: int) -> list:
-            from autonmi.demo.launch.verify import rank, read_reports
-            from autonmi.store import open_store
-
-            return rank(read_reports(open_store(store_spec), agents))
-
-        ranking = await rank_candidates(campaign.store_spec, bench.agents)
-        (run_dir / "app" / "ranking.json").write_text(json.dumps(ranking, indent=1) + "\n")
         return campaign.check()
     except BaseException:  # why, written before the teardown, which can hang under Dragon
         import traceback
@@ -233,16 +219,15 @@ async def miniapp_workflow(cfg, flow, run_dir: Path, logger, app) -> bool:
 
 
 def main(argv=None) -> int:
+    """Run the mini-app, assemble its summary, and return the exit status."""
     logging.basicConfig(level=logging.WARNING, format="%(asctime)s %(name)s %(levelname)s %(message)s")
     cfg = parse(argv)
     if cfg.model == "openai" and not cfg.endpoints_file:
         raise SystemExit("--model openai needs --endpoints-file")
-    run_dir = Path(cfg.run_dir or f"runs/screening-{cfg.agents}-{time.strftime('%Y%m%dT%H%M%S')}")
+    run_dir = Path(cfg.run_dir or f"runs/miniapp-{cfg.agents}-{time.strftime('%Y%m%dT%H%M%S')}")
     if run_dir.is_dir() and any(run_dir.iterdir()):  # a second run's reports would join the first's
         raise SystemExit(f"{run_dir} is not empty: give a new run directory")
     run_dir.mkdir(parents=True, exist_ok=True)
-    from autonmi.assemble import assemble
-
     if float(os.environ.get("AUTONMI_STACKS") or 0) > 0:  # every thread's stack, every s seconds
         import faulthandler
 
@@ -251,7 +236,7 @@ def main(argv=None) -> int:
     rc = asyncio.run(run_miniapp(cfg, run_dir))  # the campaign configures Flowgentic's export, and shuts it down
     summary = assemble(run_dir)
     print(
-        f"[screening] assembled: {summary['agents']} agents, {summary['simulations']} simulations, "
+        f"[miniapp] assembled: {summary['agents']} agents, {summary['simulations']} simulations, "
         f"{summary['model_calls']} model calls; checks {'pass' if summary['ok'] else 'FAIL'}",
         flush=True,
     )

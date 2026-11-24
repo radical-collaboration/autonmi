@@ -4,26 +4,9 @@ the run's checks on them; the agents counted by how they ended."""
 
 from __future__ import annotations
 
-import asyncio
-import importlib.util
 import time
 
 import pytest
-
-
-def _missing(*modules: str) -> list[str]:
-    out = []
-    for m in modules:
-        try:
-            if importlib.util.find_spec(m) is None:
-                out.append(m)
-        except ModuleNotFoundError:
-            out.append(m)
-    return out
-
-
-NEEDS = _missing("flowgentic.loop", "flowgentic.telemetry", "wfMiniAPI.api", "radical.asyncflow")
-pytestmark = pytest.mark.skipif(bool(NEEDS), reason=f"needs {NEEDS}")
 
 
 def halve(x: float) -> float:
@@ -85,23 +68,9 @@ class Halves:
         return []
 
 
-def _run(tmp_path, definition):
-    from autonmi.demo.store import forget_store, open_store
-    from autonmi.population import PopulationConfig, run_population
-
-    spec = f"memory:contract-{tmp_path.name}"
-    cfg = PopulationConfig(workers=4, stagger_interval_s=0.0)
-    try:
-        return asyncio.run(
-            run_population(definition, 0, list(definition.agents()), tmp_path, cfg, open_store(spec), spec)
-        )
-    finally:
-        forget_store(spec)
-
-
 @pytest.mark.parametrize("suspend", [False, True])
-def test_a_failed_simulation_fails_a_scripted_agent_by_default(tmp_path, suspend):
-    result = _run(tmp_path, Halves(4, None, suspend))
+def test_a_failed_simulation_fails_a_scripted_agent_by_default(population, suspend):
+    result = population(Halves(4, None, suspend), workers=4)
     for r in result.rows:
         assert r["status"] == "failed" and not r["finished"], r
         assert r["error"].startswith("SimulationFailed: the simulation's task failed: ValueError: no half of -1")
@@ -110,8 +79,8 @@ def test_a_failed_simulation_fails_a_scripted_agent_by_default(tmp_path, suspend
 
 
 @pytest.mark.parametrize("suspend", [False, True])
-def test_an_agent_may_read_a_failed_simulation_as_a_value(tmp_path, suspend):
-    result = _run(tmp_path, Halves(4, "value", suspend))
+def test_an_agent_may_read_a_failed_simulation_as_a_value(population, suspend):
+    result = population(Halves(4, "value", suspend), workers=4)
     for r in result.rows:
         assert r["status"] == "done" and r["finished"], r
         assert r["seen"] == [0.5, ("failed", "c1", "ValueError"), 1.0], r  # in its slot of the fan-out

@@ -32,8 +32,8 @@ await campaign.close()  # the store, the runtime's processes, the OpenTelemetry 
   and registers the run's components and checks with the `MiniApp`.
 - `close()` stops what is still running, whatever failed before.
 
-After `run()` the workflow goes on as any AsyncFlow application: the screening mini-app ranks the
-candidates in an ordinary function task of the mini-app's engine.
+After `run()` the workflow goes on as any AsyncFlow application: the script below counts the agents
+in an ordinary function task of the mini-app's engine.
 
 ## The script
 
@@ -52,8 +52,9 @@ python docs/examples/toy_miniapp.py runs/toy-miniapp
 `app.verify()` checks every part, component and check of the run, and `assemble` writes the
 run's summary from the verified report. See [Telemetry and checks](telemetry.md).
 
-The screening mini-app, `examples/screening/miniapp.py`, has the same shape, with options for the
-runtime, the model servers and the telemetry: see [the command line](../reference/cli.md).
+The example mini-app, `examples/miniapp.py`, has the same shape. It runs any application by its
+factory, with options for the runtime, the model servers and the telemetry: see
+[the command line](../reference/cli.md).
 
 ## Rules
 
