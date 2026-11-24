@@ -90,9 +90,8 @@ class PopulationConfig:
     # with RHAPSODY's telemetry under Dragon: its node samplers (RHAPSODY's Dragon resource adapter,
     # a Dragon process group of one sampler per node of the runtime). False: the population's
     # checkpoint keeps its tasks' events but no node resources, which the mini-app's own engine
-    # samples on every node. None: on one node yes; across nodes (a `host`) no, as several
-    # populations' samplers on several nodes made Dragon's Global Services stop answering once the
-    # populations ended (on 2 nodes, 4 runs of 6 with them, none of 10 without)
+    # samples on every node. None: on one node yes; across nodes (a `host`) no: every population
+    # would sample every node, P x N processes that duplicate the mini-app's samples
     node_samplers: bool | None = None
     # agents live at once, suspended ones included (Flowgentic's max_live_agents); None: all of them
     max_live: int | None = None
