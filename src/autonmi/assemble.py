@@ -142,33 +142,90 @@ CATEGORY = {
 }  # Flowgentic's states, in the three the demo reports
 
 
+TASK_FIELDS = ("tasks_ok", "tasks_failed", "tasks_cancelled", "tasks_refused")  # AUTONMI's, per row
+
+
 def verify_rows(files):
-    """The application's rows: one file per population; counts its agents, simulations and model
-    calls, per population where checks need it."""
+    """The agents' rows: one file per population. Counts the agents, by how each ended (finished,
+    done without its result, failed, cancelled, interrupted); their model calls; per population, the
+    tasks AUTONMI recorded for its agents (`tasks_ok`, ...) and the simulations the application
+    counted (`simulations`, where its rows give it); and the agents whose two counts differ."""
     from wfMiniAPI.telemetry.run import ComponentReport
 
     found = sorted(Path(files).glob("agents-p*.jsonl"))
     if not found:
         return ComponentReport(False, reasons=("no agents-p*.jsonl",))
     sims: dict[str, int] = {}
+    tasks: dict[str, dict[str, int]] = {}
+    ends: dict[str, int] = defaultdict(int)
+    differ: list[str] = []
     agents = calls = 0
+    recorded = False
     for path in found:
         population = path.stem.split("-", 1)[1]  # agents-p000 -> p000, the population's part name
-        n = 0
+        n, counted = 0, False
+        t = dict.fromkeys(TASK_FIELDS, 0)
         for r in _jsonl(path):
             agents += 1
-            n += r.get("simulations", 0)  # the application's own count (AgentDefinition.rows)
             calls += r.get("model_calls", 0)
-        sims[population] = n
-    return ComponentReport(True, counts={"agents": agents, "simulations": sims, "model_calls": calls})
+            ends[_end(r)] += 1
+            recorded = recorded or "tasks_ok" in r
+            for k in TASK_FIELDS:
+                t[k] += r.get(k) or 0
+            if "simulations" in r:  # the application's own count (AgentDefinition.rows), optional
+                counted = True
+                n += r["simulations"]
+                if "tasks_ok" in r and r["simulations"] != r["tasks_ok"]:
+                    differ.append(f"{r.get('agent_id')}: {r['simulations']} counted, {r['tasks_ok']} completed")
+        if counted:
+            sims[population] = n
+        tasks[population] = t
+    counts = {
+        "agents": agents,
+        "ends": dict(ends),
+        "model_calls": calls,
+        "tasks": tasks if recorded else None,
+        "simulations": sims,
+        "simulations_differ": differ[:20],
+        "simulations_differ_count": len(differ),
+    }
+    return ComponentReport(True, counts=counts)
+
+
+def _end(row: dict) -> str:
+    """How an agent ended: finished (done, with its result), done without its result, or its status."""
+    status = row.get("status")
+    if status == "done":
+        return "finished" if row.get("finished") else "done_without_result"
+    return status or "unknown"
 
 
 def simulations_match(run):
-    """Per population, the tasks its engine completed equal the simulations its agents counted. A
-    population's engine runs only its agents' task tools, so every completed task counts."""
-    app = run.components["application"]["counts"]["simulations"]
-    tasks = {name: sum(part.get("completed_by_executable", {}).values()) for name, part in run.parts.items()}
-    return tasks == app, {"tasks": tasks, "application": app}
+    """Per population, the tasks its engine completed and failed equal those AUTONMI recorded for
+    its agents (`tasks_ok`, `tasks_failed`); and the application's own count, where it gives one
+    (`simulations`), equals the tasks its agents completed, agent by agent. A population's engine
+    runs only its agents' task tools, so every task it ran counts."""
+    app = run.components["application"]["counts"]
+    engine = {
+        name: {
+            "completed": sum(part.get("completed_by_executable", {}).values()),
+            "failed": (part.get("tasks") or {}).get("failed", 0),
+        }
+        for name, part in run.parts.items()
+    }
+    recorded = app.get("tasks")
+    if recorded is not None:
+        ours = {n: {"completed": t["tasks_ok"], "failed": t["tasks_failed"]} for n, t in recorded.items()}
+        ok = ours == engine and not app.get("simulations_differ_count")
+    else:  # rows without AUTONMI's task counts: the application's own count against the engine
+        ours = None
+        ok = {n: e["completed"] for n, e in engine.items()} == app.get("simulations")
+    return ok, {
+        "engine": engine,
+        "recorded": ours,
+        "application": app.get("simulations") or None,
+        "agents_whose_count_differs": app.get("simulations_differ") or None,
+    }
 
 
 def fleet_calls_match(run):
@@ -242,6 +299,7 @@ def assemble(run_dir: str | Path) -> dict:
         "application": campaign["application"],
         "populations": len(per_pop),
         "agents": rows.get("agents"),
+        "agents_by_end": rows.get("ends"),
         "simulations": len(ends),
         "model_calls": calls,
         "simulations_span_s": round(span, 3) if span else None,

@@ -331,7 +331,9 @@ Flowgentic's loop, or a scripted agent whose code chooses each step.
 - Scripted agents (`autonmi.scripted`): the application's code chooses each step, and the model is one
   of its services. A step may be a coroutine that calls the model through the fleet (`ask`), and a
   `SimulateAll` submits several simulations at once and waits for all of them: a fan-out with a
-  barrier, suspended until the last one ends.
+  barrier, suspended until the last one ends. A simulation that fails fails its agent, unless the
+  agent asks to read failures as values (`ScriptedAgent(task_errors="value")`: a `TaskFailed` in the
+  task's place).
 - The fusion mini-app's layer for AUTONMI belongs in fusion's own repository (mattebaughman/fusion_miniapp,
   proposed as `fusion_miniapp/layer_autonmi.py`, beside its LangGraph and Academy layers): its campaigns
   are scripted agents, and their results equal the other two layers'.
@@ -346,9 +348,10 @@ Flowgentic's loop, or a scripted agent whose code chooses each step.
   scale by default: a tenth of the agents' spans, no exemplars, metrics every 10 s. A parity run keeps
   every span (`Telemetry.every_span()`, or the example's `--span-ratio 1`), and the export's check then
   compares each fleet's `chat` spans with its calls.
-- An application's rows carry `agent_id`, `finished` and `simulations`, the tasks its agent's task
-  tools completed (an agent that failed included); AUTONMI adds the agent's end and its model calls
-  (`AgentDefinition.rows`).
+- An application's rows carry `agent_id` and `finished`, and may carry `simulations`, its own count of
+  its agent's completed tasks. AUTONMI adds the agent's end, its model calls, and its tasks by how they
+  ended (`tasks_ok`, `tasks_failed`, `tasks_cancelled`, `tasks_refused`). The contract between an
+  application and AUTONMI is in `autonmi.agent`'s docstring.
 - The populations run as one. When one fails, or the run outlasts `CampaignConfig.timeout_s`, the
   campaign cancels the others, waits for them, records why (`RUN/app/failure.json`, and the check
   `every_population_ran` in the run's report) and raises; the services stop only after.
@@ -393,11 +396,65 @@ thinking off), the demo's admission caps (`--cap-tokens`, `--cap-requests`), and
 |---|---|
 | `telemetry_complete` | every part (the mini-app's engine, each population's) and component (Flowgentic's export, the rows, the servers' counters) complete |
 | `telemetry_complete`, for Flowgentic's export | also Flowgentic's own check (`Export.check`): every process's metrics, no file cut short, and each fleet's `chat` spans against its calls (with sampled spans, never more spans than calls) |
-| `simulation_tasks_match_the_application` | per population, the tasks its engine completed (it runs only its agents' task tools) and the simulations its agents counted |
+| `simulation_tasks_match_the_application` | per population, the tasks its engine completed and failed (it runs only its agents' task tools) against those recorded for its agents; and the application's own `simulations`, where it gives them, agent by agent |
 | `fleet_calls_match_the_rows` | the fleets' successful calls in Flowgentic's metrics and the model calls in the agents' rows: a call sent again after an outage counts once |
 | `tokens_match_the_servers` | with `--model openai`: the prompt and generated tokens and the successful calls the fleets counted, against the servers' own counters (`Export.check_servers`); not compared when a server restarted or the model job moved in the run, whose counters then miss part of it |
 | `every_agent_has_a_row`, `every_done_agent_has_its_result` | every agent has a row; no agent ended `done` without its result (`finished`), the failed, cancelled and interrupted ones named in the detail |
 | the application's | for the screening benchmark: every agent verifies, the model calls are as scripted, the tensors go to the store and back |
+
+The rows' verifier also counts the agents by how they ended (finished, done without a result, failed,
+cancelled) into the run's report and `summary.json`. Of these, only an agent done without its result
+fails the run (`every_done_agent_has_its_result`); whether failed or cancelled agents do is the
+application's checks' call.
+
+### Checking an application: the conformance kit
+
+`autonmi.conformance` checks an application's agent definition against what AUTONMI expects of it, so a
+new application can check itself before its first real run. The application gives a factory, a
+top-level function of a number of agents and a run directory that returns its definition, set up for
+its stub model, and the kit takes its name:
+
+```python
+from autonmi.conformance import conform
+
+report = conform("my_app.autonmi:conformance_definition", run_dir=tmp_path, stable=("result",))
+assert report.ok, report.text()
+```
+
+```bash
+python -m autonmi.conformance autonmi.conformance.toy:definition --stable result
+```
+
+Each step runs in a process of its own that imports the factory by its name, as Dragon's processes do:
+
+| Step | What it does |
+|---|---|
+| static | The definition's members; `agents()` gives the same unique ids on every call; the definition pickles and unpickles in a spawned process; `build` returns a `ToolAgent` or a `ScriptedAgent`; task functions live at a module's top level; the stub is a transport |
+| one | The application as a workflow mini-app, one population, with its stub |
+| two | The same in two populations |
+| suspended | One population; every task tool made to suspend its agent; at most a quarter of the agents live at once |
+| dragon | Two populations under Dragon, where Dragon is (`AUTONMI_DRAGON_TEST=1` on a node) |
+
+Each run's directory is then checked: one row per agent with `agent_id` and `finished`, and no field
+AUTONMI adds set by the application; under the stub, every agent ends `done` and `finished`;
+`simulations` equal to the agent's completed tasks; each population's engine ran exactly its agents'
+tasks, and the rows' task counts equal the kit's own records; two completed tasks run again with the
+same arguments (a task must be safe to run again; skipped when no task completed); Flowgentic's
+export complete (`flowgentic.telemetry`), its successful calls equal to the rows';
+no agent in flight at the end; the run's `MiniApp` report complete, with a part per population, and
+workflow-mini-apps' offline verifier agreeing; the report counting the agents by how they ended; the
+application's checks and AUTONMI's; after
+suspensions, nothing left in the store; and each agent's end and result (with the `stable` fields) the
+same in every run. A failure says what was found, which clause of the contract it checks, and who
+fixes it: the application, the framework, or either (a missing row or an unfinished agent is
+"either" when the run itself failed). A step that outlasts its time is stopped with every process it
+started, and its output is kept in the run's `kit-output.txt`.
+
+It does not check real models, scale, resuming in another process, a worker that dies, or many nodes;
+nor the rows of agents that fail or are cancelled (one row each, `simulations` counting the tasks
+that completed), since under the stub every agent ends done.
+`autonmi.conformance.toy` is a scripted application that conforms; `autonmi.apps.screening.conformance`
+is screening's factory.
 
 ### What it needs
 
@@ -412,8 +469,10 @@ separate environments.
 
 ### Tests
 
-`tests/test_autonmi.py`, `tests/test_autonmi_units.py` and `tests/test_scripted.py`, in CI's `framework`
-job; they skip without the framework's dependencies, as in the `unit` job. `tests/test_scripted.py` runs a
+`tests/test_autonmi.py`, `tests/test_autonmi_units.py`, `tests/test_scripted.py` and
+`tests/test_conformance.py`, in CI's `framework` job; they skip without the framework's dependencies, as
+in the `unit` job. `tests/test_conformance.py` runs the kit on the toy and on screening, which conform,
+and on definitions that each break one clause (`tests/broken_toys.py`), which it must catch. `tests/test_scripted.py` runs a
 toy scripted application through a population: the fan-out, steps that call the model, suspension, the
 cap on live agents, simulations on spawned processes, the runner's refusals, and a campaign whose
 populations fail or run out of time. The others run the example, the demo's tool path (4 MCP servers, a
