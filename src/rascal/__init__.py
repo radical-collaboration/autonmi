@@ -1,4 +1,4 @@
-"""The demo's old package name: `rascal` is `autonmi.demo` since 25 Nov 2026.
+"""The demo's old package name: `rascal` is now `autonmi.demo`.
 
 `import rascal.<module>` (and `from rascal.<module> import ...`, `python -m rascal.<module>`) gives
 the module `autonmi.demo.<module>` itself, the same object, so that state, classes and pickles are
@@ -13,6 +13,8 @@ import importlib.abc
 import importlib.util
 import sys
 import warnings
+
+from autonmi.demo import __version__
 
 _OLD, _NEW = "rascal", "autonmi.demo"
 
@@ -60,7 +62,5 @@ class _Alias(importlib.abc.MetaPathFinder, importlib.abc.Loader):
 
 if not any(isinstance(f, _Alias) for f in sys.meta_path):
     sys.meta_path.insert(0, _Alias())
-
-from autonmi.demo import __version__
 
 __all__ = ["__version__"]

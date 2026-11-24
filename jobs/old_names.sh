@@ -1,4 +1,4 @@
-# Sourced after local.env: the demo's settings were named RASCAL_* until 25 Nov 2026. Each AUTONMI_<X>
+# Sourced after local.env: the demo's settings were named RASCAL_*. Each AUTONMI_<X>
 # that is unset takes RASCAL_<X>'s value (exported if the old one was), with a warning.
 for _old in $(compgen -v RASCAL_); do
 	_new=AUTONMI_${_old#RASCAL_}

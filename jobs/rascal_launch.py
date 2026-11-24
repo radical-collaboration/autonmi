@@ -3,8 +3,8 @@ runs it. It goes away in a later release."""
 
 import sys
 
-print("warning: jobs/rascal_launch.py is now jobs/autonmi_launch.py", file=sys.stderr)
-
 from autonmi.demo.launch.cli import main
+
+print("warning: jobs/rascal_launch.py is now jobs/autonmi_launch.py", file=sys.stderr)
 
 raise SystemExit(main())

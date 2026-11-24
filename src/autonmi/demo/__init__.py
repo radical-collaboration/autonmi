@@ -1,6 +1,6 @@
 """AUTONMI's demo: LangGraph agents at HPC scale on RHAPSODY, RaDEX and Dragon.
 
-It was the `rascal` package until 25 Nov 2026; `import rascal` still works, with a warning
+It was the `rascal` package; `import rascal` still works, with a warning
 (`src/rascal`). Its settings are environment variables named `AUTONMI_*`. The old names, `RASCAL_*`,
 still work too: importing this package sets each `AUTONMI_<X>` that is unset from `RASCAL_<X>`, with a
 warning, so that the demo's code and the processes it starts read the new names only.

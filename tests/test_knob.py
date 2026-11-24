@@ -13,7 +13,14 @@ import pytest
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 
 from autonmi.demo.config import Benchmark, ModelConfig
-from autonmi.demo.fleet import Fleet, make_fleet, openai_models, openai_think_kwargs, reasoning_chat_openai, thinking_tokens
+from autonmi.demo.fleet import (
+    Fleet,
+    make_fleet,
+    openai_models,
+    openai_think_kwargs,
+    reasoning_chat_openai,
+    thinking_tokens,
+)
 from autonmi.demo.launch.cli import parse
 from autonmi.demo.workflow import physics, prompts
 from autonmi.demo.workflow.graph import decision_call
