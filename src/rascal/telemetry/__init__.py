@@ -18,6 +18,8 @@ import psutil
 from flowgentic.host import AgentState
 from flowgentic.host import AgentStates as FlowgenticAgentStates
 
+from autonmi.toolservice import percentiles as percentiles  # the framework's, one copy for both
+
 # --- agent states ---------------------------------------------------------------------------------
 
 # Flowgentic's agent states, in the same order, and the three the wider effort reports: working,
@@ -213,14 +215,3 @@ class ProcessSampler(threading.Thread):
             "cpu_percent_max": round(max(cpu), 1) if cpu else None,
             "rss_peak_bytes": int(max(self.rss)) if self.rss else None,
         }
-
-
-def percentiles(values, ps=(50, 90, 99), digits: int = 4) -> dict | None:
-    xs = sorted(values)
-    if not xs:
-        return None
-    out = {"count": len(xs), "mean": round(sum(xs) / len(xs), digits)}
-    for p in ps:
-        out[f"p{p}"] = round(xs[min(int(p / 100 * len(xs)), len(xs) - 1)], digits)
-    out["max"] = round(xs[-1], digits)
-    return out

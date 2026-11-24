@@ -204,7 +204,9 @@ def simulations_match(run):
     """Per population, the tasks its engine completed and failed equal those AUTONMI recorded for
     its agents (`tasks_ok`, `tasks_failed`); and the application's own count, where it gives one
     (`simulations`), equals the tasks its agents completed, agent by agent. A population's engine
-    runs only its agents' task tools, so every task it ran counts."""
+    runs only its agents' task tools, so every task it ran counts. A population with no part (no
+    RHAPSODY telemetry: `PopulationConfig.rhapsody_telemetry=False`) is left out; one whose part was
+    handed out but never reported already makes the run's telemetry incomplete."""
     app = run.components["application"]["counts"]
     engine = {
         name: {
@@ -215,16 +217,22 @@ def simulations_match(run):
     }
     recorded = app.get("tasks")
     if recorded is not None:
-        ours = {n: {"completed": t["tasks_ok"], "failed": t["tasks_failed"]} for n, t in recorded.items()}
+        left_out = sorted(set(recorded) - set(engine))
+        ours = {
+            n: {"completed": t["tasks_ok"], "failed": t["tasks_failed"]} for n, t in recorded.items() if n in engine
+        }
         ok = ours == engine and not app.get("simulations_differ_count")
     else:  # rows without AUTONMI's task counts: the application's own count against the engine
+        counted = app.get("simulations") or {}
+        left_out = sorted(set(counted) - set(engine))
         ours = None
-        ok = {n: e["completed"] for n, e in engine.items()} == app.get("simulations")
+        ok = {n: e["completed"] for n, e in engine.items()} == {n: v for n, v in counted.items() if n in engine}
     return ok, {
         "engine": engine,
         "recorded": ours,
         "application": app.get("simulations") or None,
         "agents_whose_count_differs": app.get("simulations_differ") or None,
+        "left_out": left_out or None,  # populations without a checkpoint
     }
 
 
@@ -266,6 +274,7 @@ def assemble(run_dir: str | Path) -> dict:
         per_pop.append(
             {
                 "population": name,
+                **_where(run, name),
                 "telemetry_complete": part.get("telemetry_complete"),
                 "tasks": part.get("tasks"),
                 "simulation_tasks": len(tasks["sim_ends"]),
@@ -275,6 +284,18 @@ def assemble(run_dir: str | Path) -> dict:
         all_sim_ends += tasks["sim_ends"]
         if tasks["t0"] is not None:
             t0 = tasks["t0"] if t0 is None else min(t0, tasks["t0"])
+    recorded = rows.get("tasks") or {}
+    unchecked = sorted(set(recorded) - set(report.get("parts", {})))  # no RHAPSODY telemetry: the rows' counts
+    for name in unchecked:
+        per_pop.append(
+            {
+                "population": name,
+                **_where(run, name),
+                "rhapsody_telemetry": False,
+                "tasks_recorded": recorded[name],
+                "simulations_counted_by_app": (rows.get("simulations") or {}).get(name),
+            }
+        )
 
     export = None
     if any((run / "otel").rglob("metrics.jsonl")):
@@ -298,9 +319,10 @@ def assemble(run_dir: str | Path) -> dict:
     summary = {
         "application": campaign["application"],
         "populations": len(per_pop),
+        "nodes": sorted({p["node"] for p in per_pop if p.get("node")}),
         "agents": rows.get("agents"),
         "agents_by_end": rows.get("ends"),
-        "simulations": len(ends),
+        "simulations": len(ends) + sum(recorded[n]["tasks_ok"] for n in unchecked),
         "model_calls": calls,
         "simulations_span_s": round(span, 3) if span else None,
         "simulations_per_s": round(len(ends) / span, 2) if span else None,
@@ -316,6 +338,15 @@ def assemble(run_dir: str | Path) -> dict:
     }
     (run / "summary.json").write_text(json.dumps(summary, indent=1, default=str) + "\n")
     return summary
+
+
+def _where(run: Path, name: str) -> dict:
+    """Where population `name` ran: its process's node, and the nodes its engine's workers could use."""
+    try:
+        stats = json.loads((run / "populations" / name / "population.json").read_text())
+    except (OSError, ValueError):
+        return {}
+    return {"node": stats.get("node"), "backend_nodes": stats.get("backend_nodes")}
 
 
 def main(argv: list[str]) -> int:

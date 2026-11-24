@@ -177,13 +177,13 @@ Locally, with the stub model and no Dragon (the same code paths, with threads an
 
 ```bash
 uv venv --python 3.12 .venv
-uv pip install --python .venv/bin/python -r requirements-ci.txt -e '.[test]'
+uv pip install --python .venv/bin/python -r requirements-ci.txt -e '.[test,demo]'
 .venv/bin/pytest -q
 .venv/bin/rascal-launch --runtime local --agents 200 --sim-median 0.05 --no-burn
 ```
 
 Flowgentic is pinned to its 0.5.1 release (the tag's commit), in `requirements-ci.txt`. In a cluster's
-environment (`RASCAL_VENV`), add it alone: rascal's own requirements bring what it needs.
+environment (`RASCAL_VENV`), add it alone: the demo's own requirements (`.[demo]`) bring what it needs.
 0.5.1 keys tool calls and names RHAPSODY tasks differently from 0.5.0, so change a cluster's
 environment between campaigns, not during one.
 
@@ -348,6 +348,10 @@ Flowgentic's loop, or a scripted agent whose code chooses each step.
   scale by default: a tenth of the agents' spans, no exemplars, metrics every 10 s. A parity run keeps
   every span (`Telemetry.every_span()`, or the example's `--span-ratio 1`), and the export's check then
   compares each fleet's `chat` spans with its calls.
+- `PopulationConfig.rhapsody_telemetry=False` (the example's `--no-rhapsody-telemetry`) runs the
+  populations without RHAPSODY's telemetry: no checkpoint and no part of the run's `MiniApp`, and the
+  run's checks leave their checkpoints out (`simulation_tasks_match_the_application` says which), to
+  measure what the telemetry costs. Every other check runs as before.
 - An application's rows carry `agent_id` and `finished`, and may carry `simulations`, its own count of
   its agent's completed tasks. AUTONMI adds the agent's end, its model calls, and its tasks by how they
   ended (`tasks_ok`, `tasks_failed`, `tasks_cancelled`, `tasks_refused`). The contract between an
@@ -372,16 +376,51 @@ Flowgentic's loop, or a scripted agent whose code chooses each step.
 | MCP servers | `--mcp-servers` processes on 127.0.0.1 (4, as the demo) | the same |
 | Flowgentic's OpenTelemetry export | `RUN/otel/` | one per population process, `RUN/otel/p<index>/`, merged by the assembly |
 
-The services and the store are the demo's own (`rascal.launch.runtime`); under Dragon the store is
+The services and the store are the framework's, and the demo uses them too: the runtimes
+(`autonmi.runtime`), the store (`autonmi.store`), the tool service and the MCP server processes'
+helpers (`autonmi.toolservice`), and the model servers' sampler (`autonmi.vllm`); `rascal`'s old
+modules re-export them. Under Dragon the store is
 `CampaignConfig.store_managers` RaDEX managers of `store_manager_gib` each (4 of 2 GiB by default).
-Under Dragon a campaign runs on one node, and refuses more: populations are not placed on nodes yet,
-and each one's native backend would start its workers on every node. Run the mini-app with
-`dragon -s`:
+On one node, run the mini-app with `dragon -s`:
 
 ```bash
 python -m dragon -s examples/screening/miniapp.py --runtime dragon --populations 2 --workers 52 \
     --model openai --endpoints-file FLEET/endpoints --api-key-file FLEET/api-key
 ```
+
+**Across nodes,** under one Dragon runtime that spans the job's nodes (`dragon` with the cluster's
+workload manager, transport and network, as below), the campaign uses every node:
+
+- the populations go to the nodes in contiguous blocks (`autonmi.runtime.assign_hosts`): with 6 on 3
+  nodes, 2 per node. An uneven split gives the first nodes one more, the mini-app's node first; with
+  fewer populations than nodes, some nodes get none. Each one's process runs on its node, and its
+  engine's native backend keeps its `--workers` workers there (RHAPSODY's `hosts=`), so give each
+  population its node's share of cores;
+- RaDEX's dictionary has `store_managers` managers on every node;
+- the MCP servers and the tool services run on the mini-app's node, with all their queues: each
+  population puts its requests and gets its replies across the nodes. With the replies on the
+  populations' own nodes, Dragon 0.15's TCP transport on those nodes stopped as their populations
+  ended, and the run with it;
+- `simulation_gpus` names each node's GPUs (below).
+
+A population's task names its node in its `process_template` (a host policy, and `cwd`, so that
+RHAPSODY starts it as a process of its own rather than in the mini-app's pool), until AsyncFlow's
+placement keys can carry it. Several nodes need RHAPSODY's native backend with `hosts=` (rhapsody#169),
+unless every population is GPU-only (`workers=0`): without it each population's backend would start its
+CPU workers on every node, and the campaign refuses. On one node nothing is placed.
+
+The run directory and the directory the mini-app starts in must be on a filesystem every node
+shares: each population writes its records into the run directory from its own node, and starts in
+the mini-app's directory (the `cwd` of its `process_template`). `--network-prefix` is a regular
+expression of the network interfaces the nodes reach each other on:
+
+```bash
+dragon -w slurm -t tcp --network-prefix '^(ib|eth|en|bond)\w*$' examples/screening/miniapp.py \
+    --runtime dragon --populations 6 --workers 12 --model openai --endpoints-file FLEET/endpoints ...
+```
+
+Every population still sends to every model server, with `1/populations` of each server's caps
+(Flowgentic's `share`): see "Model servers across nodes" below.
 
 `--model openai` calls the demo's model job (`jobs/model.sh`), once every server in its `endpoints`
 answers: one Flowgentic `HTTPTransport` per server, with the demo's settings (temperature 0, 512 tokens,
@@ -389,6 +428,68 @@ thinking off), the demo's admission caps (`--cap-tokens`, `--cap-requests`), and
 (a server that goes away is waited for up to 30 minutes, its files read again after a requeue;
 `autonmi.models`). The mini-app samples the servers' counters over the campaign (the demo's
 `VllmSampler`) into `RUN/vllm/vllm.json`, and the run's checks compare them with Flowgentic's records.
+
+### GPUs, and workers that die
+
+- **Simulations on GPUs.** `CampaignConfig.simulation_gpus` names the simulations' GPUs on each node:
+  None for CPUs; `"all"`, every GPU the job has on each node, when the model servers run in a job of
+  their own; a list, the same GPUs on every node, those the model servers leave when they share the job;
+  or a dict, `{node: "all" or a list}`, naming every node that runs populations. Ids are the job's on
+  that node: positions in its `CUDA_VISIBLE_DEVICES` (or `ROCR_VISIBLE_DEVICES`), from 0, as Dragon
+  lists them; those variables are per node, so GPU 0 of one node is not GPU 0 of another. The campaign
+  shares each node's GPUs among the populations on that node (`autonmi.pools.split_gpus`): each gets
+  every P-th GPU, or, with more populations than GPUs, one GPU that others share.
+  `PopulationConfig.gpu_slots` is how many simulations run at once on each GPU.
+  - Locally they run on `autonmi.pools.GpuPools`: a pool of spawned processes per GPU, whose workers see
+    only their GPU, and each simulation goes to the GPU with the fewest in flight.
+  - Under Dragon each population's task tools are pinned to its GPU on its node (`autonmi.pools.pinned`:
+    a Dragon `Policy` naming the host, with `gpu_affinity`), so RHAPSODY's native backend runs them on pool workers it
+    starts for that GPU, which see only it. A population of scripted agents may have several: its
+    runner gives each new run to the GPU with the fewest of its runs in flight. A population of
+    tool-calling agents takes one, until Flowgentic can place each call. Set `workers=0` when
+    every simulation is on a GPU, so that no CPU workers start. Dragon must list the GPU (`Node.gpus`);
+    where it finds none, it needs the CUDA runtime's unversioned `libcudart.so` on `LD_LIBRARY_PATH`.
+  - Simulations on CPUs see no GPU when they run in processes of their own (under Dragon, and on a
+    process pool): each task empties the GPU variables in its worker first (`autonmi.pools.without_gpus`),
+    as Dragon gives its CPU workers every GPU of the job. On a thread pool they run in the agents'
+    process, which the framework leaves as it is. An application's own process pool
+    (`PopulationConfig.executor`) is treated the same, with a warning, since its simulations saw the
+    job's GPUs before: give the population `gpus` to run them on GPUs.
+- **A worker that dies** (killed for memory, a crash in native code) fails the simulations it was
+  running, and the population counts them (`lost_tasks` in `population.json`; `autonmi.pools.lost`
+  tells such a failure from a simulation's own).
+  - Under Dragon, RHAPSODY's native backend fails only the dead worker's task, and replaces the worker.
+  - Locally, a process pool breaks as a whole: every task in it then, running or queued, fails, so one
+    death can lose many agents' tasks. A plain `ProcessPoolExecutor` then fails every later task too. The
+    framework's pools replace themselves at the next task: `autonmi.pools.GpuPools` (one pool per GPU,
+    so a death costs only its GPU's tasks), and `PopulationConfig.executor="autonmi.pools:spawn_pool"`
+    for simulations on CPUs (`pool_replaced` counts the replacements).
+  - A scripted agent's simulation whose worker died runs again, with the same call and arguments, up to
+    `PopulationConfig.retries` times (2 by default), and the agent waits for that run; after the last, it
+    fails with "its worker died in each of its runs". `PopulationConfig.max_retries` caps the runs again
+    of the whole population (none by default). Its own errors are not run again. Every simulation
+    must be safe to run again for the same call. Locally one death fails every task in its pool, so
+    the other agents' tasks lost with it run again too, and count toward their calls' `retries` and the
+    population's `max_retries`. The runner's stats count the lost tasks (`lost`, each once), the runs
+    again (`rerun`), those out of runs (`lost_for_good`), and whether `max_retries` left one to fail
+    (`max_retries_spent`); the rows' `tasks_failed` counts the lost runs. A tool-calling agent's model
+    reads the failure instead, and may call again: `retries` and `max_retries` are for scripted agents.
+
+### GPUs on one node and across nodes
+
+`CUDA_VISIBLE_DEVICES` and `ROCR_VISIBLE_DEVICES` describe the GPUs of one node, so a GPU id means
+nothing on another node. So:
+
+- `simulation_gpus` names each node's GPUs, as each node's job numbers them: a list is the same ids on
+  every node, `"all"` every GPU Dragon lists on each node, and a dict names each node's. On one node
+  (and locally) it is that node's.
+- A node's GPUs are shared by the populations placed on that node, as `split_gpus` shares them.
+- The pin names the node as well as the GPU (`Policy(placement=HOST_NAME, host_name=<node>,
+  gpu_affinity=[i])`), so a simulation cannot run on another node under that id; the id is checked
+  against what Dragon lists on that node.
+- Locally, `GpuPools` uses the GPUs of the machine the mini-app runs on.
+
+Across nodes this is tested on CPUs (see "Across nodes" above). GPUs on two nodes are not tested yet.
 
 ### The run's checks
 
@@ -463,26 +564,31 @@ tagged `v0.6.0`, not on PyPI), AsyncFlow with its joinable shutdown (radical.asy
 `main`), workflow-mini-apps' `MiniApp` for runs of many engines (radical-cybertools/workflow-mini-apps#49,
 not merged yet), RHAPSODY's native Dragon backend (rhapsody#121, merged on `main`) and its telemetry, `opentelemetry-sdk`, and
 `cloudpickle` for simulations on spawned processes (`PopulationConfig.executor`).
-`requirements-framework.txt` pins the commits; the `framework` extra names the packages. The demo stays
-on `requirements-ci.txt`: Flowgentic 0.6.0 changes the fleet API the demo uses, so the two need
-separate environments.
+`requirements-framework.txt` pins the commits; the `framework` extra names the packages. The framework
+needs neither LangGraph nor the demo's code: the demo's LangGraph agents are the `demo` extra, and
+CI's `framework` job installs without it. The demo stays on `requirements-ci.txt` (`.[test,demo]`):
+Flowgentic 0.6.0 changes the fleet API the demo uses, so the two need separate environments.
 
 ### Tests
 
-`tests/test_autonmi.py`, `tests/test_autonmi_units.py`, `tests/test_scripted.py` and
-`tests/test_conformance.py`, in CI's `framework` job; they skip without the framework's dependencies, as
-in the `unit` job. `tests/test_conformance.py` runs the kit on the toy and on screening, which conform,
-and on definitions that each break one clause (`tests/broken_toys.py`), which it must catch. `tests/test_scripted.py` runs a
+`tests/test_autonmi.py`, `tests/test_autonmi_units.py`, `tests/test_scripted.py`,
+`tests/test_conformance.py` and `tests/test_recovery.py`, in CI's `framework` job; they skip without the
+framework's dependencies, as in the `unit` job. `tests/test_conformance.py` runs the kit on the toy and on
+screening, which conform, and on definitions that each break one clause (`tests/broken_toys.py`), which it
+must catch. `tests/test_scripted.py` runs a
 toy scripted application through a population: the fan-out, steps that call the model, suspension, the
 cap on live agents, simulations on spawned processes, the runner's refusals, and a campaign whose
 populations fail or run out of time. The others run the example, the demo's tool path (4 MCP servers, a
 tool service per population), the vLLM path against two fake servers (`tests/fake_vllm.py`: the
 screening stub behind OpenAI's chat API, with vLLM's `/health` and counters), a model outage the fleet
-waits out, and workflow-mini-apps' contract check on the example. The Dragon test starts its own
-runtime, so run it on a node with Dragon, outside `dragon`:
+waits out, and workflow-mini-apps' contract check on the example. `tests/test_recovery.py` kills a
+simulation's worker, and runs simulations on GPUs (this machine's, or made-up ids when CUDA sees none),
+with a toy application (`tests/recovery_toy.py`). The Dragon tests start their own runtime, so run them
+on a node with Dragon, outside `dragon`; `AUTONMI_DRAGON_GPU=<id>` adds the GPU test, on a GPU Dragon
+lists:
 
 ```bash
-AUTONMI_DRAGON_TEST=1 python -m pytest -m dragon tests/test_autonmi.py
+AUTONMI_DRAGON_TEST=1 python -m pytest -m dragon tests/test_autonmi.py tests/test_recovery.py
 ```
 
 `AUTONMI_STACKS=<s>` writes every thread's stack every s seconds: in the mini-app's process
@@ -501,4 +607,25 @@ agents with the demo's, and `scripts/compare_e2e.py` puts the demo's and the fra
 side.
 
 Not yet ported to the screening application: notes, the reasoning knob, the nudge, long tool results.
-Not yet built: the services as AsyncFlow services, populations placed across nodes.
+Not yet built: the services as AsyncFlow services, and on every node; population failures.
+
+### Model servers across nodes
+
+Each population is one process with one Flowgentic fleet over every model server, holding
+`share = 1/populations` of each server's caps. Flowgentic gives a process `max(1, int(cap × share))`,
+so across many processes the caps stop adding up:
+
+| Populations | Cap per server | Each process gets | All processes, per server |
+|---|---|---|---|
+| 8 | 96 requests | 12 | 96, the cap |
+| 100 | 256 | 2 | 200: the servers run at 78 % of their caps |
+| 300 | 256 | 1 | 300: past the cap |
+
+Flowgentic 0.7 is to fix both: exact shares, whose integer caps add up to the server's cap, and each
+process routing to a subset of the servers, so that each server is shared by fewer processes, with
+larger shares, and a population can prefer the servers on its own node. Until then the framework could
+do part of it with today's API: give each population its own endpoints (`model.endpoints`), a subset of
+the servers dealt out so that each server has the same number of populations, and its own exact caps
+(`cap_requests`, `cap_tokens`) with `share=1.0`. That holds only when the servers split evenly among
+the populations (Flowgentic's caps are one per fleet, the same for each of its servers), and a
+population whose servers all go away cannot fall back on others. Not built.

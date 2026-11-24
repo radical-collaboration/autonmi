@@ -46,6 +46,9 @@ from autonmi.population import PopulationConfig
 from autonmi.telemetry import Telemetry
 from rascal.config import Benchmark
 
+# --node-samplers: the populations' `PopulationConfig.node_samplers`
+NODE_SAMPLERS = {"auto": None, "on": True, "off": False}
+
 
 def parse(argv=None) -> argparse.Namespace:
     d = Benchmark()
@@ -60,6 +63,13 @@ def parse(argv=None) -> argparse.Namespace:
         help="one event loop per worker thread for simulation tasks (needs RHAPSODY with rhapsody#163)",
     )
     p.add_argument("--runtime", choices=["local", "dragon"], default="local")
+    p.add_argument(
+        "--kill-grace",
+        type=float,
+        default=None,
+        help="under Dragon, seconds a population's process may take to exit after its result before "
+        "RHAPSODY kills it (its kill_grace; RHAPSODY's default is 2 s)",
+    )
     p.add_argument("--mcp-servers", type=int, default=4)
     p.add_argument("--toolservices", type=int, default=8, help="at most one per population")
     p.add_argument("--lookup-calls", type=int, default=d.lookup_calls)
@@ -84,6 +94,19 @@ def parse(argv=None) -> argparse.Namespace:
     )
     p.add_argument("--metrics-interval", type=float, default=10.0, help="seconds between metric exports")
     p.add_argument("--timeout", type=float, default=None, help="seconds the populations may run, all together")
+    p.add_argument(
+        "--no-rhapsody-telemetry",
+        dest="rhapsody_telemetry",
+        action="store_false",
+        help="the populations start no RHAPSODY telemetry, checkpoint or MiniApp part",
+    )
+    p.add_argument(
+        "--node-samplers",
+        choices=list(NODE_SAMPLERS),
+        default="auto",
+        help="under Dragon, whether the populations' RHAPSODY telemetry samples the nodes (the mini-app's "
+        "does); auto: on one node yes, across nodes no",
+    )
     p.add_argument("--run-dir", default=None)
     return p.parse_args(argv)
 
@@ -93,7 +116,8 @@ async def make_backend(cfg: argparse.Namespace):
     if cfg.runtime == "dragon":
         from rhapsody.backends import DragonNativeExecutionBackend
 
-        return await DragonNativeExecutionBackend(workers_per_node=2)
+        options = {} if cfg.kill_grace is None else {"kill_grace": cfg.kill_grace}
+        return await DragonNativeExecutionBackend(workers_per_node=2, **options)
     from rhapsody.backends import ConcurrentExecutionBackend
 
     return await ConcurrentExecutionBackend(ThreadPoolExecutor(max_workers=4))
@@ -158,6 +182,8 @@ async def miniapp_workflow(cfg, flow, run_dir: Path, logger, app) -> bool:
                 cap_tokens=cfg.cap_tokens,
                 cap_requests=cfg.cap_requests,
                 model=model,
+                rhapsody_telemetry=cfg.rhapsody_telemetry,
+                node_samplers=NODE_SAMPLERS[cfg.node_samplers],
             ),
         ),
         app=app,
@@ -166,7 +192,7 @@ async def miniapp_workflow(cfg, flow, run_dir: Path, logger, app) -> bool:
         await campaign.start_services()
         sampler = None
         if model is not None:
-            from rascal.telemetry.vllm import VllmSampler
+            from autonmi.vllm import VllmSampler
 
             sampler = VllmSampler(model["endpoints"], api_key(model), cfg.vllm_interval)
             sampler.start()
@@ -188,14 +214,20 @@ async def miniapp_workflow(cfg, flow, run_dir: Path, logger, app) -> bool:
 
         @flow.function_task
         async def rank_candidates(store_spec: str, agents: int) -> list:
+            from autonmi.store import open_store
             from rascal.launch.verify import rank, read_reports
-            from rascal.store import open_store
 
             return rank(read_reports(open_store(store_spec), agents))
 
         ranking = await rank_candidates(campaign.store_spec, bench.agents)
         (run_dir / "app" / "ranking.json").write_text(json.dumps(ranking, indent=1) + "\n")
         return campaign.check()
+    except BaseException:  # why, written before the teardown, which can hang under Dragon
+        import traceback
+
+        (run_dir / "app").mkdir(parents=True, exist_ok=True)
+        (run_dir / "app" / "workflow-error.txt").write_text(traceback.format_exc())
+        raise
     finally:
         await campaign.close()
 

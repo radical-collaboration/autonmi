@@ -18,8 +18,6 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
-import os
-import socket
 import subprocess
 import sys
 import time
@@ -27,6 +25,7 @@ from pathlib import Path
 
 from mcp.server.mcpserver import MCPServer
 
+from autonmi.toolservice import cpu_s, free_ports, stop_servers, wait_port  # noqa: F401 - cpu_s for the demo's callers
 from rascal.config import Benchmark
 from rascal.workflow import physics
 
@@ -49,31 +48,6 @@ def make_server(bench: Benchmark) -> MCPServer:
         return {**physics.lookup(c, bench), "served_s": round(time.time() - t_start, 4)}
 
     return server
-
-
-def free_ports(n: int) -> list[int]:
-    """`n` distinct free ports on 127.0.0.1 (all held open while chosen, so none repeats)."""
-    socks = []
-    try:
-        for _ in range(n):
-            s = socket.socket()
-            s.bind(("127.0.0.1", 0))
-            socks.append(s)
-        return [s.getsockname()[1] for s in socks]
-    finally:
-        for s in socks:
-            s.close()
-
-
-def wait_port(port: int, timeout: float) -> None:
-    end = time.monotonic() + timeout
-    while time.monotonic() < end:
-        try:
-            with socket.create_connection(("127.0.0.1", port), timeout=1):
-                return
-        except OSError:
-            time.sleep(0.2)
-    raise TimeoutError(f"nothing listens on 127.0.0.1:{port} after {timeout} s")
 
 
 def start_servers(
@@ -102,27 +76,6 @@ def start_servers(
         stop_servers(procs)
         raise
     return procs, [f"http://127.0.0.1:{port}/mcp" for port in ports]
-
-
-def cpu_s(pid: int) -> float | None:
-    """A process's user and system CPU seconds, from /proc (None where there is none)."""
-    try:
-        with open(f"/proc/{pid}/stat") as f:
-            fields = f.read().rpartition(")")[2].split()
-        return (int(fields[11]) + int(fields[12])) / os.sysconf("SC_CLK_TCK")
-    except (OSError, ValueError, IndexError):
-        return None
-
-
-def stop_servers(procs: list[subprocess.Popen], timeout: float = 10.0) -> None:
-    for proc in procs:
-        proc.terminate()
-    end = time.monotonic() + timeout
-    for proc in procs:
-        try:
-            proc.wait(max(0.1, end - time.monotonic()))
-        except subprocess.TimeoutExpired:
-            proc.kill()
 
 
 def main(argv: list[str] | None = None) -> None:

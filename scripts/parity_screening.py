@@ -1,10 +1,12 @@
 """Per-agent parity between a campaign of the demo (`rascal-launch`) and the AUTONMI screening mini-app.
 
     python scripts/parity_screening.py DEMO_RUN_DIR FRAMEWORK_RUN_DIR
+    python scripts/parity_screening.py FRAMEWORK_RUN_DIR FRAMEWORK_RUN_DIR   # two runs of the mini-app
 
-Reads the demo's `raw/agents-*.jsonl` and the mini-app's `app/agents-*.jsonl`, and compares, for every
-agent: its simulations' conditions in order, its model calls, its report (temperature, doping,
-score) and whether it finished. Prints a JSON summary; exit status 0 when every agent matches.
+Reads the demo's `raw/agents-*.jsonl` or the mini-app's `app/agents-*.jsonl`, whichever the run
+directory holds, and compares, for every agent: its simulations' conditions in order, its model
+calls, its report (temperature, doping, score) and whether it finished. Prints a JSON summary; exit
+status 0 when every agent matches.
 """
 
 from __future__ import annotations
@@ -34,18 +36,23 @@ def key(r: dict) -> dict:
     }
 
 
+def rows(run: str) -> dict[str, dict]:
+    """A run's agents: the demo's raw rows, or the mini-app's."""
+    return load(f"{run}/raw/agents-*.jsonl") or load(f"{run}/app/agents-*.jsonl")
+
+
 def main(argv: list[str]) -> int:
-    base = load(f"{argv[1]}/raw/agents-*.jsonl")
-    new = load(f"{argv[2]}/app/agents-*.jsonl")
+    base = rows(argv[1])
+    new = rows(argv[2])
     differ = {}
     for cid in sorted(set(base) | set(new)):
         a = key(base[cid]) if cid in base else None
         b = key(new[cid]) if cid in new else None
         if a != b:
-            differ[cid] = {"demo": a, "autonmi": b}
+            differ[cid] = {"first": a, "second": b}
     out = {
-        "agents_demo": len(base),
-        "agents_autonmi": len(new),
+        "agents_first": len(base),
+        "agents_second": len(new),
         "identical": bool(base) and len(base) == len(new) and not differ,  # no agents: nothing matched
         "differ": len(differ),
         "examples": dict(list(differ.items())[:5]),

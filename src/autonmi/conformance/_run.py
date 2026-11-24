@@ -164,7 +164,7 @@ def _built(definition, ids: list[str], out: Path, found):
     """`build` on a scratch population of the first agents; the agent it returns, or None."""
     from autonmi.agent import PopulationContext, ToolAgent
     from autonmi.scripted import ScriptedAgent
-    from rascal.store import forget_store, open_store
+    from autonmi.store import forget_store, open_store
 
     spec = f"memory:conformance-static-{time.time_ns()}"
     pop = PopulationContext(
