@@ -407,7 +407,7 @@ tagged `v0.6.0`, not on PyPI), AsyncFlow with its joinable shutdown (radical.asy
 not merged yet), RHAPSODY's native Dragon backend (rhapsody#121, merged on `main`) and its telemetry, `opentelemetry-sdk`, and
 `cloudpickle` for simulations on spawned processes (`PopulationConfig.executor`).
 `requirements-framework.txt` pins the commits; the `framework` extra names the packages. The demo stays
-on `requirements-ci.txt`: Flowgentic 0.6.0 changes the fleet API `rascal` uses, so the two need
+on `requirements-ci.txt`: Flowgentic 0.6.0 changes the fleet API the demo uses, so the two need
 separate environments.
 
 ### Tests

@@ -5,7 +5,7 @@ on its population's AsyncFlow engine; it suspends while the task runs), analyzes
 and repeats until the analysis converges, then reports (inline). The scoring is seeded, so every
 agent's best is known and the run verifies itself.
 
-The workload is `rascal`'s, imported from it: the knobs (`rascal.config.Benchmark`), the physics, the
+The workload is the demo's, imported from its package (`rascal`): the knobs (`rascal.config.Benchmark`), the physics, the
 prompt, the simulation's body and the verification. What is new is the agent on Flowgentic's loop
 (OpenAI-format messages, no LangGraph), the stub as a transport, and the simulation as an AsyncFlow
 task. Not yet ported: notes (`plan_calls`), the reasoning knob (`think_budget`), the nudge to an agent
@@ -50,7 +50,7 @@ LOOKUP = mcp_tool(
 
 @dataclass
 class Record:
-    """What the application keeps of one agent, as `rascal`'s agent records do."""
+    """What the application keeps of one agent, as the demo's agent records do."""
 
     cid: str
     sims: list = field(default_factory=list)  # (temperature, doping, result key)
@@ -113,7 +113,7 @@ class Screening:
 
         def suspend(agent_id: str, args: dict) -> bool:
             # Flowgentic's loop asks before it submits (its LangGraph path asks after `prepare`): this
-            # is the agent's n-th simulation, as `rascal` counts it.
+            # is the agent's n-th simulation, as the demo counts it.
             return physics.suspends(agent_id, records[agent_id].asked + 1, bench)
 
         simulate = task_tool(
@@ -224,7 +224,7 @@ class Screening:
 
     def verify(self, rows: list[dict], store) -> list[Check]:
         bench = self.knobs
-        for row in rows:  # what rascal's verification reads: an error only for an agent that failed
+        for row in rows:  # what the demo's verification reads: an error only for an agent that failed
             if row.get("status") not in (None, "done") and not row.get("error"):
                 row["error"] = row["status"]
         v = verify(bench, read_reports(store, bench.agents), rows)

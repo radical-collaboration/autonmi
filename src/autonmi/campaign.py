@@ -15,7 +15,7 @@ run's `MiniApp` its parameters, its components (Flowgentic's OpenTelemetry expor
 rows, and the model servers' counters when the mini-app sampled them) with their verifiers, and its
 checks (`autonmi.assemble`), so the run's `app.verify()` assembles and checks the whole run.
 
-The services and the store run as the demo runs them, through `rascal`'s runtimes (`runtime`):
+The services and the store run as the demo runs them, through the demo's runtimes (`runtime`):
 - `"local"`: the store in memory, the tool services as threads on `queue.Queue`s, the populations as
   AsyncFlow blocks in the mini-app's process;
 - `"dragon"`: RaDEX through RHAPSODY's `DragonDataBackend`, the tool services as Dragon processes
@@ -106,7 +106,7 @@ class Campaign:
             self.runtime = DragonRuntime(managers=config.store_managers, manager_gib=config.store_manager_gib)
         else:
             self.runtime = LocalRuntime()
-        # the framework's store, for now rascal's: in memory locally; under Dragon, RaDEX, started
+        # the framework's store, for now the demo's: in memory locally; under Dragon, RaDEX, started
         # by start_services()
         self._store_spec = f"memory:{uuid.uuid4().hex}"
         from rascal.store import open_store

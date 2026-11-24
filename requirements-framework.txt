@@ -1,6 +1,6 @@
 # AUTONMI's framework (src/autonmi), for CI's `framework` job and for runs: the commits it needs until
 # they are released. The demo (src/rascal) stays on requirements-ci.txt: Flowgentic 0.6.0 changes the
-# fleet API that rascal uses, so the two run in separate environments.
+# fleet API that the demo uses, so the two run in separate environments.
 mcp==2.3.0
 mcp-types==2.3.0
 # RHAPSODY main at its merge of rhapsody#121 (eac7ceb), the native Dragon backend: a function task
