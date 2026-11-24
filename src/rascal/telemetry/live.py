@@ -37,7 +37,7 @@ import math
 import os
 import threading
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 SAMPLE = 0.1
@@ -52,6 +52,10 @@ QUEUE_SIZE = 8_192
 MISSING = (
     "streaming to the live dashboard (--otlp) needs the OpenTelemetry SDK and its OTLP/HTTP exporter, "
     "which the demo does not install: pip install -r requirements-live.txt (or '.[live]'), or run without --otlp"
+)
+NO_COLLECTOR = (
+    "streaming to the live dashboard (--otlp) needs the collector's address: give --otlp URL, or set "
+    "OTEL_EXPORTER_OTLP_ENDPOINT (`source LIVE/agents.env`, as `live/stack.sh env` prints it)"
 )
 
 
@@ -70,7 +74,8 @@ class LiveConfig:
     """Where and how a run streams. `headers` carries the collector's token and is never recorded."""
 
     endpoint: str | None = None  # the collector's OTLP/HTTP base URL; None: OTEL_EXPORTER_OTLP_ENDPOINT
-    headers: str | None = None  # as OTEL_EXPORTER_OTLP_HEADERS: "Authorization=Bearer%20<token>"
+    # as OTEL_EXPORTER_OTLP_HEADERS: "Authorization=Bearer%20<token>"; kept out of the repr and the summary
+    headers: str | None = field(default=None, repr=False)
     run: str = ""  # service.namespace: the run's name on the dashboard
     sample: float = SAMPLE
     interval_s: float = INTERVAL_S
@@ -203,10 +208,11 @@ def configure(cfg: LiveConfig, instance: str, service: str = "agents") -> LiveTe
     """Set this process's meter and tracer providers to stream to the collector; return them.
 
     One SDK per process: a second call in the same process (a local run's agent hosts are threads of
-    one process) returns the first one, and `shutdown()` stops it after the last user's call.
+    one process) returns the first one, and `release()` stops it after the last user's call.
 
     Raises `RuntimeError` when something else set the process's providers first: the SDK keeps the
-    first ones, and Flowgentic's telemetry would not reach the collector.
+    first ones, and Flowgentic's telemetry would not reach the collector. So a process streams one
+    run: OpenTelemetry sets its providers once, and a call after the last `release()` raises too.
     """
     global _current, _users
     from opentelemetry import metrics, trace
@@ -217,7 +223,10 @@ def configure(cfg: LiveConfig, instance: str, service: str = "agents") -> LiveTe
             metrics.set_meter_provider(telemetry.meter_provider)
             if metrics.get_meter_provider() is not telemetry.meter_provider:
                 telemetry.shutdown()
-                raise RuntimeError("a meter provider is set already in this process: the stream would be empty")
+                raise RuntimeError(
+                    "a meter provider is set already in this process (a process streams one run): "
+                    "the stream would be empty"
+                )
             if telemetry.tracer_provider is not None:
                 trace.set_tracer_provider(telemetry.tracer_provider)
                 if trace.get_tracer_provider() is not telemetry.tracer_provider:
@@ -230,11 +239,12 @@ def configure(cfg: LiveConfig, instance: str, service: str = "agents") -> LiveTe
 
 def release() -> None:
     """One user of the process's telemetry is done; the last one shuts it down."""
-    global _users
+    global _current, _users
     with _lock:
         _users = max(0, _users - 1)
         if _users == 0 and _current is not None:
-            _current.shutdown()
+            telemetry, _current = _current, None  # not handed out again once shut down
+            telemetry.shutdown()
 
 
 class agents_context:

@@ -698,7 +698,8 @@ def summarize(cfg, runtime, timeline, t_go, t_done, hosts, service, verification
             "start_batch": cfg.start_batch,
             "start_interval_s": cfg.start_interval_s,
             "replica_rate": cfg.replica_rate,
-            "live": cfg.live.asdict() if cfg.live is not None else None,
+            # only when it streams: a run without the live dashboard records what it did before
+            **({"live": cfg.live.asdict()} if cfg.live is not None else {}),
         },
         "results": {
             "wall_s": round(wall, 1),

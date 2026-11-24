@@ -34,6 +34,11 @@ touch runs/fleet/stop                               # stops the stub servers
 live/stack.sh down
 ```
 
+The stub servers follow rascal-launch's default workflow. For a campaign with other workflow options
+(`--seed`, `--lookup-calls`, `--plan-calls`, `--max-sims`, the physics or the thinking budget), give the
+servers the same ones, quoted: `--campaign-args "--plan-calls 1 --think-budget 256"`. Otherwise their
+answers do not match the campaign's workflow, and it does not verify.
+
 With Docker on macOS, keep the state directory under your home (the default,
 `~/.local/state/autonmi-live`): the Docker VM shares only that.
 
@@ -58,7 +63,8 @@ The job's output names its node and Grafana's port; reach Grafana with an SSH tu
 into `~/.cache/autonmi-live` (`LIVE_IMAGES`), which takes a few minutes. Prometheus keeps its data in
 `LIVE` for 15 days, so a later job shows earlier runs too. `LIVE_PYTHON` is a Python with `bcrypt`,
 for Prometheus's password; without one, `stack.sh` uses `htpasswd`. `jobs/submit stub-model FLEET`
-starts stub servers in place of the model job, to try it on CPUs.
+starts stub servers in place of the model job, to try it on CPUs (after `--`, `--campaign-args` with the
+campaign's workflow options, as above).
 
 ## On a shared node
 
@@ -76,6 +82,19 @@ Under Apptainer the services share the node's network. So the stack has no Jaege
 no login, and the agents send metrics only. Grafana and Prometheus listen on 127.0.0.1 only. In the job,
 the collector listens on the cluster's network, so that campaigns on other nodes reach it; locally, on
 127.0.0.1. Nothing uses TLS: keep `GRAFANA_ANONYMOUS` off, and cross a network through an SSH tunnel.
+
+Two checks keep the secrets from reaching another user's process:
+
+- `stack.sh up`, under Apptainer, first checks that no other process listens on its three ports, and
+  stops if one does: the stack's own service would exit, and that process would answer in its place.
+  Another port is a matter of `GRAFANA_PORT`, `OTLP_HTTP_PORT` or `PROMETHEUS_PORT`.
+- `rascal-launch --otlp` needs the collector's address, from `--otlp URL` or `OTEL_EXPORTER_OTLP_ENDPOINT`
+  (`agents.env`). Without one it stops before the run starts, rather than send to OpenTelemetry's default,
+  `localhost:4318`, which on a shared node may be anyone's collector.
+
+The token reaches a campaign's job through its environment (`source LIVE/agents.env` before
+`jobs/submit`). Slurm keeps a job's environment where its administrators can read it, so the token is
+for this stack only: it lets a process send metrics to the collector, and nothing else.
 
 ## What the panels read
 

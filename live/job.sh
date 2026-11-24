@@ -32,6 +32,7 @@ trap '"$stack" down; exit 0' TERM INT
 "$stack" up || { "$stack" down; exit 1; }
 echo "tunnel: ssh -L <local port>:127.0.0.1:$("$stack" status | sed -n 's#^Grafana: http://[^:]*:##p') $(hostname -s)"
 scraped=
+exited=
 while [ ! -e "$live/stop" ]; do
 	sleep 10
 	if [ -n "$fleet" ]; then  # the fleet's servers, once up, and again when their ports change
@@ -40,8 +41,13 @@ while [ ! -e "$live/stop" ]; do
 			scraped=$now
 		fi
 	fi
-	for s in prometheus collector grafana; do
-		kill -0 "$(cat "$live/run/$s.pid")" 2> /dev/null || { echo "$s exited at $(date -Is)"; tail -20 "$live/run/$s.log"; }
+	for s in prometheus collector grafana; do  # a service that exits, said once
+		case " $exited " in *" $s "*) continue ;; esac
+		if ! kill -0 "$(cat "$live/run/$s.pid" 2> /dev/null)" 2> /dev/null; then
+			echo "$s exited at $(date -Is)"
+			tail -20 "$live/run/$s.log"
+			exited="$exited $s"
+		fi
 	done
 done
 echo "stopping at $(date -Is)"

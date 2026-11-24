@@ -196,9 +196,34 @@ apptainer_up() {
 	)
 }
 
+listening() { # host port: whether a process accepts connections there
+	(exec 3<> "/dev/tcp/$1/$2") 2> /dev/null
+}
+
+check_ports() { # under Apptainer, before anything starts: each service's port is free
+	# The services share the node's network. On a port another process holds, the service would exit
+	# while that process answered in its place, given the collector's token or Grafana's password.
+	local name host port var
+	for spec in "prometheus 127.0.0.1 PROMETHEUS_PORT" "collector $BIND_ADDRESS OTLP_HTTP_PORT" \
+		"grafana $GRAFANA_BIND GRAFANA_PORT"; do
+		read -r name host var <<< "$spec"
+		port=${!var}
+		running "$name" && continue  # this stack's own, from an earlier `up`
+		[ "$host" = 0.0.0.0 ] && host=127.0.0.1
+		if listening "$host" "$port"; then
+			die "port $port on $host is in use by another process: the $name would not start there; set $var"
+		fi
+	done
+}
+
 wait_ready() { # Grafana's health, and the collector refusing a request without its token
 	local code
 	for _ in $(seq 120); do
+		if [ "$runtime" = apptainer ]; then  # each one this stack started, still running
+			for s in prometheus collector grafana; do
+				running "$s" || die "$s exited at its start; its log: $state/run/$s.log ('stack.sh down' stops the rest)"
+			done
+		fi
 		code=$(curl -s -o /dev/null -w '%{http_code}' -X POST "http://$BIND_ADDRESS:$OTLP_HTTP_PORT/v1/metrics" || true)
 		if [ "$code" = 401 ] && curl -sf "$(grafana_url)/api/health" > /dev/null; then
 			return 0
@@ -233,6 +258,7 @@ scrape() { # FLEET: Prometheus scrapes the servers in FLEET/endpoints, with FLEE
 
 case "${1:-up}" in
 up)
+	[ "$runtime" = apptainer ] && check_ports
 	secrets
 	echo "$runtime" > "$state/runtime"
 	if [ "$runtime" = docker ]; then

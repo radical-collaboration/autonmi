@@ -14,11 +14,13 @@ import gzip
 import json
 import os
 import re
+import socket
 import stat
 import subprocess
 import sys
 import textwrap
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import ClassVar
@@ -173,6 +175,55 @@ def test_the_stub_servers_serve_the_names_the_dashboard_and_the_sampler_read(boa
     assert {n for n in queried(board) if n.startswith("vllm:")} <= lines
 
 
+def test_the_stub_servers_take_the_campaign_s_workflow():
+    from rascal.launch.cli import parse
+    from rascal.workflow.stub_server import campaign_bench
+
+    args = ["--plan-calls", "2", "--lookup-calls", "0", "--max-sims", "6", "--seed", "3"]
+    assert campaign_bench(" ".join(args)) == parse(args).bench
+    assert campaign_bench("") == parse([]).bench
+
+
+@pytest.mark.live
+def test_a_campaign_verifies_against_stub_servers_given_its_workflow(tmp_path):
+    """The stub servers answer as the in-process stub would for the campaign's own workflow: with notes
+    at each decision point (--plan-calls), every decision call gives a tool call and every agent
+    verifies. Without the campaign's options they would answer for the default workflow."""
+    fleet = tmp_path / "fleet"
+    workflow = ["--plan-calls", "1", "--seed", "3"]
+    env = {k: v for k, v in os.environ.items() if not k.startswith("OTEL_")}
+    server = subprocess.Popen(
+        [sys.executable, "-m", "rascal.workflow.stub_server", "--fleet", str(fleet), "--latency", "0.01",
+         "--campaign-args", " ".join(workflow)],
+        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env, cwd=tmp_path,
+    )  # fmt: skip
+    try:
+        for _ in range(600):
+            if (fleet / "endpoints").exists() or server.poll() is not None:
+                break
+            time.sleep(0.1)
+        assert (fleet / "endpoints").exists(), server.communicate(timeout=5)[0] if server.poll() is not None else ""
+        done = subprocess.run(
+            [sys.executable, "-m", "rascal.launch", "--runtime", "local", "--agents", "20", "--processes", "1",
+             "--sim-median", "0.05", "--no-burn", "--mcp-servers", "1", "--toolservices", "1",
+             "--runs-dir", str(tmp_path), "--run-id", "openai", "--model", "openai", "--timeout", "120",
+             "--endpoints-file", str(fleet / "endpoints"), "--api-key-file", str(fleet / "api-key"),
+             "--stop-file", str(fleet / "stop"), *workflow],
+            capture_output=True, text=True, timeout=300, env=env, cwd=tmp_path, check=False,
+        )  # fmt: skip
+    finally:
+        (fleet / "stop").touch()
+        try:
+            server.wait(timeout=30)
+        except subprocess.TimeoutExpired:
+            server.kill()
+    assert done.returncode == 0, done.stdout[-2000:] + done.stderr[-2000:]
+    summary = json.loads((tmp_path / "openai" / "summary.json").read_text())
+    assert summary["ok"] and summary["checks"]["decision_calls_give_tool_calls"], summary["checks"]
+    assert summary["verification"]["verified"] == 20
+    assert server.returncode == 0
+
+
 def test_no_query_hides_a_missing_series(board):
     """`or vector(0)` would show 0 for a metric renamed away; an empty panel shows "–" instead."""
     assert "vector(0)" not in DASHBOARD.read_text()
@@ -312,7 +363,8 @@ def test_the_demo_runs_without_the_opentelemetry_sdk(tmp_path):
     done = without_sdk(tmp_path, "--run-id", "plain")
     assert done.returncode == 0, done.stdout[-2000:] + done.stderr[-2000:]
     summary = json.loads((tmp_path / "plain" / "summary.json").read_text())
-    assert summary["ok"] and summary["params"]["live"] is None
+    assert summary["ok"]
+    assert "live" not in summary["params"]  # the summary of a run without it has the same keys as before
 
 
 def test_streaming_without_the_sdk_says_what_to_install_before_it_starts(tmp_path):
@@ -320,6 +372,64 @@ def test_streaming_without_the_sdk_says_what_to_install_before_it_starts(tmp_pat
     assert done.returncode == 2, done.stdout[-2000:] + done.stderr[-2000:]
     assert "requirements-live.txt" in done.stderr
     assert not (tmp_path / "streamed").exists()  # nothing started
+
+
+def test_streaming_without_a_collector_s_address_stops_before_it_starts(tmp_path):
+    """Not OpenTelemetry's default, localhost:4318: on a shared node that port can be anyone's."""
+    env = {k: v for k, v in os.environ.items() if not k.startswith("OTEL_")}
+    done = subprocess.run(
+        [sys.executable, "-m", "rascal.launch", *SMALL, "--runs-dir", str(tmp_path), "--run-id", "streamed", "--otlp"],
+        capture_output=True, text=True, timeout=300, env=env, cwd=tmp_path, check=False,
+    )  # fmt: skip
+    assert done.returncode == 2, done.stdout[-2000:] + done.stderr[-2000:]
+    assert "OTEL_EXPORTER_OTLP_ENDPOINT" in done.stderr
+    assert not (tmp_path / "streamed").exists()  # nothing started
+
+
+def test_the_demo_s_settings_do_not_load_the_live_module():
+    """`rascal.config` imports what it did before the dashboard; a run's settings still carry it."""
+    import pickle
+
+    from rascal.config import Benchmark, HostConfig, ModelConfig
+
+    code = "import sys, rascal.config; print(sorted(m for m in sys.modules if m.startswith('rascal')))"
+    done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)
+    assert "rascal.telemetry" not in done.stdout, done.stdout
+    cfg = HostConfig(0, 0, 1, Benchmark(), ModelConfig(), "memory:x", live=LiveConfig(run="r1"))
+    assert pickle.loads(pickle.dumps(cfg)).live == LiveConfig(run="r1")  # as a Dragon process gets it
+
+
+def test_the_collector_s_token_is_in_no_repr(monkeypatch):
+    from rascal.launch.cli import parse
+
+    monkeypatch.setenv("OTEL_EXPORTER_OTLP_HEADERS", "Authorization=Bearer%20s3cret")
+    cfg = parse(["--otlp", "http://c:1"])
+    assert cfg.live.headers  # it is there, for the exporters
+    assert "s3cret" not in repr(cfg) and "s3cret" not in repr(cfg.live)
+
+
+@needs_sdk
+def test_a_process_streams_one_run(tmp_path):
+    """OpenTelemetry's providers are set once per process: once the last user releases the stream, a
+    second one fails at once, saying so, rather than streaming nothing."""
+    code = textwrap.dedent(
+        """
+        from rascal.telemetry import live
+
+        cfg = live.LiveConfig(endpoint="http://127.0.0.1:9", run="r1", spans=False, timeout_s=0.5)
+        first = live.configure(cfg, "local")
+        assert live.configure(cfg, "local") is first  # a second host of the same run shares it
+        live.release()
+        live.release()
+        try:
+            live.configure(cfg, "local")
+        except RuntimeError as exc:
+            print("refused:", exc)
+        """
+    )
+    done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=60, check=False)
+    assert done.returncode == 0, done.stderr[-2000:]
+    assert "refused:" in done.stdout, done.stdout + done.stderr[-2000:]
 
 
 # --- the run's settings -------------------------------------------------------------------------------
@@ -337,7 +447,7 @@ def test_the_settings_come_from_the_environment_stack_sh_prints(monkeypatch):
         LiveConfig(sample=2)
 
 
-def test_rascal_launch_streams_only_when_asked(monkeypatch):
+def test_the_launcher_streams_only_when_asked(monkeypatch):
     from rascal.launch.cli import parse
 
     monkeypatch.delenv("OTEL_TRACES_EXPORTER", raising=False)
@@ -346,6 +456,15 @@ def test_rascal_launch_streams_only_when_asked(monkeypatch):
     assert (cfg.live.run, cfg.live.spans, cfg.live.rhapsody) == ("r7", True, True)
     cfg = parse(["--otlp", "http://c:1", "--otlp-run", "demo", "--otlp-no-spans", "--otlp-no-rhapsody"])
     assert (cfg.live.endpoint, cfg.live.run, cfg.live.spans, cfg.live.rhapsody) == ("http://c:1", "demo", False, False)
+
+
+def test_a_wrong_stream_setting_is_a_usage_error(capsys):
+    from rascal.launch.cli import parse
+
+    with pytest.raises(SystemExit) as exc:
+        parse(["--otlp", "http://c:1", "--otlp-sample", "2"])
+    assert exc.value.code == 2
+    assert "sample must be between 0 and 1" in capsys.readouterr().err
 
 
 # --- the stack ----------------------------------------------------------------------------------------
@@ -388,9 +507,65 @@ def test_secrets_reach_apptainer_through_the_environment_not_the_command_line():
         assert "PASSWORD" not in start and "TOKEN" not in start, start
 
 
-def test_the_stack_script_parses():
-    done = subprocess.run(["bash", "-n", str(LIVE / "stack.sh")], capture_output=True, text=True, check=False)
-    assert done.returncode == 0, done.stderr
+def test_the_stack_scripts_parse():
+    for script in ("stack.sh", "job.sh"):
+        done = subprocess.run(["bash", "-n", str(LIVE / script)], capture_output=True, text=True, check=False)
+        assert done.returncode == 0, (script, done.stderr)
+
+
+def free_port() -> int:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+@pytest.mark.parametrize("taken", ["GRAFANA_PORT", "OTLP_HTTP_PORT", "PROMETHEUS_PORT"])
+def test_the_stack_will_not_start_on_a_port_another_process_listens_on(tmp_path, taken):
+    """Under Apptainer the services share the node's network. A port another user's process holds would
+    leave the stack's own service dead while that process answers in its place, given the collector's
+    token or Grafana's password. So `up` stops first, before it starts anything or makes a secret."""
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    fake = bin_dir / "apptainer"
+    fake.write_text('#!/bin/sh\ntouch "$0.called"\nexit 1\n')
+    fake.chmod(0o755)
+    with socket.socket() as held:
+        held.bind(("127.0.0.1", 0))
+        held.listen()
+        ports = {name: str(free_port()) for name in ("GRAFANA_PORT", "OTLP_HTTP_PORT", "PROMETHEUS_PORT")}
+        ports[taken] = str(held.getsockname()[1])
+        env = {**os.environ, **ports, "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
+               "LIVE_RUNTIME": "apptainer", "AUTONMI_LIVE_STATE": str(tmp_path / "state")}  # fmt: skip
+        done = subprocess.run(
+            ["bash", str(LIVE / "stack.sh"), "up"], capture_output=True, text=True, env=env, timeout=60, check=False
+        )
+    assert done.returncode == 1, done.stdout + done.stderr
+    assert f"port {ports[taken]}" in done.stderr and taken in done.stderr, done.stderr
+    assert not (bin_dir / "apptainer.called").exists()  # nothing started
+    assert not (tmp_path / "state" / "otlp-token").exists()  # no secret made
+
+
+def test_the_stack_stops_at_once_when_a_service_exits(tmp_path):
+    """A service that exits at its start (a bad image, a port) ends `up` with its log's name, not after
+    two minutes of waiting for an answer."""
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    fake = bin_dir / "apptainer"  # pulls an image; every service exits at once
+    fake.write_text('#!/bin/sh\nif [ "$1" = pull ]; then echo sif > "$3"; exit 0; fi\nexit 1\n')
+    fake.chmod(0o755)
+    state = tmp_path / "state"
+    (state / "prometheus").mkdir(parents=True)
+    (state / "prometheus" / "web.yaml").write_text("basic_auth_users: {}\n")  # no bcrypt needed here
+    ports = {name: str(free_port()) for name in ("GRAFANA_PORT", "OTLP_HTTP_PORT", "PROMETHEUS_PORT")}
+    env = {**os.environ, **ports, "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}", "LIVE_RUNTIME": "apptainer",
+           "AUTONMI_LIVE_STATE": str(state), "LIVE_IMAGES": str(tmp_path / "images")}  # fmt: skip
+    t0 = time.monotonic()
+    done = subprocess.run(
+        ["bash", str(LIVE / "stack.sh"), "up"], capture_output=True, text=True, env=env, timeout=90, check=False
+    )
+    assert done.returncode == 1, done.stdout + done.stderr
+    assert "exited" in done.stderr and str(state / "run") in done.stderr, done.stderr
+    assert time.monotonic() - t0 < 30
 
 
 @pytest.mark.parametrize(

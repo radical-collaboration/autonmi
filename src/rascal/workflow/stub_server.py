@@ -5,14 +5,17 @@ Each server answers what the campaign asks of vLLM's OpenAI-compatible server: `
 tokens) and `/metrics`, with the counters of vLLM 0.19 that `rascal.telemetry.vllm` reads, under
 the same names: requests running and waiting, KV-cache use, prompt and generated tokens, prefix-cache
 queries and hits, requests done. The replies are `WorkflowStub`'s, so the agents run the workflow and
-the campaign verifies.
+the campaign verifies. The stub follows the workflow the campaign's own options set (`--seed`,
+`--lookup-calls`, `--plan-calls`, `--max-sims`, the physics and the thinking budget): give the servers
+those options as `--campaign-args`, or they answer for rascal-launch's defaults and a campaign with
+other ones does not verify.
 
 A server runs at most `--max-num-seqs` requests at once, as vLLM does, and queues the rest; each
 takes `--latency` seconds, plus the stub's thinking with a budget. It writes `endpoints` and
 `api-key` as the model job does, so a campaign reads them the same way:
 
-    python -m rascal.workflow.stub_server --servers 2 --fleet FLEET --latency 0.5 &
-    rascal-launch --model openai --endpoints-file FLEET/endpoints --api-key-file FLEET/api-key ...
+    python -m rascal.workflow.stub_server --servers 2 --fleet FLEET --latency 0.5 --campaign-args "--plan-calls 1" &
+    rascal-launch --model openai --endpoints-file FLEET/endpoints --api-key-file FLEET/api-key --plan-calls 1 ...
 
 It stops when `FLEET/stop` appears (`--stop-file`), or on Ctrl-C.
 """
@@ -22,6 +25,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import secrets
+import shlex
 import socket
 import time
 from collections import Counter
@@ -167,6 +171,14 @@ class StubServer:
         return "\n".join(lines) + "\n"
 
 
+def campaign_bench(campaign_args: str) -> Benchmark:
+    """The benchmark of a campaign started with these rascal-launch options, read as rascal-launch reads
+    them: the workflow the stub follows."""
+    from rascal.launch.cli import parse
+
+    return parse(shlex.split(campaign_args)).bench
+
+
 def free_port(host: str) -> int:
     with socket.socket() as s:
         s.bind((host, 0))
@@ -186,7 +198,7 @@ async def serve(args: argparse.Namespace) -> None:
     stop = Path(args.stop_file) if args.stop_file else fleet / "stop"
     stop.unlink(missing_ok=True)
     advertise = args.advertise or (socket.gethostname() if args.host == "0.0.0.0" else args.host)
-    bench = Benchmark(seed=args.seed)
+    bench = campaign_bench(args.campaign_args)
     servers, urls = [], []
     for _ in range(args.servers):
         port = free_port(args.host)
@@ -218,7 +230,10 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--max-num-seqs", type=int, default=64, help="requests a server runs at once; more wait")
     p.add_argument("--kv-tokens", type=int, default=235_000, help="each server's prefix cache, in tokens")
     p.add_argument("--model-name", default="Qwen3-8B")
-    p.add_argument("--seed", type=int, default=Benchmark().seed, help="the campaign's --seed, for the thinking")
+    p.add_argument(
+        "--campaign-args", default="", metavar="OPTIONS",
+        help="the campaign's rascal-launch options, quoted, for the workflow the stub follows (default: its defaults)",
+    )  # fmt: skip
     p.add_argument("--stop-file", default=None, help="stop when it appears (default: FLEET/stop)")
     asyncio.run(serve(p.parse_args(argv)))
 

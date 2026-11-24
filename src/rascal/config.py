@@ -9,8 +9,10 @@ from __future__ import annotations
 import dataclasses
 import math
 from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
 
-from rascal.telemetry.live import LiveConfig
+if TYPE_CHECKING:  # the settings of a run without the live dashboard load nothing of it
+    from rascal.telemetry.live import LiveConfig
 
 
 @dataclass(frozen=True)

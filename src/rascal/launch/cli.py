@@ -25,7 +25,7 @@ from pathlib import Path
 
 from rascal.config import Benchmark, ModelConfig
 from rascal.launch.campaign import LaunchConfig, run
-from rascal.telemetry.live import INTERVAL_S, SAMPLE, LiveConfig, require
+from rascal.telemetry.live import INTERVAL_S, NO_COLLECTOR, SAMPLE, LiveConfig, require
 
 
 def parse(argv: list[str] | None = None) -> LaunchConfig:
@@ -209,10 +209,13 @@ def parse(argv: list[str] | None = None) -> LaunchConfig:
     live_cfg = None
     if a.otlp is not None:
         extra = {} if a.otlp_spans is None else {"spans": a.otlp_spans}
-        live_cfg = LiveConfig.from_env(
-            a.otlp or None, run=a.otlp_run or run_id, sample=a.otlp_sample, interval_s=a.otlp_interval,
-            rhapsody=a.otlp_rhapsody, **extra,
-        )  # fmt: skip
+        try:
+            live_cfg = LiveConfig.from_env(
+                a.otlp or None, run=a.otlp_run or run_id, sample=a.otlp_sample, interval_s=a.otlp_interval,
+                rhapsody=a.otlp_rhapsody, **extra,
+            )  # fmt: skip
+        except ValueError as exc:
+            p.error(str(exc))
     return LaunchConfig(
         run_id=run_id, run_dir=str(runs / run_id), runtime=a.runtime, bench=bench, model=model,
         processes=a.processes, workers=a.workers, managers=a.managers, manager_gib=a.manager_gib,
@@ -228,6 +231,11 @@ def parse(argv: list[str] | None = None) -> LaunchConfig:
 def main(argv: list[str] | None = None) -> int:
     cfg = parse(argv)
     if cfg.live is not None:
+        # Both before anything starts. No default address: OpenTelemetry's, localhost:4318, may be another
+        # user's collector on a shared node.
+        if not cfg.live.endpoint:
+            print(f"rascal-launch: {NO_COLLECTOR}", file=sys.stderr)
+            return 2
         try:
             require()
         except ModuleNotFoundError as exc:
