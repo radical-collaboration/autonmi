@@ -28,7 +28,8 @@ The knob tunes each agent's reasoning to the simulation it uses. Reasoning has a
 modeled gain.
 
 - **The cost:** thinking tokens on the GPUs. An agent's *decision calls* (the model calls after a
-  reference lookup or an analysis, which choose the next simulation or stop) get a thinking budget; its
+  reference lookup or an analysis, or with `--lookup-calls 0` the first call, which choose the next
+  simulation or stop) get a thinking budget; its
   other calls keep thinking off. The fleet sends vLLM `thinking_token_budget` with thinking on, and
   raises `max_tokens` by the budget.
 - **The gain:** better proposals, so fewer simulations to converge. The analysis of a simulation whose

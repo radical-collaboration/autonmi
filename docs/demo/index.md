@@ -49,7 +49,7 @@ model servers, it runs as Slurm jobs: see [Running on Slurm](slurm.md).
 
 | Package | What |
 |---|---|
-| `autonmi.demo.workflow` | the candidates and their seeded scoring function, the four tools, the agent graph, the prompt, the stub model |
+| `autonmi.demo.workflow` | the candidates and their seeded scoring function, the four tools (five with `--plan-calls`), the agent graph, the prompt, the stub model |
 | `autonmi.demo.fleet` | the model fleet: a `ChatOpenAI` per vLLM replica behind Flowgentic's fleet client, with stable routing by thread id and admission per replica |
 | `autonmi.demo.host` | an agent process on Flowgentic's agent host, with its own RHAPSODY session for simulations as Flowgentic task tools |
 | `autonmi.demo.store` | the store, with Flowgentic's LangGraph checkpointer keeping the agents' state in it |

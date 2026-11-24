@@ -1,6 +1,7 @@
 # Command line
 
-Each command prints its full options with `--help`.
+The Python modules and the mini-app print their options with `--help`; `autonmi.assemble`, the
+scripts and `jobs/submit` take the arguments shown.
 
 ## The screening mini-app
 

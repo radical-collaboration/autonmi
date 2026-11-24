@@ -4,7 +4,7 @@ Each run writes everything into its run directory, `CampaignConfig.run_dir`. A c
 directory that already holds a run. Under Dragon across nodes it must be on a filesystem every node
 shares.
 
-The screening mini-app's run with model servers, two populations, locally:
+The screening mini-app's run with model servers, locally, with one population (`p000`) shown:
 
 ```text
 RUN/
@@ -49,7 +49,7 @@ merges them.
 | `application`, `populations`, `nodes` | what ran, and where |
 | `agents`, `agents_by_end` | the agents, and how they ended: finished, done without a result, failed, cancelled, interrupted |
 | `simulations`, `model_calls` | totals |
-| `simulations_span_s`, `simulations_per_s`, `model_calls_per_s` | over the span from the populations' first task to the last simulation's end |
+| `simulations_span_s`, `simulations_per_s`, `model_calls_per_s` | over the span from the first event in the populations' RHAPSODY checkpoints to the last completed task |
 | `agent_seconds_by_state`, `agent_states_over_time` | from Flowgentic's export: agents working, waiting and making model requests |
 | `flowgentic_export`, `model_servers` | the counts the export's and the servers' verifiers found |
 | `per_population` | each population's node, the nodes its workers could use, its tasks, and its simulations as the engine and the application counted them |

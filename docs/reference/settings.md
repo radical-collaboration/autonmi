@@ -1,7 +1,7 @@
 # Settings
 
 A campaign's settings are dataclasses, recorded in the run's `campaign.json`. Environment variables
-set the job scripts, the tests and debugging.
+configure the job scripts, the tests and debugging.
 
 ## `CampaignConfig`
 
@@ -43,7 +43,7 @@ set the job scripts, the tests and debugging.
 | `stub_replicas` | 1 | replicas of the application's stub |
 | `model` | None | the model servers' settings ([Model servers](../guides/model-servers.md)); None: the stub |
 | `retries` | 2 | runs again of a scripted agent's simulation whose worker died; scripted agents only |
-| `max_retries` | None | runs again of the whole population, at most; None: no cap. Scripted agents only: a population of tool-calling agents warns and ignores it |
+| `max_retries` | None | lost simulations the population runs again, at most, over all its agents; past it a lost simulation fails its agent; None: no cap. Scripted agents only: a population of tool-calling agents warns and ignores it |
 | `rhapsody_telemetry` | True | RHAPSODY's telemetry, checkpoint and `MiniApp` part for the population's engine |
 | `node_samplers` | None | under Dragon, whether that telemetry samples the nodes; None: on one node yes, across nodes no |
 | `resource_poll_interval` | 1.0 | seconds between RHAPSODY's samples of resources |
@@ -72,7 +72,7 @@ calls.
 | `AUTONMI_MODEL_NAME`, `AUTONMI_TOOL_PARSER`, `AUTONMI_REASONING`, `AUTONMI_REASONING_START`, `AUTONMI_REASONING_END`, `AUTONMI_TP`, `AUTONMI_VLLM_ARGS`, `AUTONMI_VLLM_RESTARTS` | the model job | the model servers ([Model servers](../guides/model-servers.md)) |
 | `AUTONMI_RUNS` | `autonmi-launch` | where runs go, without `--runs-dir` |
 | `AUTONMI_LIVE_STATE` | `live/stack.sh` | the live dashboard's state directory |
-| `AUTONMI_REPO`, `AUTONMI_COMMIT` | the job scripts | set by `jobs/submit` and `jobs/env.sh`: the repository, and its commit, recorded with each run |
+| `AUTONMI_REPO`, `AUTONMI_COMMIT` | the job scripts | set by `jobs/submit` and `jobs/env.sh`: the checkout the jobs run from, and its commit, which each job prints and `autonmi-launch` records |
 
 `jobs/local.env` holds the cluster's settings: copy `jobs/local.env.example`, which lists them (see
 [Running on Slurm](../demo/slurm.md)). The demo also reads the old names, `RASCAL_*`, when the

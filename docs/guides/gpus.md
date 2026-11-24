@@ -52,8 +52,9 @@ populations.
   takes one GPU.
 - The campaign checks every id against what Dragon lists on its node before anything starts.
 
-The settings above are fragments: they ran in the framework's Dragon tests (`tests/dragon_nodes.py`,
-`AUTONMI_DRAGON_NODE_GPUS=1`), not as written here.
+Under Dragon, `"all"` with `workers=0` runs in `tests/test_nodes.py`'s GPU test
+(`AUTONMI_DRAGON_NODE_GPUS=1`), and a list as the GPU argument of `tests/dragon_nodes.py`. The dict is
+checked only by unit tests, with Dragon faked.
 
 ## Tests
 

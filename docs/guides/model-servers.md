@@ -39,7 +39,8 @@ refuses settings that hold the key itself.
 
 To compare the fleet's token counts with the servers' own, the script samples the servers' counters
 over the campaign with `autonmi.vllm.VllmSampler` and writes them to `RUN/vllm/vllm.json` before it
-calls `campaign.check()`, which then adds the check `tokens_match_the_servers`. The screening mini-app
+calls `campaign.check()`, which then adds the check `tokens_match_the_servers` when the campaign has the
+run's `MiniApp` and Flowgentic's export. The screening mini-app
 does this with `--model openai`.
 
 ## Try it on a laptop
@@ -82,7 +83,7 @@ jobs/submit model FLEET --cpus-per-task=8 --mem=64G --time=01:30:00
 | `AUTONMI_MODEL` | | the model's weights (a directory) |
 | `AUTONMI_MODEL_NAME` | `Qwen3-8B` | the served name; give a mini-app the same with `--model-name` |
 | `AUTONMI_TOOL_PARSER` | `hermes` | vLLM's tool-call parser |
-| `AUTONMI_REASONING` | unset: thinking off | vLLM's reasoning parser, such as `qwen3` |
+| `AUTONMI_REASONING` | unset: no parser, and requests with a thinking budget fail | vLLM's reasoning parser, such as `qwen3` |
 | `AUTONMI_REASONING_START`, `AUTONMI_REASONING_END` | `<think>`, `</think>` | what starts and ends the thinking |
 | `AUTONMI_TP` | 1 | GPUs per server (tensor parallelism) |
 | `AUTONMI_VLLM_ARGS` | | more `vllm serve` options |

@@ -64,13 +64,13 @@ AUTONMI_DRAGON_TEST=1 python -m pytest -m dragon tests/test_autonmi.py tests/tes
 | `AUTONMI_DRAGON_LAUNCH` | the `dragon` options for `tests/test_nodes.py`'s run, such as `-w slurm -t tcp --network-prefix RE` in a job of several nodes (default `-s`) |
 | `AUTONMI_DRAGON_POPULATIONS` | the populations of that run: 4 on CPUs, 2 on GPUs |
 | `AUTONMI_DRAGON_NODE_GPUS=1` | its test on GPU nodes |
-| `AUTONMI_DRAGON_AGENTS` | agents in the Dragon runs of `tests/test_autonmi.py` and `tests/test_end_to_end.py` (100) |
-| `AUTONMI_DRAGON_CUDA` | `1` (the default): the GPU tests' simulations go through PyTorch, where it is installed |
+| `AUTONMI_DRAGON_AGENTS` | agents in the Dragon runs of `tests/test_autonmi.py` and of the demo's `tests/test_end_to_end.py`, which runs inside `dragon` (`jobs/pytest_dragon.py`) (100) |
+| `AUTONMI_DRAGON_CUDA` | `1` (the default): the GPU tests' simulations ask PyTorch what CUDA sees; `tests/test_nodes.py`'s then need PyTorch, `tests/test_recovery.py`'s use it where it is installed. `0`: no PyTorch |
 | `AUTONMI_KILL_GRACE` | the `kill_grace` of the mini-app's backend in `tests/test_nodes.py`'s runs |
 
 ## When a run hangs
 
-`AUTONMI_STACKS=<s>` writes every thread's stack every s seconds: in the mini-app's process, to
+`AUTONMI_STACKS=<s>` writes every thread's stack every s seconds: in the screening mini-app's process, to
 `RUN/launcher-stacks.txt`, and in each population's process once the population has returned, to
 `RUN/populations/p<index>/stacks.txt`. A population's process should exit right after it returns, so a
 stack there shows what holds it.

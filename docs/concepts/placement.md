@@ -68,9 +68,11 @@ populations, each gets every P-th GPU; with fewer, each gets one GPU that others
 - Give `simulation_gpus` or `PopulationConfig.gpus`, not both.
 - The campaign checks every GPU id against what Dragon lists on its node before anything starts.
 - Two settings are refused only in a population's process, once the services and the other
-  populations have started: under Dragon, a population of tool-calling agents with more than one GPU
-  (give the campaign at least as many populations as GPUs on each node); and a population with both
-  GPUs and an `executor`.
+  populations have started:
+    - under Dragon, a population of tool-calling agents with more than one GPU (give the campaign at
+      least as many populations as GPUs on each node);
+    - locally, a population with both GPUs and an `executor`. Under Dragon the campaign ignores
+      `executor`, with a warning.
 - Set `workers=0` when every simulation runs on a GPU, so that no CPU workers start.
 - Dragon must list the GPU. Where it lists none, it needs the CUDA runtime's unversioned
   `libcudart.so` on `LD_LIBRARY_PATH`.

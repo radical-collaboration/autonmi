@@ -32,8 +32,8 @@ failure from one in the simulation's own code.
 
 A scripted agent's simulation whose worker died runs again, with the same call and arguments, up to
 `PopulationConfig.retries` times (2), and the agent waits for that run. After the last, the agent
-fails with "its worker died in each of its 3 runs" (with `retries=2`). `max_retries` caps the runs
-again of the whole population (no cap by default). A simulation's own errors never run again. Locally one death fails every task in
+fails with "its worker died in each of its 3 runs" (with `retries=2`). `max_retries` caps how many
+lost simulations the population runs again, over all its agents (no cap by default). A simulation's own errors never run again. Locally one death fails every task in
 its pool, so the other agents' tasks lost with it run again too, and count toward their own `retries`
 and the population's `max_retries`.
 
@@ -74,7 +74,7 @@ The populations run as one. When one fails, or the populations together outlast
 
 Locally a cancelled population still waits for the simulations it has running, which a thread cannot
 stop, so `timeout_s` bounds the run only up to the longest of them. Under Dragon, RHAPSODY's native
-backend ends a cancelled population's process. When the run times out, the campaign writes every
-thread's stack to `campaign-stacks.txt`.
+backend ends a cancelled population's process. When the run times out with no population failed,
+the campaign writes the stack of every thread of the mini-app's process to `RUN/campaign-stacks.txt`.
 
 A population that fails cannot be recovered: its agents are not run elsewhere.
