@@ -432,6 +432,23 @@ thinking off), the demo's admission caps (`--cap-tokens`, `--cap-requests`), and
     runs again (`rerun`) and those out of runs (`lost_for_good`); the rows' `tasks_failed` counts the lost
     runs. A tool-calling agent's model reads the failure instead, and may call again.
 
+### One node, for now
+
+Everything above runs a campaign on one node. Under Dragon a campaign refuses to start when the
+runtime has more than one node (`campaign.py`): populations are not placed on nodes yet. The GPU
+placement relies on it:
+
+- `CUDA_VISIBLE_DEVICES` and `ROCR_VISIBLE_DEVICES` describe the GPUs of one node, so a GPU id means
+  nothing on another node. `simulation_gpus` is one list, for the node the campaign runs on.
+- The pin names the node as well as the GPU (`Policy(placement=HOST_NAME, host_name=<node>,
+  gpu_affinity=[i])`), so a simulation cannot run on another node under that id.
+- Locally, `GpuPools` uses the GPUs of the machine the mini-app runs on.
+
+One-node placement is the precondition for running a campaign across nodes, which builds on it and is
+being tested now. There, each population is placed on a node, with its simulation workers and its GPUs
+on that node; `simulation_gpus` becomes per node (`"all"` still means every GPU of each node); and the
+pin stays as it is, naming the population's own node. Until that work lands, run a campaign on one node.
+
 ### The run's checks
 
 | Check | What it compares |
