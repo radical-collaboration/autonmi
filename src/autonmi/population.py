@@ -148,7 +148,7 @@ async def run_population(
             # every agent has ended when it runs: the export holds the population's final counts
             stack.callback(configure(run_dir, run_id=run_dir.name, settings=cfg.otel, name=f"p{index:03d}"))
         if store is None:  # a population in its own process opens the store by its spec
-            from rascal.store import open_store
+            from autonmi.store import open_store
 
             store = open_store(store_spec)
         engine = await _start_engine(stack, cfg, pdir, part)

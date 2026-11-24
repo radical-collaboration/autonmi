@@ -228,7 +228,7 @@ class _Queue:
 def test_a_population_that_fails_while_it_starts_still_closes_its_queues(tmp_path):
     """Its process must be able to exit: whatever fails in its setup, the queues it was handed close."""
     from autonmi.population import PopulationConfig, run_population
-    from rascal.store import forget_store, open_store
+    from autonmi.store import forget_store, open_store
 
     requests, replies = _Queue(), _Queue()
     spec = "memory:fails-while-it-starts"

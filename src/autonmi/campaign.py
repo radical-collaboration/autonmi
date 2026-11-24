@@ -15,7 +15,8 @@ run's `MiniApp` its parameters, its components (Flowgentic's OpenTelemetry expor
 rows, and the model servers' counters when the mini-app sampled them) with their verifiers, and its
 checks (`autonmi.assemble`), so the run's `app.verify()` assembles and checks the whole run.
 
-The services and the store run as the demo runs them, through `rascal`'s runtimes (`runtime`):
+The services and the store run as the demo runs them, through the runtimes it shares with the demo
+(`autonmi.runtime`, `autonmi.store`, `autonmi.toolservice`):
 - `"local"`: the store in memory, the tool services as threads on `queue.Queue`s, the populations as
   AsyncFlow blocks in the mini-app's process;
 - `"dragon"`: RaDEX through RHAPSODY's `DragonDataBackend`, the tool services as Dragon processes
@@ -104,7 +105,7 @@ class Campaign:
         self._mcp_procs: list = []
         self._services: tuple | None = None  # (request queues, reply queues, control, count)
         self._otel_shutdown = None
-        from rascal.launch.runtime import DragonRuntime, LocalRuntime
+        from autonmi.runtime import DragonRuntime, LocalRuntime
 
         if config.runtime == "dragon":
             self.runtime = DragonRuntime(managers=config.store_managers, manager_gib=config.store_manager_gib)
@@ -113,7 +114,7 @@ class Campaign:
         # the framework's store, for now rascal's: in memory locally; under Dragon, RaDEX, started
         # by start_services()
         self._store_spec = f"memory:{uuid.uuid4().hex}"
-        from rascal.store import open_store
+        from autonmi.store import open_store
 
         self.store = open_store(self._store_spec)
         (self.run_dir / "campaign.json").write_text(
@@ -149,7 +150,7 @@ class Campaign:
                     f"the campaign runs on one node, and Dragon has {nodes}: populations are not placed on "
                     "nodes yet, and each one's native backend would start its workers on every node"
                 )
-            from rascal.store import open_store
+            from autonmi.store import open_store
 
             self._store_spec = await self.runtime.start_store()
             self.store = open_store(self._store_spec)
@@ -158,7 +159,7 @@ class Campaign:
         self._mcp_procs = procs
         if not urls:
             return
-        from rascal.toolservice.service import service_main
+        from autonmi.toolservice import service_main
 
         n = self.config.populations
         services = max(1, min(self.config.toolservices, n))
@@ -181,7 +182,7 @@ class Campaign:
 
     async def stop_services(self) -> None:
         if self._services is not None:
-            from rascal.toolservice.service import pack
+            from autonmi.toolservice import pack
 
             req_qs, _, control, services = self._services
             for q in req_qs:
@@ -196,7 +197,7 @@ class Campaign:
             finally:
                 self._services = None
         if self._mcp_procs:
-            from rascal.toolservice.mcp_server import stop_servers
+            from autonmi.toolservice import stop_servers
 
             await asyncio.to_thread(stop_servers, self._mcp_procs)
             self._mcp_procs = []
@@ -213,7 +214,7 @@ class Campaign:
 
     @property
     def store_spec(self) -> str:
-        """How another process opens the campaign's store (`rascal.store.open_store`): a task that
+        """How another process opens the campaign's store (`autonmi.store.open_store`): a task that
         reads the agents' reports, for example."""
         return self._store_spec
 

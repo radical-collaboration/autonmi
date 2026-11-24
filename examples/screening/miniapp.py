@@ -173,7 +173,7 @@ async def miniapp_workflow(cfg, flow, run_dir: Path, logger, app) -> bool:
         await campaign.start_services()
         sampler = None
         if model is not None:
-            from rascal.telemetry.vllm import VllmSampler
+            from autonmi.vllm import VllmSampler
 
             sampler = VllmSampler(model["endpoints"], api_key(model), cfg.vllm_interval)
             sampler.start()
@@ -190,8 +190,8 @@ async def miniapp_workflow(cfg, flow, run_dir: Path, logger, app) -> bool:
 
         @flow.function_task
         async def rank_candidates(store_spec: str, agents: int) -> list:
+            from autonmi.store import open_store
             from rascal.launch.verify import rank, read_reports
-            from rascal.store import open_store
 
             return rank(read_reports(open_store(store_spec), agents))
 

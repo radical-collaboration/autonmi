@@ -9,11 +9,24 @@ An application gives an `AgentDefinition`: how its agents decide, their tools, t
 their checks. The synthetic screening benchmark is `autonmi.apps.screening`.
 
 Experimental: the framework grows beside `rascal`, which runs the demo, and replaces it once parity
-holds.
+holds. The demo uses the framework's store, runtimes, tool service and model-server sampler
+(`autonmi.store`, `autonmi.runtime`, `autonmi.toolservice`, `autonmi.vllm`), which need neither
+Flowgentic 0.6.0 nor LangGraph; so the names below load only when they are used.
 """
 
-from autonmi.agent import AgentDefinition, AgentSpec, Check, PopulationContext, ToolAgent
-from autonmi.campaign import Campaign, CampaignConfig
+from __future__ import annotations
+
+import importlib
+
+_EXPORTS = {
+    "AgentDefinition": "autonmi.agent",
+    "AgentSpec": "autonmi.agent",
+    "Check": "autonmi.agent",
+    "PopulationContext": "autonmi.agent",
+    "ToolAgent": "autonmi.agent",
+    "Campaign": "autonmi.campaign",
+    "CampaignConfig": "autonmi.campaign",
+}
 
 __all__ = [
     "AgentDefinition",
@@ -24,3 +37,16 @@ __all__ = [
     "PopulationContext",
     "ToolAgent",
 ]
+
+
+def __getattr__(name: str):
+    module = _EXPORTS.get(name)
+    if module is None:
+        raise AttributeError(f"module 'autonmi' has no attribute {name!r}")
+    value = getattr(importlib.import_module(module), name)
+    globals()[name] = value
+    return value
+
+
+def __dir__() -> list[str]:
+    return sorted(set(globals()) | set(_EXPORTS))

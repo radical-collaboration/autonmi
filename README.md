@@ -177,7 +177,7 @@ Locally, with the stub model and no Dragon (the same code paths, with threads an
 
 ```bash
 uv venv --python 3.12 .venv
-uv pip install --python .venv/bin/python -r requirements-ci.txt -e '.[test]'
+uv pip install --python .venv/bin/python -r requirements-ci.txt -e '.[test,demo]'
 .venv/bin/pytest -q
 .venv/bin/rascal-launch --runtime local --agents 200 --sim-median 0.05 --no-burn
 ```
@@ -376,7 +376,10 @@ Flowgentic's loop, or a scripted agent whose code chooses each step.
 | MCP servers | `--mcp-servers` processes on 127.0.0.1 (4, as the demo) | the same |
 | Flowgentic's OpenTelemetry export | `RUN/otel/` | one per population process, `RUN/otel/p<index>/`, merged by the assembly |
 
-The services and the store are the demo's own (`rascal.launch.runtime`); under Dragon the store is
+The services and the store are the framework's, and the demo uses them too: the runtimes
+(`autonmi.runtime`), the store (`autonmi.store`), the tool service and the MCP server processes'
+helpers (`autonmi.toolservice`), and the model servers' sampler (`autonmi.vllm`); `rascal`'s old
+modules re-export them. Under Dragon the store is
 `CampaignConfig.store_managers` RaDEX managers of `store_manager_gib` each (4 of 2 GiB by default).
 Under Dragon a campaign runs on one node, and refuses more: populations are not placed on nodes yet,
 and each one's native backend would start its workers on every node. Run the mini-app with
@@ -498,9 +501,10 @@ tagged `v0.6.0`, not on PyPI), AsyncFlow with its joinable shutdown (radical.asy
 `main`), workflow-mini-apps' `MiniApp` for runs of many engines (radical-cybertools/workflow-mini-apps#49,
 not merged yet), RHAPSODY with rhapsody#121's native backend and its telemetry, `opentelemetry-sdk`, and
 `cloudpickle` for simulations on spawned processes (`PopulationConfig.executor`).
-`requirements-framework.txt` pins the commits; the `framework` extra names the packages. The demo stays
-on `requirements-ci.txt`: Flowgentic 0.6.0 changes the fleet API `rascal` uses, so the two need
-separate environments.
+`requirements-framework.txt` pins the commits; the `framework` extra names the packages. The framework
+needs neither LangGraph nor the demo's code: the demo's LangGraph agents are the `demo` extra, and
+CI's `framework` job installs without it. The demo stays on `requirements-ci.txt` (`.[test,demo]`):
+Flowgentic 0.6.0 changes the fleet API `rascal` uses, so the two need separate environments.
 
 ### Tests
 
