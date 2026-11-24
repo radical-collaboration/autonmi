@@ -1,8 +1,8 @@
 """A toy scripted application for the recovery and placement tests (`test_recovery.py`, and
 `dragon_recovery.py` under Dragon).
 
-Each agent fans out two simulations and reports their sum. The simulation reports the process it ran
-in and the GPUs it saw. Agent `killer`'s second simulation kills its own worker with SIGKILL, as the
+Each agent fans out two simulations and reports their sum. The simulation reports the process and
+the node it ran in, and the GPUs it saw. Agent `killer`'s second simulation kills its own worker with SIGKILL, as the
 kernel's out-of-memory killer would: every time, or only the first time when `marker` names a file
 to create. Agent `failer`'s second simulation raises an error of its own.
 """
@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import os
 import signal
+import socket
 import time
 
 
@@ -22,7 +23,13 @@ def simulate(x: float, die: bool = False, marker: str = "", cuda: bool = False, 
         if marker:
             open(marker, "w").close()
         os.kill(os.getpid(), signal.SIGKILL)
-    out = {"x": x, "y": 2 * x, "pid": os.getpid(), "gpu": os.environ.get("CUDA_VISIBLE_DEVICES")}
+    out = {
+        "x": x,
+        "y": 2 * x,
+        "pid": os.getpid(),
+        "gpu": os.environ.get("CUDA_VISIBLE_DEVICES"),
+        "host": socket.gethostname(),
+    }
     if cuda:  # what CUDA itself sees: one device, the one the variable names
         import torch
 

@@ -258,6 +258,7 @@ def assemble(run_dir: str | Path) -> dict:
         per_pop.append(
             {
                 "population": name,
+                **_where(run, name),
                 "telemetry_complete": part.get("telemetry_complete"),
                 "tasks": part.get("tasks"),
                 "simulation_tasks": len(tasks["sim_ends"]),
@@ -273,6 +274,7 @@ def assemble(run_dir: str | Path) -> dict:
         per_pop.append(
             {
                 "population": name,
+                **_where(run, name),
                 "rhapsody_telemetry": False,
                 "tasks_recorded": recorded[name],
                 "simulations_counted_by_app": (rows.get("simulations") or {}).get(name),
@@ -301,6 +303,7 @@ def assemble(run_dir: str | Path) -> dict:
     summary = {
         "application": campaign["application"],
         "populations": len(per_pop),
+        "nodes": sorted({p["node"] for p in per_pop if p.get("node")}),
         "agents": rows.get("agents"),
         "agents_by_end": rows.get("ends"),
         "simulations": len(ends) + sum(recorded[n]["tasks_ok"] for n in unchecked),
@@ -319,6 +322,15 @@ def assemble(run_dir: str | Path) -> dict:
     }
     (run / "summary.json").write_text(json.dumps(summary, indent=1, default=str) + "\n")
     return summary
+
+
+def _where(run: Path, name: str) -> dict:
+    """Where population `name` ran: its process's node, and the nodes its engine's workers could use."""
+    try:
+        stats = json.loads((run / "populations" / name / "population.json").read_text())
+    except (OSError, ValueError):
+        return {}
+    return {"node": stats.get("node"), "backend_nodes": stats.get("backend_nodes")}
 
 
 def main(argv: list[str]) -> int:

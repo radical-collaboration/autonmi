@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import socket
 import time
 from collections import Counter, defaultdict
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
@@ -281,6 +282,8 @@ async def run_population(
                 "lost_tasks": sum(lost_tasks.values()),
                 "lost_tasks_by_agent": dict(sorted(lost_tasks.items())),
                 "pool_replaced": getattr(engine.executor, "replaced", None),
+                "node": socket.gethostname(),  # where the population's process ran
+                "backend_nodes": _backend_nodes(engine.backend),  # where its engine's workers may run
             }
     if engine.miniapp is not None:
         stats["telemetry"] = {"checked": True, **engine.miniapp.report.to_dict()}
@@ -438,6 +441,14 @@ def _executor(cfg: PopulationConfig):
     if not name:
         raise ValueError(f"executor {cfg.executor!r} is not 'module:function'")
     return getattr(importlib.import_module(module), name)(cfg.workers)
+
+
+def _backend_nodes(backend: Any) -> list | None:
+    """The nodes the population's backend uses, as it lists them (`topology()`), when it can."""
+    try:
+        return [t.get("id") for t in backend.topology()]
+    except Exception:  # noqa: BLE001 - a backend without nodes to list
+        return None
 
 
 def _close_queues(queues, timeout: float = 30.0) -> None:

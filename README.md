@@ -381,14 +381,37 @@ The services and the store are the framework's, and the demo uses them too: the 
 helpers (`autonmi.toolservice`), and the model servers' sampler (`autonmi.vllm`); `rascal`'s old
 modules re-export them. Under Dragon the store is
 `CampaignConfig.store_managers` RaDEX managers of `store_manager_gib` each (4 of 2 GiB by default).
-Under Dragon a campaign runs on one node, and refuses more: populations are not placed on nodes yet,
-and each one's native backend would start its workers on every node. Run the mini-app with
-`dragon -s`:
+On one node, run the mini-app with `dragon -s`:
 
 ```bash
 python -m dragon -s examples/screening/miniapp.py --runtime dragon --populations 2 --workers 52 \
     --model openai --endpoints-file FLEET/endpoints --api-key-file FLEET/api-key
 ```
+
+**Across nodes,** under one Dragon runtime that spans the job's nodes (`dragon` with the cluster's
+transport and network, as the demo's `RASCAL_DRAGON_ARGS`), the campaign uses every node:
+
+- the populations go to the nodes in contiguous blocks (`autonmi.runtime.assign_hosts`): with 6 on 3
+  nodes, 2 per node. Each one's process runs on its node, and its engine's native backend keeps its
+  `--workers` workers there (RHAPSODY's `hosts=`), so give each population its node's share of cores;
+- RaDEX's dictionary has `store_managers` managers on every node;
+- the MCP servers and the tool services run on the mini-app's node, each population's reply queue on
+  the population's node;
+- `simulation_gpus` names each node's GPUs (below).
+
+A population's task names its node in its `process_template` (a host policy, and `cwd`, so that
+RHAPSODY starts it as a process of its own rather than in the mini-app's pool), until AsyncFlow's
+placement keys can carry it. Several nodes need RHAPSODY's native backend with `hosts=` (rhapsody#169),
+unless every population is GPU-only (`workers=0`): without it each population's backend would start its
+CPU workers on every node, and the campaign refuses. On one node nothing is placed.
+
+```bash
+dragon -w slurm -t tcp --network-prefix '<regex of the nodes\' interfaces>' examples/screening/miniapp.py \
+    --runtime dragon --populations 6 --workers 12 --model openai --endpoints-file FLEET/endpoints ...
+```
+
+Every population still sends to every model server, with `1/populations` of each server's caps
+(Flowgentic's `share`): see "Model servers across nodes" below.
 
 `--model openai` calls the demo's model job (`jobs/model.sh`), once every server in its `endpoints`
 answers: one Flowgentic `HTTPTransport` per server, with the demo's settings (temperature 0, 512 tokens,
@@ -399,17 +422,19 @@ thinking off), the demo's admission caps (`--cap-tokens`, `--cap-requests`), and
 
 ### GPUs, and workers that die
 
-- **Simulations on GPUs.** `CampaignConfig.simulation_gpus` names the GPUs of the node the simulations
-  run on: None for CPUs; `"all"`, every GPU of the job, when the model servers run in a job of their own;
-  or a list, the GPUs the model servers leave when they share the job. Ids are the job's: positions in
-  its `CUDA_VISIBLE_DEVICES` (or `ROCR_VISIBLE_DEVICES`), from 0, as Dragon lists them. The campaign
-  shares them among its populations (`autonmi.pools.split_gpus`): each population gets every P-th GPU,
-  or, with more populations than GPUs, one GPU that others share. `PopulationConfig.gpu_slots` is how
-  many simulations run at once on each GPU.
+- **Simulations on GPUs.** `CampaignConfig.simulation_gpus` names the simulations' GPUs on each node:
+  None for CPUs; `"all"`, every GPU the job has on each node, when the model servers run in a job of
+  their own; a list, the same GPUs on every node, those the model servers leave when they share the job;
+  or a dict, `{node: "all" or a list}`, naming every node that runs populations. Ids are the job's on
+  that node: positions in its `CUDA_VISIBLE_DEVICES` (or `ROCR_VISIBLE_DEVICES`), from 0, as Dragon
+  lists them; those variables are per node, so GPU 0 of one node is not GPU 0 of another. The campaign
+  shares each node's GPUs among the populations on that node (`autonmi.pools.split_gpus`): each gets
+  every P-th GPU, or, with more populations than GPUs, one GPU that others share.
+  `PopulationConfig.gpu_slots` is how many simulations run at once on each GPU.
   - Locally they run on `autonmi.pools.GpuPools`: a pool of spawned processes per GPU, whose workers see
     only their GPU, and each simulation goes to the GPU with the fewest in flight.
   - Under Dragon each population's task tools are pinned to its GPU on its node (`autonmi.pools.pinned`:
-    a Dragon `Policy` with `gpu_affinity`), so RHAPSODY's native backend runs them on pool workers it
+    a Dragon `Policy` naming the host, with `gpu_affinity`), so RHAPSODY's native backend runs them on pool workers it
     starts for that GPU, which see only it. A population of scripted agents may have several: its
     runner gives each new run to the GPU with the fewest of its runs in flight. A population of
     tool-calling agents takes one, until Flowgentic can place each call. Set `workers=0` when
@@ -545,4 +570,25 @@ agents with the demo's, and `scripts/compare_e2e.py` puts the demo's and the fra
 side.
 
 Not yet ported to the screening application: notes, the reasoning knob, the nudge, long tool results.
-Not yet built: the services as AsyncFlow services, populations placed across nodes.
+Not yet built: the services as AsyncFlow services, and on every node; population failures.
+
+### Model servers across nodes
+
+Each population is one process with one Flowgentic fleet over every model server, holding
+`share = 1/populations` of each server's caps. Flowgentic gives a process `max(1, int(cap × share))`,
+so across many processes the caps stop adding up:
+
+| Populations | Cap per server | Each process gets | All processes, per server |
+|---|---|---|---|
+| 8 | 96 requests | 12 | 96, the cap |
+| 100 | 256 | 2 | 200: the servers run at 78 % of their caps |
+| 300 | 256 | 1 | 300: past the cap |
+
+Flowgentic 0.7 is to fix both: exact shares, whose integer caps add up to the server's cap, and each
+process routing to a subset of the servers, so that each server is shared by fewer processes, with
+larger shares, and a population can prefer the servers on its own node. Until then the framework could
+do part of it with today's API: give each population its own endpoints (`model.endpoints`), a subset of
+the servers dealt out so that each server has the same number of populations, and its own exact caps
+(`cap_requests`, `cap_tokens`) with `share=1.0`. That holds only when the servers split evenly among
+the populations (Flowgentic's caps are one per fleet, the same for each of its servers), and a
+population whose servers all go away cannot fall back on others. Not built.

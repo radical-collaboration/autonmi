@@ -367,3 +367,74 @@ def test_a_gpu_pin_names_the_population_s_node_and_its_gpu(dragon):
     assert (policy.host_name, policy.gpu_affinity) == ("n2", [0])
     with pytest.raises(ValueError, match="GPU 1 is not on Dragon node 'n2'"):
         on_dragon_gpu(agent, [1], "n2")
+
+
+# --- under Dragon, by hand ------------------------------------------------------------------------------
+
+DRAGON_LAUNCH = os.environ.get("AUTONMI_DRAGON_LAUNCH", "-s")  # several nodes: "-w slurm -t tcp --network-prefix RE"
+under_dragon = pytest.mark.skipif(
+    not os.environ.get("AUTONMI_DRAGON_TEST"),
+    reason="needs Dragon: set AUTONMI_DRAGON_TEST=1, and AUTONMI_DRAGON_LAUNCH to the launcher's options for "
+    "several nodes (in a job of several nodes, outside `dragon`: the test starts its own runtime)",
+)
+
+
+def _nodes_run(tmp_path, mode: str, *args: str) -> dict:
+    import json
+    import shlex
+    import subprocess
+    from pathlib import Path
+
+    here = Path(__file__).resolve().parent
+    out = tmp_path / f"{mode}.json"
+    cmd = [sys.executable, "-m", "dragon", *shlex.split(DRAGON_LAUNCH), str(here / "dragon_nodes.py"), mode, str(out)]
+    subprocess.run([*cmd, *args], check=False, timeout=1200, cwd=here)
+    assert out.exists(), "the Dragon run wrote no report"
+    report = json.loads(out.read_text())
+    assert "error" not in report, report["error"]
+    return report
+
+
+def _short(host: str | None) -> str | None:
+    return None if host is None else host.split(".")[0]
+
+
+@pytest.mark.dragon
+@under_dragon
+def test_under_dragon_each_population_s_simulations_run_on_its_node(tmp_path):
+    from recovery_toy import total
+
+    populations = int(os.environ.get("AUTONMI_DRAGON_POPULATIONS", "4"))
+    report = _nodes_run(tmp_path, "cpu", str(populations))
+    nodes = report["nodes"]
+    assert report["ok"], report["checks"]
+    pops = report["populations"]
+    assert len(pops) == populations
+    if len(nodes) > 1:
+        assert {p["host"] for p in pops} == set(nodes[: min(populations, len(nodes))])
+        for p in pops:  # every simulation on its population's node, none seeing a GPU
+            assert {_short(s["host"]) for s in p["sims"]} == {_short(p["host"])}, p
+    for p in pops:
+        assert {s["gpu"] for s in p["sims"]} <= {""}
+        assert all(t == total(int(a[1:])) for a, t in p["totals"].items())
+
+
+@pytest.mark.dragon
+@under_dragon
+@pytest.mark.skipif(
+    not os.environ.get("AUTONMI_DRAGON_NODE_GPUS"), reason="set AUTONMI_DRAGON_NODE_GPUS=1 on GPU nodes"
+)
+def test_under_dragon_each_population_s_simulations_run_on_its_node_s_gpu(tmp_path):
+    from recovery_toy import total
+
+    populations = int(os.environ.get("AUTONMI_DRAGON_POPULATIONS", "2"))
+    report = _nodes_run(tmp_path, "gpu", str(populations))
+    assert report["ok"], report["checks"]
+    for p in report["populations"]:
+        sims = p["sims"]
+        if p["host"] is not None:
+            assert {_short(s["host"]) for s in sims} == {_short(p["host"])}, p
+        assert {s["gpu"] for s in sims} <= {str(g) for g in p["gpus"]} and None not in {s["gpu"] for s in sims}
+        if sims and sims[0].get("devices") is not None:  # through PyTorch: one device each
+            assert {s["devices"] for s in sims} == {1}
+        assert all(t == total(int(a[1:])) for a, t in p["totals"].items())
