@@ -39,9 +39,11 @@ validation:
   unrecognized_links: warn
   anchors: warn
 
-# Runnable examples, included in pages; not pages themselves.
+# Runnable examples, included in pages; the build's own files. Not pages, and not published.
 exclude_docs: |
   examples/
+  generate_api_reference.py
+  requirements.txt
 
 theme:
   name: material
