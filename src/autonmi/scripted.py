@@ -181,8 +181,9 @@ class ScriptRunner:
             not inspect.isroutine(step) and inspect.iscoroutinefunction(type(step).__call__)
         )
         self.model_calls = self.simulations = self.lookups = self.suspensions = 0
-        # tasks whose worker died; of those, run again; and those out of runs, left to fail
-        self.lost = self.rerun = self.lost_for_good = 0
+        # tasks whose worker died; of those, run again; and those out of runs, left to fail (`capped`:
+        # of those, the ones max_retries stopped)
+        self.lost = self.rerun = self.lost_for_good = self.capped = 0
 
     def key(self, agent_id: str) -> str:
         return f"{self.key_prefix}{agent_id}"
@@ -199,12 +200,14 @@ class ScriptRunner:
         tool = self.agent.simulate
         calls = [tuple(c) for c in saved["calls"]]
         runs = dict(saved.get("runs") or {})
+        decided = dict(saved.get("decided") or {})
+        # the tasks it waited on, by their keys: they have ended, and the runtime gives them back
         jobs = [self.runtime.submit(tool, agent.id, c, args, scope=s) for c, args, s in calls]
-        if self._run_lost_again(agent.id, calls, jobs, runs):
-            self.store.put(self.key(agent.id), {**saved, "calls": calls, "runs": runs})
+        if self._run_lost_again(agent.id, calls, jobs, runs, decided):
+            self.store.put(self.key(agent.id), {**saved, "calls": calls, "runs": runs, "decided": decided})
             self.suspensions += 1
             return Suspended(tuple((c, self.runtime.key(agent.id, c, s)) for c, _, s in calls))
-        values = [self._value(job, c, runs) for job, (c, _, _) in zip(jobs, calls, strict=True)]
+        values = self._values(jobs, calls, runs, decided)
         event = values if saved["many"] else values[0]
         return await self._run(agent.id, saved["state"], event, saved["count"])
 
@@ -217,7 +220,7 @@ class ScriptRunner:
             "lost": self.lost,
             "rerun": self.rerun,
             "lost_for_good": self.lost_for_good,
-            "max_retries_spent": self.max_retries is not None and self.rerun >= self.max_retries,
+            "max_retries_spent": self.capped > 0,  # max_retries left a lost task to fail
         }
 
     def _submit(self, agent_id: str, call_id: str, args: dict, scope: str):
@@ -235,20 +238,28 @@ class ScriptRunner:
         job.add_done_callback(ended)
         return job
 
-    def _run_lost_again(self, agent_id: str, calls: list, jobs: list, runs: dict) -> bool:
+    def _run_lost_again(self, agent_id: str, calls: list, jobs: list, runs: dict, decided: dict) -> bool:
         """Submit again each ended task whose worker died, while its call has runs left: under a new
-        scope (`<scope>~r<n>`), so a new task, with the same call id and arguments. `calls`, `jobs`
-        and `runs` (runs so far, by call) change in place. Whether any was submitted again."""
+        scope (`<scope>~r<n>`), so a new task, with the same call id and arguments. `calls`, `jobs`,
+        `runs` (runs so far, by call) and `decided` (each run left to fail, and why: "retries" or
+        "max_retries") change in place, and a run decided is never counted again. Whether any was
+        submitted again."""
         again = False
         for i, job in enumerate(jobs):
-            if not job.done() or job.cancelled() or not lost(job.exception()):
-                continue
             call_id, args, scope = calls[i]
+            if f"{scope}/{call_id}" in decided or not job.done() or job.cancelled() or not lost(job.exception()):
+                continue
             base = scope.split("~", 1)[0]
             done = runs.get(f"{base}/{call_id}", 1)
             self.lost += 1
-            if done > self.retries or (self.max_retries is not None and self.rerun >= self.max_retries):
+            if done > self.retries:
+                decided[f"{scope}/{call_id}"] = "retries"
                 self.lost_for_good += 1
+                continue
+            if self.max_retries is not None and self.rerun >= self.max_retries:
+                decided[f"{scope}/{call_id}"] = "max_retries"
+                self.lost_for_good += 1
+                self.capped += 1
                 continue
             runs[f"{base}/{call_id}"] = done + 1
             calls[i] = (call_id, args, f"{base}~r{done}")
@@ -257,10 +268,17 @@ class ScriptRunner:
             again = True
         return again
 
-    def _value(self, job, call_id: str, runs: dict | None = None) -> Any:
+    def _values(self, jobs: list, calls: list, runs: dict, decided: dict) -> list:
+        """The values of a step's calls, each with how many runs it had and why its last was left."""
+        out = []
+        for job, (call_id, _, scope) in zip(jobs, calls, strict=True):
+            n = runs.get(f"{scope.split('~', 1)[0]}/{call_id}", 1)
+            out.append(self._value(job, call_id, n, decided.get(f"{scope}/{call_id}")))
+        return out
+
+    def _value(self, job, call_id: str, runs: int = 1, why: str | None = None) -> Any:
         """The task's value for the step; or, if it gave none, `TaskFailed` (`task_errors="value"`) or
-        `SimulationFailed`. `runs`: the runs of each call so far, for the error of one whose worker
-        died every time."""
+        `SimulationFailed`. `runs`: the call's runs; `why`: why its last, lost, was not run again."""
         from flowgentic.tools import TaskCancelled
 
         as_value = self.agent.task_errors == "value"
@@ -271,11 +289,12 @@ class ScriptRunner:
         exc = job.exception()
         if exc is not None:  # a new error: the job keeps its own, which must not gain this runner's frames
             error = f"{type(exc).__name__}: {exc}"
-            n = max((v for k, v in (runs or {}).items() if k.endswith(f"/{call_id}")), default=1)
-            if n > 1 and lost(exc):
-                error = f"its worker died in each of its {n} runs; the last: {error}"
-            elif lost(exc) and self.retries and self.max_retries is not None and self.rerun >= self.max_retries:
-                error = f"its worker died, and the population has run max_retries={self.max_retries} again: {error}"
+            if lost(exc):
+                died = "its worker died" if runs == 1 else f"its worker died in each of its {runs} runs"
+                if why == "max_retries":
+                    error = f"{died}, and the population has run max_retries={self.max_retries} again: {error}"
+                elif runs > 1:
+                    error = f"{died}; the last: {error}"
             if as_value:
                 return TaskFailed(call_id, error[:2000], cancelled=isinstance(exc, TaskCancelled))
             raise SimulationFailed(f"the simulation's task failed: {error}") from exc
@@ -356,9 +375,10 @@ class ScriptRunner:
             self.suspensions += 1
             return Suspended(tuple((c, self.runtime.key(agent_id, c, s)) for c, _, s in calls))
         runs: dict = {}
+        decided: dict = {}
         with activity(AgentState.TOOL_WAIT):
             await wait(tuple(jobs))
-            while self._run_lost_again(agent_id, calls, jobs, runs):
+            while self._run_lost_again(agent_id, calls, jobs, runs, decided):
                 await wait(tuple(jobs))
-        values = [self._value(job, c, runs) for job, (c, _, _) in zip(jobs, calls, strict=True)]
+        values = self._values(jobs, calls, runs, decided)
         return values if many else values[0]

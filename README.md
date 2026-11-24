@@ -423,7 +423,7 @@ thinking off), the demo's admission caps (`--cap-tokens`, `--cap-requests`), and
   tells such a failure from a simulation's own).
   - Under Dragon, RHAPSODY's native backend fails only the dead worker's task, and replaces the worker.
   - Locally, a process pool breaks as a whole: every task in it then, running or queued, fails, so one
-    death can fail many agents. A plain `ProcessPoolExecutor` then fails every later task too. The
+    death can lose many agents' tasks. A plain `ProcessPoolExecutor` then fails every later task too. The
     framework's pools replace themselves at the next task: `autonmi.pools.GpuPools` (one pool per GPU,
     so a death costs only its GPU's tasks), and `PopulationConfig.executor="autonmi.pools:spawn_pool"`
     for simulations on CPUs (`pool_replaced` counts the replacements).
@@ -431,9 +431,12 @@ thinking off), the demo's admission caps (`--cap-tokens`, `--cap-requests`), and
     `PopulationConfig.retries` times (2 by default), and the agent waits for that run; after the last, it
     fails with "its worker died in each of its runs". `PopulationConfig.max_retries` caps the runs again
     of the whole population (none by default). Its own errors are not run again. Every simulation
-    must be safe to run again for the same call. The runner's stats count the lost tasks (`lost`), the
-    runs again (`rerun`) and those out of runs (`lost_for_good`); the rows' `tasks_failed` counts the lost
-    runs. A tool-calling agent's model reads the failure instead, and may call again.
+    must be safe to run again for the same call. Locally one death fails every task in its pool, so
+    the other agents' tasks lost with it run again too, and count toward their calls' `retries` and the
+    population's `max_retries`. The runner's stats count the lost tasks (`lost`, each once), the runs
+    again (`rerun`), those out of runs (`lost_for_good`), and whether `max_retries` left one to fail
+    (`max_retries_spent`); the rows' `tasks_failed` counts the lost runs. A tool-calling agent's model
+    reads the failure instead, and may call again: `retries` and `max_retries` are for scripted agents.
 
 ### One node, for now
 

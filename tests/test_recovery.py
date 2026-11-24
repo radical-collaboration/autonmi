@@ -187,7 +187,7 @@ def test_locally_a_dead_worker_fails_every_task_in_its_pool(tmp_path):
 
     from autonmi.pools import lost
 
-    result = _population(tmp_path, Toy(12, killer=2), workers=2, executor="autonmi.pools:spawn_pool")
+    result = _population(tmp_path, Toy(12, killer=2), workers=2, executor="autonmi.pools:spawn_pool", retries=0)
     rows = {r["agent_id"]: r for r in result.rows}
     failed = sorted(a for a, r in rows.items() if r["status"] == "failed")
     assert "a2" in failed and len(failed) > 1, failed  # more than the killer: its pool's other tasks
@@ -253,6 +253,58 @@ def test_a_lost_simulation_runs_again_and_its_agent_finishes(tmp_path, suspend):
     assert rows["a2"]["suspensions"] == (2 if suspend else 0)
 
 
+def test_with_many_agents_live_every_lost_simulation_runs_again(tmp_path):
+    """One death fails every task in its pool, the others' too: each runs again, and every agent
+    finishes with the result of a run where nothing died."""
+    from recovery_toy import Toy, total
+
+    toy = Toy(12, killer=2, marker=str(tmp_path / "died-once"))
+    result = _population(tmp_path, toy, workers=2, executor="autonmi.pools:spawn_pool")
+    rows = {r["agent_id"]: r for r in result.rows}
+    for i in range(12):
+        assert rows[f"a{i}"]["status"] == "done" and rows[f"a{i}"]["result"]["total"] == total(i), rows[f"a{i}"]
+    runner, stats = result.stats["runner"], result.stats
+    assert runner["lost"] == stats["lost_tasks"] == runner["rerun"] >= 1 and runner["lost_for_good"] == 0, stats
+
+
+def test_on_gpu_pools_with_many_agents_live_every_lost_simulation_runs_again(tmp_path, monkeypatch):
+    """The same on a GPU's pool of two workers, where a death used to hang the population."""
+    from recovery_toy import Toy, total
+
+    _no_gpu_variables(monkeypatch)
+    toy = Toy(40, killer=0, marker=str(tmp_path / "died-once"))
+    result = _population(tmp_path, toy, gpus=[0], gpu_slots=2)
+    rows = {r["agent_id"]: r for r in result.rows}
+    for i in range(40):
+        assert rows[f"a{i}"]["status"] == "done" and rows[f"a{i}"]["result"]["total"] == total(i), rows[f"a{i}"]
+    runner, stats = result.stats["runner"], result.stats
+    assert runner["lost"] == stats["lost_tasks"] == runner["rerun"] >= 1, stats
+
+
+@pytest.mark.parametrize("suspend", [True, False])
+@pytest.mark.parametrize("max_retries", [None, 1])
+def test_each_lost_task_is_counted_once(tmp_path, suspend, max_retries):
+    """A task left to fail is counted once, however many rounds its fan-out's other calls run again."""
+    from recovery_toy import Toy
+
+    toy = Toy(3, killer=1, suspend=suspend)  # a1's second simulation kills its worker every time
+    result = _population(
+        tmp_path, toy, workers=2, max_live=1, executor="autonmi.pools:spawn_pool", max_retries=max_retries
+    )
+    runner, stats = result.stats["runner"], result.stats
+    assert runner["lost"] == stats["lost_tasks"], stats
+    assert runner["lost"] == runner["rerun"] + runner["lost_for_good"], runner
+    assert 1 <= runner["lost_for_good"] <= 2, runner  # a1's two calls at most
+
+
+def test_max_retries_is_spent_only_when_it_stops_a_run_again(tmp_path):
+    from recovery_toy import Toy
+
+    settings = {"workers": 2, "max_live": 1, "executor": "autonmi.pools:spawn_pool"}
+    result = _population(tmp_path, Toy(3), max_retries=0, **settings)
+    assert result.stats["runner"]["lost"] == 0 and not result.stats["runner"]["max_retries_spent"], result.stats
+
+
 def test_a_simulation_whose_worker_always_dies_fails_its_agent_after_retries_plus_one_runs(tmp_path):
     from recovery_toy import Toy
 
@@ -287,6 +339,7 @@ def test_max_retries_caps_the_runs_again_of_the_whole_population(tmp_path):
     result = _population(tmp_path / "one", Toy(3, killer=1), max_retries=1, **settings)  # always dies
     rows = {r["agent_id"]: r for r in result.rows}
     assert [rows[f"a{i}"]["status"] for i in range(3)] == ["done", "failed", "done"]
+    assert "max_retries=1" in rows["a1"]["error"], rows["a1"]  # the cap stopped it, not its own retries
     assert result.stats["runner"]["rerun"] == 1 and result.stats["runner"]["max_retries_spent"]
 
 

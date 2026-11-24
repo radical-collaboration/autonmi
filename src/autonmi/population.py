@@ -75,10 +75,12 @@ class PopulationConfig:
     # simulations at once on each of the population's GPUs
     gpu_slots: int = 1
     # a scripted agent's simulation whose worker died runs again, with the same call, at most so
-    # many times (every simulation must be safe to run again); its own errors are not retried
+    # many times (every simulation must be safe to run again); its own errors are not retried. Locally
+    # a death fails every task in its pool, and each of those runs again too. Scripted agents only: a
+    # tool-calling agent's model reads the failure, and may call again
     retries: int = 2
     # the runs again of the whole population, at most; past it a lost simulation fails its agent. None:
-    # no cap
+    # no cap. Scripted agents only
     max_retries: int | None = None
     # RHAPSODY's telemetry for the population's engine, its checkpoint, and its part of the run's
     # MiniApp; False: none of them, and the run's checks leave the population's checkpoint out
@@ -234,6 +236,13 @@ async def run_population(
                     variants=variants,
                 )
             else:
+                if cfg.max_retries is not None:
+                    log.warning(
+                        "population p%03d: max_retries=%s is for scripted agents; a tool-calling agent's "
+                        "model reads a lost simulation's failure, and may call again",
+                        index,
+                        cfg.max_retries,
+                    )
                 runner = LoopRunner(
                     fleet,
                     agent.tools,
