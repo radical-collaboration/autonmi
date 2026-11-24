@@ -2,7 +2,7 @@
 
 The same decisions as `rascal.workflow.stub.WorkflowStub.next_call`, read from Flowgentic's loop's
 messages (dicts, tool results named through their call's id), so a run without GPUs keeps the
-workflow's shape and its per-agent results equal `rascal`'s. Usage is counted as characters / 4, as
+workflow's shape and its per-agent results equal the demo's. Usage is counted as characters / 4, as
 there. Not yet ported: notes (`plan_calls`), thinking (`think_budget`) and the prefix cache.
 """
 

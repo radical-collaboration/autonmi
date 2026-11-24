@@ -64,22 +64,28 @@ def static(a: argparse.Namespace) -> int:
         findings.append({"name": name, "ok": bool(ok), "detail": detail, "clause": clause, "fix": fix})
         return bool(ok)
 
-    def write() -> int:
+    try:
+        _static(a, out, found, ids)
+    except Exception as exc:  # noqa: BLE001 - a failure the checks did not foresee: reported, not lost
+        found("the static checks run to their end", False, _error(exc), "", "either")
+    finally:
         (out / "static.json").write_text(json.dumps({"findings": findings, "ids": ids}, indent=1) + "\n")
-        return 0
+    return 0
 
+
+def _static(a: argparse.Namespace, out: Path, found, ids: list[str]) -> None:
     try:
         factory = load(a.definition)
     except Exception as exc:  # noqa: BLE001 - reported
         found("the factory imports by its name", False, _error(exc), "A1")
-        return write()
+        return
     found("the factory imports by its name", True, a.definition, "A1")
     try:
         (out / "factory").mkdir(exist_ok=True)
         definition = factory(a.agents, out / "factory")
     except Exception as exc:  # noqa: BLE001
         found("the factory makes a definition", False, _error(exc), "A1")
-        return write()
+        return
     missing = [m for m in ("name", "knobs", "agents", "build", "rows", "verify", "stub") if not hasattr(definition, m)]
     found(
         "the definition has every member the kit needs",
@@ -88,16 +94,16 @@ def static(a: argparse.Namespace) -> int:
         "F5.0",
     )
     if missing:
-        return write()
+        return
 
     try:
         first = list(definition.agents())
         second = list(definition.agents())
-        ids = [s.id for s in first]
+        ids[:] = [s.id for s in first]
         again = [s.id for s in second]
     except Exception as exc:  # noqa: BLE001
         found("agents() gives the same unique ids every time", False, _error(exc), "A2")
-        return write()
+        return
     dupes = sorted({i for i in ids if ids.count(i) > 1})
     problems = []
     if ids != again:
@@ -152,14 +158,13 @@ def static(a: argparse.Namespace) -> int:
         )
     except Exception as exc:  # noqa: BLE001
         found("stub(replica) is a Flowgentic transport", False, _error(exc), "A6")
-    return write()
 
 
 def _built(definition, ids: list[str], out: Path, found):
     """`build` on a scratch population of the first agents; the agent it returns, or None."""
     from autonmi.agent import PopulationContext, ToolAgent
     from autonmi.scripted import ScriptedAgent
-    from rascal.store import forget_store, open_store
+    from autonmi.store import forget_store, open_store
 
     spec = f"memory:conformance-static-{time.time_ns()}"
     pop = PopulationContext(
@@ -192,7 +197,8 @@ def _task_tools(agent, found) -> None:
     """Every task tool's function lives at a module's top level, so that a worker imports it."""
     from flowgentic.tools import TaskTool
 
-    tools = [agent.simulate] if hasattr(agent, "simulate") else [t for t in agent.tools if isinstance(t, TaskTool)]
+    tools = [agent.simulate] if hasattr(agent, "simulate") else agent.tools
+    tools = [t for t in tools if isinstance(t, TaskTool)]  # a scripted agent may run no simulation (None)
     bad = []
     for t in tools:
         fn = t.fn

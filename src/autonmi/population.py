@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import logging
 import socket
 import time
 from collections import Counter, defaultdict
@@ -41,6 +42,8 @@ from autonmi.agent import AgentDefinition, AgentSpec, PopulationContext
 from autonmi.models import model_recovery, model_transports
 from autonmi.scripted import ScriptedAgent, ScriptRunner
 from autonmi.telemetry import Telemetry
+
+log = logging.getLogger(__name__)
 
 
 @dataclass
@@ -79,10 +82,12 @@ class PopulationConfig:
     # hosts=), and its GPUs are that node's. None: one node, where nothing is placed
     host: str | None = None
     # a scripted agent's simulation whose worker died runs again, with the same call, at most so
-    # many times (every simulation must be safe to run again); its own errors are not retried
+    # many times (every simulation must be safe to run again); its own errors are not retried. Locally
+    # a death fails every task in its pool, and each of those runs again too. Scripted agents only: a
+    # tool-calling agent's model reads the failure, and may call again
     retries: int = 2
     # the runs again of the whole population, at most; past it a lost simulation fails its agent. None:
-    # no cap
+    # no cap. Scripted agents only
     max_retries: int | None = None
     # RHAPSODY's telemetry for the population's engine, its checkpoint, and its part of the run's
     # MiniApp; False: none of them, and the run's checks leave the population's checkpoint out
@@ -103,6 +108,10 @@ class PopulationConfig:
     # configure OpenTelemetry in this process with these settings, into <run>/otel/p<index>/ (a
     # population in a process of its own; locally the campaign configures it once, in its process)
     otel: Telemetry | None = None
+
+    def __post_init__(self) -> None:
+        if self.gpu_slots < 1:
+            raise ValueError(f"gpu_slots is {self.gpu_slots}: at least one simulation at a time on each GPU")
 
 
 # the task counts every row carries, from the tool runtime's records: field, the record's outcome
@@ -140,9 +149,9 @@ async def run_population(
     `MiniApp` of its own that reports into the run's, as workflow-mini-apps' runs of many engines
     do; without it, the population verifies its checkpoint alone.
 
-    Whatever fails, the population shuts down what it started, in order: the engine (with its
-    telemetry and its `MiniApp`), the fleet's transports, the OpenTelemetry export, the tool-service
-    client, and last the Dragon queues it was handed, so that its process can exit.
+    Whatever fails, the population shuts down what it started, in order: the fleet's transports, the
+    engine (with its telemetry and its `MiniApp`), the OpenTelemetry export, the tool-service client,
+    and last the Dragon queues it was handed, so that its process can exit.
     """
     run_dir = Path(run_dir)
     pdir = run_dir / "populations" / f"p{index:03d}"
@@ -181,6 +190,14 @@ async def run_population(
                 agent, variants = pools.on_dragon_gpus(agent, cfg.gpus, cfg.host)
             elif not cfg.gpus and (cfg.backend == "dragon" or isinstance(engine.executor, ProcessPoolExecutor)):
                 agent = pools.without_gpus(agent)  # CPU simulations in processes of their own see no GPU
+                if not isinstance(engine.executor, pools.SpawnPool | type(None)):
+                    log.warning(
+                        "population p%03d: the simulations on %s see no GPU (the GPU variables are emptied in "
+                        "its workers); to run them on GPUs, give the population gpus (or the campaign "
+                        "simulation_gpus)",
+                        index,
+                        type(engine.executor).__name__,
+                    )
             runtime = ToolRuntime(service=service, engine=engine.flow, telemetry=engine.telemetry, order=agent.order)
             tasks: dict[str, Counter] = defaultdict(Counter)  # agent -> its tasks, by how each ended
             runtime.add_listener(lambda record: tasks[record.info.agent_id].update((record.outcome,)))
@@ -232,6 +249,13 @@ async def run_population(
                     variants=variants,
                 )
             else:
+                if cfg.max_retries is not None:
+                    log.warning(
+                        "population p%03d: max_retries=%s is for scripted agents; a tool-calling agent's "
+                        "model reads a lost simulation's failure, and may call again",
+                        index,
+                        cfg.max_retries,
+                    )
                 runner = LoopRunner(
                     fleet,
                     agent.tools,
@@ -301,7 +325,8 @@ async def run_population(
     app.mkdir(parents=True, exist_ok=True)
     (app / f"agents-p{index:03d}.jsonl").write_text("".join(json.dumps(r, default=str) + "\n" for r in rows))
     (pdir / "population.json").write_text(json.dumps(stats, indent=1, default=str) + "\n")
-    _stacks_if_stuck(pdir / "stacks.txt")
+    if cfg.backend == "dragon":  # a process of its own; locally the mini-app's process has one timer
+        _stacks_if_stuck(pdir / "stacks.txt")
     return PopulationResult(index, len(specs), rows, stats, stats["telemetry"])
 
 
@@ -375,7 +400,7 @@ def native_backend_kwargs(cfg: PopulationConfig) -> dict:
     `hosts=` keeps the backend's workers, its unplaced tasks and its process slots on the node;
     without it, each population's backend would start `workers` workers on every node of the
     runtime. A GPU-only population (`workers=0`) starts no CPU workers, so it does without."""
-    kwargs: dict = {"workers_per_node": cfg.workers, "gpu_workers_per_set": max(1, cfg.gpu_slots)}
+    kwargs: dict = {"workers_per_node": cfg.workers, "gpu_workers_per_set": cfg.gpu_slots}
     if cfg.host is None:
         return kwargs
     here = pools.dragon_host()
@@ -423,7 +448,11 @@ async def _close_transports(replicas: list, recovery: Any) -> None:
 class _Nudged:
     """A loop runner whose agents are nudged once: when an agent ends, `nudge(agent id)` may give a
     message, and the agent goes on with its conversation and that message. Everything else is the
-    runner's."""
+    runner's.
+
+    The agent goes on where it ended, as the runner resumes a suspended agent: from its state in the
+    store (its messages and its model calls so far), so that its model-call limit counts over its
+    whole run, and its later tool calls are keyed after its earlier ones, never as one of them."""
 
     def __init__(self, runner, nudge) -> None:
         self._runner = runner
@@ -446,8 +475,12 @@ class _Nudged:
         if not text:
             return step
         self._nudged.add(agent.id)
-        messages = [*step.output.messages, {"role": "user", "content": text}]
-        return await self.start(Agent(agent.id, messages, agent.config))
+        out = step.output
+        messages = [*out.messages, {"role": "user", "content": text}]
+        # the state LoopRunner saves when an agent suspends; resume() reads it, goes on from its
+        # model-call count with the runner's token, and deletes it when the agent ends
+        self._runner.store.put(self._runner.key(agent.id), {"messages": messages, "model_calls": out.model_calls})
+        return await self.resume(agent, {})
 
 
 def _executor(cfg: PopulationConfig):

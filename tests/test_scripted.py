@@ -239,9 +239,11 @@ def test_simulations_on_an_executor_of_spawned_processes(tmp_path):
 
 
 def test_a_call_id_used_again_fails_the_agent(tmp_path):
-    """The tool runtime would hand back the earlier task's value for it: the runner refuses it."""
+    """The tool runtime would hand back the earlier task's value for it: the runner refuses it, before
+    any task of the fan-out is submitted."""
     result = _run(tmp_path, asks=True, suspend=False, toy=Toy(4, True, False, ids=lambda i, j: "same"))
     assert all(r["status"] == "failed" and "used call_id 'same' again" in r["error"] for r in result.rows)
+    assert result.stats["tasks"]["submitted"] == 0
 
 
 def test_a_failed_simulation_fails_its_agent_with_its_own_error(tmp_path):
@@ -344,6 +346,32 @@ def test_a_campaign_past_its_time_is_cancelled(tmp_path):
     failure = json.loads((tmp_path / "run" / "app" / "failure.json").read_text())
     assert failure["timed_out"] == ["p000", "p001"] and not failure["failed"]
     assert (tmp_path / "run" / "campaign-stacks.txt").stat().st_size > 0
+
+
+@pytest.mark.parametrize("why", ["fails", "times out"])
+def test_cancelled_populations_end_before_the_services_stop(tmp_path, monkeypatch, why):
+    """AsyncFlow's future for a cancelled block is done at once; the campaign waits for the block's
+    own run to unwind, so no population still uses the services when they stop."""
+    from autonmi import population
+    from autonmi.campaign import Campaign
+
+    events = []
+    stop, stop_services = population._Engine.stop, Campaign.stop_services
+
+    async def engine_stopped(self):
+        await stop(self)
+        events.append("population")
+
+    async def services_stopped(self):
+        events.append("services")
+        await stop_services(self)
+
+    monkeypatch.setattr(population._Engine, "stop", engine_stopped)
+    monkeypatch.setattr(Campaign, "stop_services", services_stopped)
+    toy = Toy(4, True, False, hang_s=60, fail_in=1 if why == "fails" else None)
+    with pytest.raises(RuntimeError if why == "fails" else TimeoutError):
+        _campaign(tmp_path, toy, timeout_s=None if why == "fails" else 1)
+    assert events == ["population", "population", "services"]
 
 
 def test_an_agent_done_without_its_result_fails_the_run(tmp_path):

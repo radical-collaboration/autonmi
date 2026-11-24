@@ -445,22 +445,28 @@ thinking off), the demo's admission caps (`--cap-tokens`, `--cap-requests`), and
   - Simulations on CPUs see no GPU when they run in processes of their own (under Dragon, and on a
     process pool): each task empties the GPU variables in its worker first (`autonmi.pools.without_gpus`),
     as Dragon gives its CPU workers every GPU of the job. On a thread pool they run in the agents'
-    process, which the framework leaves as it is.
+    process, which the framework leaves as it is. An application's own process pool
+    (`PopulationConfig.executor`) is treated the same, with a warning, since its simulations saw the
+    job's GPUs before: give the population `gpus` to run them on GPUs.
 - **A worker that dies** (killed for memory, a crash in native code) fails the simulations it was
   running, and the population counts them (`lost_tasks` in `population.json`; `autonmi.pools.lost`
   tells such a failure from a simulation's own).
   - Under Dragon, RHAPSODY's native backend fails only the dead worker's task, and replaces the worker.
-  - Locally, a plain `ProcessPoolExecutor` breaks for good: every task in flight fails, and so does every
-    later one. The framework's pools replace themselves: `autonmi.pools.GpuPools`, and
-    `PopulationConfig.executor="autonmi.pools:spawn_pool"` for simulations on CPUs (`pool_replaced` counts
-    the replacements).
+  - Locally, a process pool breaks as a whole: every task in it then, running or queued, fails, so one
+    death can lose many agents' tasks. A plain `ProcessPoolExecutor` then fails every later task too. The
+    framework's pools replace themselves at the next task: `autonmi.pools.GpuPools` (one pool per GPU,
+    so a death costs only its GPU's tasks), and `PopulationConfig.executor="autonmi.pools:spawn_pool"`
+    for simulations on CPUs (`pool_replaced` counts the replacements).
   - A scripted agent's simulation whose worker died runs again, with the same call and arguments, up to
     `PopulationConfig.retries` times (2 by default), and the agent waits for that run; after the last, it
     fails with "its worker died in each of its runs". `PopulationConfig.max_retries` caps the runs again
     of the whole population (none by default). Its own errors are not run again. Every simulation
-    must be safe to run again for the same call. The runner's stats count the lost tasks (`lost`), the
-    runs again (`rerun`) and those out of runs (`lost_for_good`); the rows' `tasks_failed` counts the lost
-    runs. A tool-calling agent's model reads the failure instead, and may call again.
+    must be safe to run again for the same call. Locally one death fails every task in its pool, so
+    the other agents' tasks lost with it run again too, and count toward their calls' `retries` and the
+    population's `max_retries`. The runner's stats count the lost tasks (`lost`, each once), the runs
+    again (`rerun`), those out of runs (`lost_for_good`), and whether `max_retries` left one to fail
+    (`max_retries_spent`); the rows' `tasks_failed` counts the lost runs. A tool-calling agent's model
+    reads the failure instead, and may call again: `retries` and `max_retries` are for scripted agents.
 
 ### GPUs on one node and across nodes
 
@@ -486,13 +492,14 @@ Across nodes this is tested on CPUs (see "Across nodes" above). GPUs on two node
 | `telemetry_complete`, for Flowgentic's export | also Flowgentic's own check (`Export.check`): every process's metrics, no file cut short, and each fleet's `chat` spans against its calls (with sampled spans, never more spans than calls) |
 | `simulation_tasks_match_the_application` | per population, the tasks its engine completed and failed (it runs only its agents' task tools) against those recorded for its agents; and the application's own `simulations`, where it gives them, agent by agent |
 | `fleet_calls_match_the_rows` | the fleets' successful calls in Flowgentic's metrics and the model calls in the agents' rows: a call sent again after an outage counts once |
-| `tokens_match_the_servers` | with `--model openai`: the prompt and generated tokens and the successful calls the fleets counted, against the servers' own counters (`Export.check_servers`) |
+| `tokens_match_the_servers` | with `--model openai`: the prompt and generated tokens and the successful calls the fleets counted, against the servers' own counters (`Export.check_servers`); not compared when a server restarted or the model job moved in the run, whose counters then miss part of it |
 | `every_agent_has_a_row`, `every_done_agent_has_its_result` | every agent has a row; no agent ended `done` without its result (`finished`), the failed, cancelled and interrupted ones named in the detail |
 | the application's | for the screening benchmark: every agent verifies, the model calls are as scripted, the tensors go to the store and back |
 
 The rows' verifier also counts the agents by how they ended (finished, done without a result, failed,
-cancelled) into the run's report and `summary.json`; whether that fails the run is the application's
-checks' call.
+cancelled) into the run's report and `summary.json`. Of these, only an agent done without its result
+fails the run (`every_done_agent_has_its_result`); whether failed or cancelled agents do is the
+application's checks' call.
 
 ### Checking an application: the conformance kit
 
@@ -526,15 +533,20 @@ Each run's directory is then checked: one row per agent with `agent_id` and `fin
 AUTONMI adds set by the application; under the stub, every agent ends `done` and `finished`;
 `simulations` equal to the agent's completed tasks; each population's engine ran exactly its agents'
 tasks, and the rows' task counts equal the kit's own records; two completed tasks run again with the
-same arguments (a task must be safe to run again); Flowgentic's export complete (`flowgentic.telemetry`), its successful calls equal to the rows';
+same arguments (a task must be safe to run again; skipped when no task completed); Flowgentic's
+export complete (`flowgentic.telemetry`), its successful calls equal to the rows';
 no agent in flight at the end; the run's `MiniApp` report complete, with a part per population, and
 workflow-mini-apps' offline verifier agreeing; the report counting the agents by how they ended; the
 application's checks and AUTONMI's; after
 suspensions, nothing left in the store; and each agent's end and result (with the `stable` fields) the
 same in every run. A failure says what was found, which clause of the contract it checks, and who
-fixes it: the application, the framework, or either.
+fixes it: the application, the framework, or either (a missing row or an unfinished agent is
+"either" when the run itself failed). A step that outlasts its time is stopped with every process it
+started, and its output is kept in the run's `kit-output.txt`.
 
-It does not check real models, scale, resuming in another process, a worker that dies, or many nodes.
+It does not check real models, scale, resuming in another process, a worker that dies, or many nodes;
+nor the rows of agents that fail or are cancelled (one row each, `simulations` counting the tasks
+that completed), since under the stub every agent ends done.
 `autonmi.conformance.toy` is a scripted application that conforms; `autonmi.apps.screening.conformance`
 is screening's factory.
 
@@ -548,7 +560,7 @@ not merged yet), RHAPSODY's native Dragon backend (rhapsody#121, merged on `main
 `requirements-framework.txt` pins the commits; the `framework` extra names the packages. The framework
 needs neither LangGraph nor the demo's code: the demo's LangGraph agents are the `demo` extra, and
 CI's `framework` job installs without it. The demo stays on `requirements-ci.txt` (`.[test,demo]`):
-Flowgentic 0.6.0 changes the fleet API `rascal` uses, so the two need separate environments.
+Flowgentic 0.6.0 changes the fleet API the demo uses, so the two need separate environments.
 
 ### Tests
 
@@ -573,7 +585,7 @@ AUTONMI_DRAGON_TEST=1 python -m pytest -m dragon tests/test_autonmi.py tests/tes
 ```
 
 `AUTONMI_STACKS=<s>` writes every thread's stack every s seconds: in the mini-app's process
-(`RUN/launcher-stacks.txt`), and in a population's process once it has returned
+(`RUN/launcher-stacks.txt`), and under Dragon in a population's process once it has returned
 (`RUN/populations/p<index>/stacks.txt`), where it should exit at once. It found a population's process
 stuck at exit releasing a Dragon queue; populations now close their queues before they return,
 whatever fails before, and RHAPSODY's native backend reports a function task on its result

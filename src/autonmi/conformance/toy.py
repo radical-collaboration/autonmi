@@ -12,7 +12,8 @@ What makes it conform, clause by clause:
 - the state is a plain dict, and only `step`'s return changes it (A4);
 - the stub answers from the agent's id alone (A6);
 - `rows` gives one row per agent of the population, finished or not, with `agent_id`, `finished`
-  and `simulations` (the agent's tasks that completed), and no field AUTONMI adds (A7, R1-R3);
+  and `simulations` (the agent's tasks that completed, counted as each one ends, so that an agent
+  that fails has its count too), and no field AUTONMI adds (A7, R1-R3);
 - `verify` checks every agent's sum (A8).
 """
 
@@ -20,6 +21,7 @@ from __future__ import annotations
 
 import os
 import time
+from collections import Counter
 from pathlib import Path
 
 from pydantic import BaseModel
@@ -81,6 +83,12 @@ class Toy:
         from autonmi.scripted import Done, Report, ScriptedAgent, Simulate, SimulateAll
 
         results = pop.state.setdefault("results", {})
+        completed = pop.state.setdefault("completed", Counter())  # the agents' tasks that completed
+
+        def on_task(record) -> None:
+            if record.ok:
+                completed[record.info.agent_id] += 1
+
         tool = task_tool(
             double, name="double", args_schema=DoubleArgs, suspend=lambda agent_id, args: int(agent_id[1:]) % 2 == 0
         )
@@ -102,15 +110,17 @@ class Toy:
             simulate=tool,
             report=lambda agent_id, result: results.__setitem__(agent_id, result),
             model_calls_limit=1,
+            on_task=on_task,
         )
 
     def rows(self, pop: PopulationContext) -> list[dict]:
         results = pop.state.get("results", {})
+        completed = pop.state.get("completed", {})
         return [
             {
                 "agent_id": a,
                 "finished": a in results,
-                "simulations": (results.get(a) or {}).get("k", 0),
+                "simulations": completed.get(a, 0),
                 "result": results.get(a),
             }
             for a in pop.agent_ids

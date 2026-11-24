@@ -1,9 +1,9 @@
-"""Per-agent parity between a `rascal` campaign and the AUTONMI screening mini-app.
+"""Per-agent parity between a campaign of the demo (`rascal-launch`) and the AUTONMI screening mini-app.
 
-    python scripts/parity_screening.py RASCAL_RUN_DIR FRAMEWORK_RUN_DIR
+    python scripts/parity_screening.py DEMO_RUN_DIR FRAMEWORK_RUN_DIR
     python scripts/parity_screening.py FRAMEWORK_RUN_DIR FRAMEWORK_RUN_DIR   # two runs of the mini-app
 
-Reads `rascal`'s `raw/agents-*.jsonl` or the mini-app's `app/agents-*.jsonl`, whichever the run
+Reads the demo's `raw/agents-*.jsonl` or the mini-app's `app/agents-*.jsonl`, whichever the run
 directory holds, and compares, for every agent: its simulations' conditions in order, its model
 calls, its report (temperature, doping, score) and whether it finished. Prints a JSON summary; exit
 status 0 when every agent matches.
@@ -53,7 +53,7 @@ def main(argv: list[str]) -> int:
     out = {
         "agents_first": len(base),
         "agents_second": len(new),
-        "identical": len(base) == len(new) and not differ,
+        "identical": bool(base) and len(base) == len(new) and not differ,  # no agents: nothing matched
         "differ": len(differ),
         "examples": dict(list(differ.items())[:5]),
         "simulations": [sum(len(r["sims"]) for r in base.values()), sum(len(r["sims"]) for r in new.values())],

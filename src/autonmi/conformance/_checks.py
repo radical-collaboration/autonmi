@@ -43,7 +43,8 @@ CLAUSES = {
     "F5.5": "An agent should keep what it needs to go on in its saved state and the store, so that it can "
     "resume in another process; not required until populations are recovered elsewhere.",
     "F5.6": "The run's report counts the agents by how they ended (finished, done without a result, failed, "
-    "cancelled); the application's checks decide whether that fails the run.",
+    "cancelled); the campaign's check every_done_agent_has_its_result fails a run in which an agent ended "
+    "done without its result.",
     "G1": "Every agent runs to an end; under the stub, every agent ends done and finished.",
     "G3": "An agent that suspends is saved to the store and resumed when its tasks end; nothing of it "
     "is left in the store.",
@@ -65,7 +66,13 @@ RESERVED = (
     "model_service_s",
     *TASK_FIELDS,
 )
-CAMPAIGN_CHECKS = ("every_agent_has_a_row", "every_population_ran")  # the campaign's own, among the app's
+# the campaign's own checks, which it writes beside the application's (app/checks.json, the run's report)
+CAMPAIGN_CHECKS = (
+    "every_agent_has_a_row",
+    "every_done_agent_has_its_result",
+    "every_population_ran",
+    "population_telemetry_complete",
+)
 
 
 @dataclass
@@ -120,6 +127,7 @@ class RunResult:
     label: str
     rows: dict  # agent id -> its row, with the kit's own count of its completed tasks, `kit_tasks_ok`
     findings: list
+    broke: bool = False  # the run itself failed (it raised, or a population failed): its rows may be cut short
 
 
 def check_run(
@@ -135,6 +143,11 @@ def check_run(
     meta = _json(kit / "run.json") or {}
     failure = _json(run / "app" / "failure.json")
     rc = meta.get("exit")
+    # a run that failed only its checks still has whole rows; one that raised, or whose campaign
+    # failed, may not: then a missing row or an agent that did not finish may be the framework's doing
+    broke = rc is None or (rc != 0 and bool(failure or meta.get("error")))
+    blame = "either" if broke else "application"
+    after = "; the run failed (see its first finding)" if broke else ""
     why = []
     if rc != 0:
         why.append(f"exit status {rc}" if rc is not None else "the run left no record (conformance/run.json)")
@@ -187,8 +200,9 @@ def check_run(
     found(
         "one row per agent, in its population's file",
         bool(expected) and not problems,
-        "; ".join(problems) if expected else "no agents' ids: the static checks failed",
+        ("; ".join(problems) + (after if problems else "")) if expected else "no agents' ids: the static checks failed",
         "A7",
+        blame,
     )
     raw_rows = [r for f in raw.values() for r in f.get("rows", [])]
     if raw:
@@ -252,7 +266,7 @@ def check_run(
                 f"statuses {dict(statuses)}; errors by type {dict(errors)}"
                 + (f"; first: {first_error[:400]}" if first_error else "")
             )
-        found("under the stub, every agent ends done and finished", not unfinished, detail, "G1")
+        found("under the stub, every agent ends done and finished", not unfinished, detail + after, "G1", blame)
         odd = [a for a, r in rows.items() if r.get("finished") and r.get("status") != "done"]
         found(
             "finished only when the agent's status is done",
@@ -395,7 +409,7 @@ def check_run(
             "AUTONMI's checks of the run pass",
             not theirs,
             "; ".join(f"{c['name']}: {json.dumps(c.get('detail'), default=str)[:300]}" for c in theirs),
-            "G4, G5, G7",
+            "G1, G4, G5, G7",
             "either",
         )
         if (run / "launcher").is_dir():
@@ -430,9 +444,10 @@ def check_run(
         )
         found(
             "a completed task runs again for the same call",
-            bool(reruns) and not failed,
-            detail if reruns else "no completed task to run again",
+            not failed,
+            detail if reruns else "skipped: no completed task to run again",
             "F5.4",
+            skipped=not reruns,
         )
 
     # --- suspension and the store ---
@@ -445,6 +460,15 @@ def check_run(
             f"the runners' keys left: {_some(left)}" if left else "",
             "G3",
             "framework",
+        )
+    elif store:
+        found(
+            "nothing of an ended agent is left in the store",
+            True,
+            f"skipped: {store.get('why') or 'the store was not listed'}",
+            "G3",
+            "framework",
+            skipped=True,
         )
     if suspended and rows:
         never = [a for a, r in rows.items() if sum((tasks.get(a) or {}).values()) and not r.get("suspensions")]
@@ -463,7 +487,7 @@ def check_run(
             if runner != in_rows:
                 diff.append(f"{name}: the runner {runner}, the rows {in_rows}")
         found("the runners' suspensions equal the rows'", not diff, "; ".join(diff), "G3", "framework")
-    return RunResult(label, rows, out)
+    return RunResult(label, rows, out, broke)
 
 
 def compare(base: RunResult, other: RunResult, stable: tuple[str, ...]) -> Finding:
@@ -486,12 +510,16 @@ def compare(base: RunResult, other: RunResult, stable: tuple[str, ...]) -> Findi
             f"{a} ({', '.join(d[:2])})"[:300] for a, d in list(diffs.items())[:3]
         )
     clause = "A4" if other.label == "suspended" else "A6"
+    broke = [r.label for r in (base, other) if r.broke]
+    if broke and (diffs or not base.rows):
+        detail = (detail or f"no rows in {base.label} to compare with") + f"; {' and '.join(broke)} failed"
     return Finding(
         f"{other.label} vs {base.label}",
         f"each agent's end and result are the same as in {base.label}",
         bool(base.rows) and not diffs,
-        detail if base.rows else f"no rows in {base.label} to compare with",
+        detail if base.rows or broke else f"no rows in {base.label} to compare with",
         clause,
+        "either" if broke else "application",
     )
 
 

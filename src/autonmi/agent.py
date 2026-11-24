@@ -51,8 +51,8 @@ What the application guarantees:
 
 Errors: a tool-calling agent's model reads a failed task's error; a scripted agent fails, unless it
 reads failures as values (`autonmi.scripted`). A model call that the fleet cannot complete fails its
-agent. An agent that ends without its result (done, not finished) is counted in the run's report,
-and the application's checks decide whether that fails the run.
+agent. The run's report counts the agents by how they ended; an agent that ends without its result
+(done, not finished) fails the run (the campaign's check `every_done_agent_has_its_result`).
 """
 
 from __future__ import annotations
