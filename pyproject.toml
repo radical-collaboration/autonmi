@@ -113,6 +113,7 @@ convention = "google"
 "src/autonmi/demo/**" = ["ANN"]
 "src/rascal/**" = ["ANN"]
 "examples/**" = ["ANN"]
+"docs/**" = ["ANN"]
 "tests/**" = ["ANN", "D"]
 "scripts/**" = ["ANN", "D"]
 "jobs/**" = ["ANN", "D"]
