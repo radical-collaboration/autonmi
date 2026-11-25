@@ -4,12 +4,12 @@ import asyncio
 import json
 from types import SimpleNamespace
 
-from rascal.config import Benchmark
-from rascal.host.agent_host import AgentRecord
-from rascal.store import MemoryStore
-from rascal.telemetry import AgentStates
-from rascal.workflow import physics
-from rascal.workflow.tools import inline_tools
+from autonmi.demo.config import Benchmark
+from autonmi.demo.host.agent_host import AgentRecord
+from autonmi.demo.store import MemoryStore
+from autonmi.demo.telemetry import AgentStates
+from autonmi.demo.workflow import physics
+from autonmi.demo.workflow.tools import inline_tools
 
 
 def ctx_for(cid: str):
@@ -69,6 +69,6 @@ def test_a_written_key_missing_from_the_store_is_a_store_miss():
 
 def test_lookups_are_sent_again_after_a_lost_connection():
     """A lookup can safely run twice, so the tool service resends it; Flowgentic does not by default."""
-    from rascal.workflow.tools import LOOKUP
+    from autonmi.demo.workflow.tools import LOOKUP
 
     assert LOOKUP.idempotent

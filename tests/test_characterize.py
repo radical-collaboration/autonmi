@@ -6,10 +6,10 @@ import math
 
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
-from rascal.config import ModelConfig
-from rascal.fleet import Fleet, make_fleet, share_of
-from rascal.launch import characterize as ch
-from rascal.telemetry.vllm import kv_capacity, parse
+from autonmi.demo.config import ModelConfig
+from autonmi.demo.fleet import Fleet, make_fleet, share_of
+from autonmi.demo.launch import characterize as ch
+from autonmi.demo.telemetry.vllm import kv_capacity, parse
 
 
 def test_caps_are_shared_over_processes():

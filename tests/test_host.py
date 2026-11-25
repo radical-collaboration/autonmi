@@ -6,7 +6,7 @@ import weakref
 import pytest
 from flowgentic.host import Agent, Finished
 
-from rascal.host.agent_host import AgentRecord, _Runner
+from autonmi.demo.host.agent_host import AgentRecord, _Runner
 
 
 class Snapshot:
@@ -58,13 +58,16 @@ def test_the_host_records_cancelled_agents_and_keeps_each_simulations_budget():
     from collections import Counter
     from types import SimpleNamespace
 
-    from rascal.host.agent_host import AgentHost
+    from autonmi.demo.host.agent_host import AgentHost
 
     host = AgentHost.__new__(AgentHost)
     host.records = {"a": AgentRecord("a"), "b": AgentRecord("b")}
     host.errors, host.problems = Counter(), []
+    ended = []
+    host.fleet = SimpleNamespace(agent_done=ended.append)
     host._done(SimpleNamespace(id="a", status="cancelled", t_start=1.0, t_end=2.0, error=None), None)
     assert host.records["a"].error == "cancelled" and host.errors == {"Cancelled": 1}
+    assert ended == ["a"]  # the fleet hears that the agent ended
 
     host._on_budget("b", "call-1", 300)
     host._on_sim("b", "call-1", 900.0, 0.1, "res/b/call-1")

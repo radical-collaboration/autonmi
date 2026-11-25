@@ -5,9 +5,9 @@ import json
 import pytest
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 
-from rascal.config import Benchmark
-from rascal.workflow import physics, prompts
-from rascal.workflow.stub import ToolGaveUp, WorkflowStub
+from autonmi.demo.config import Benchmark
+from autonmi.demo.workflow import physics, prompts
+from autonmi.demo.workflow.stub import ToolGaveUp, WorkflowStub
 
 BENCH = Benchmark(agents=10)
 CID = physics.cid_of(3)

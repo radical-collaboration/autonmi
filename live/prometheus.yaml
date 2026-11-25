@@ -1,0 +1,24 @@
+# The agents' metrics arrive over OTLP from the collector (--web.enable-otlp-receiver). Each process's
+# resource becomes labels: service_namespace (the run), service_name (its role), service_instance_id
+# (the process). The model servers' own metrics are scraped from the targets `stack.sh scrape FLEET`
+# writes from the model job's `endpoints`, with its API key. Paths are in the stack's state directory,
+# mounted at /autonmi-live (its `prometheus/` directory).
+otlp:
+  promote_resource_attributes:
+    - service.namespace
+    - service.name
+    - service.instance.id
+
+storage:
+  tsdb:
+    # Processes push their exports on their own clocks.
+    out_of_order_time_window: 30m
+
+scrape_configs:
+  - job_name: vllm
+    scrape_interval: 5s
+    authorization:
+      credentials_file: /autonmi-live/vllm-api-key  # copied from the fleet, readable by the user only
+    file_sd_configs:
+      - files: [/autonmi-live/vllm-targets.json]
+        refresh_interval: 10s  # a shared file system may not tell Prometheus the file changed

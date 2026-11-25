@@ -12,12 +12,19 @@ import time
 import pytest
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 
-from rascal.config import Benchmark, ModelConfig
-from rascal.fleet import Fleet, make_fleet, openai_models, openai_think_kwargs, reasoning_chat_openai, thinking_tokens
-from rascal.launch.cli import parse
-from rascal.workflow import physics, prompts
-from rascal.workflow.graph import decision_call
-from rascal.workflow.stub import WorkflowStub
+from autonmi.demo.config import Benchmark, ModelConfig
+from autonmi.demo.fleet import (
+    Fleet,
+    make_fleet,
+    openai_models,
+    openai_think_kwargs,
+    reasoning_chat_openai,
+    thinking_tokens,
+)
+from autonmi.demo.launch.cli import parse
+from autonmi.demo.workflow import physics, prompts
+from autonmi.demo.workflow.graph import decision_call
+from autonmi.demo.workflow.stub import WorkflowStub
 
 KNOB = Benchmark(agents=2000, think_budget=1024, think_gain=1.0)
 
@@ -255,7 +262,8 @@ def test_the_fleet_records_budgets_and_thinking_per_call():
     raw = fleet.raw()
     assert raw["budget"] == [0, 0, 300, 0, 500] and raw["thinking"] == [0, 0, 300, 0, 500]
     t = fleet.metrics()["thinking"]
-    assert t["decision_calls"] == 2 and t["thinking_tokens"] == 800 and t["over_budget_calls"] == 0
+    assert t["thinking_per_decision_call"]["count"] == 2 and t["thinking_tokens"] == 800 and t["over_budget_calls"] == 0
+    assert fleet.metrics()["decision_calls"] == 0  # decision calls are the graph's to say (`Fleet.decided`)
     assert t["thinking_per_decision_call"]["max"] == 500 and t["counted_by"] == "stub"
     assert fleet.per_agent["mat-000001"][3] == 800
     # without the knob, no record of it
@@ -279,8 +287,8 @@ def test_the_flags():
 
 
 def test_the_tools_schemas_do_not_change():
-    from rascal.host.compute import Compute
-    from rascal.workflow.tools import make_tools
+    from autonmi.demo.host.compute import Compute
+    from autonmi.demo.workflow.tools import make_tools
 
     bench = Benchmark()
     ctx = type("Ctx", (), {"bench": bench, "compute": Compute(None, "memory", bench)})()
@@ -329,7 +337,7 @@ def test_the_thinking_switch_is_the_models_configuration():
 
 
 def test_the_tokenizer_is_loaded_at_start_up(tmp_path, monkeypatch):
-    import rascal.fleet as fleet_mod
+    import autonmi.demo.fleet as fleet_mod
 
     loaded = []
     monkeypatch.setattr(fleet_mod, "load_tokenizer", lambda path: loaded.append(path) or object())
@@ -373,7 +381,7 @@ def test_the_gain_counts_the_tokens_used_or_the_budget_asked():
 
 
 def test_a_model_rebuilt_after_an_outage_keeps_the_knobs_settings(monkeypatch):
-    import rascal.fleet as fleet_mod
+    import autonmi.demo.fleet as fleet_mod
 
     tok = object()
     monkeypatch.setattr(fleet_mod, "load_tokenizer", lambda path: tok)

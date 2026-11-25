@@ -1,4 +1,4 @@
-"""The fleet client (Flowgentic's, with rascal's records): stable routing, the admission cap,
+"""The fleet client (Flowgentic's, with the demo's records): stable routing, the admission cap,
 timings and deviation counts."""
 
 import asyncio
@@ -6,11 +6,11 @@ import subprocess
 import sys
 
 from flowgentic import _agents
-from flowgentic.fleet import AgentAffinity, ReplicaLoad, stable_hash
+from flowgentic.fleet import AgentAffinity, ReplicaLoad
 from langchain_core.messages import AIMessage, HumanMessage
 
-from rascal.fleet import Fleet
-from rascal.telemetry import HOST, MODEL, AgentStates
+from autonmi.demo.fleet import Fleet
+from autonmi.demo.telemetry import HOST, MODEL, AgentStates
 
 
 def route(thread_id: str, replicas: int) -> int:
@@ -25,7 +25,6 @@ def test_routing_is_stable_across_processes():
     )
     there = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True).stdout
     assert str(here) == there.strip()
-    assert stable_hash("x") == stable_hash("x")
 
 
 def test_routing_spreads_agents_over_replicas():

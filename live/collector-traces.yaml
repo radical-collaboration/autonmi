@@ -1,0 +1,15 @@
+# With Docker only: the sampled spans, to Jaeger on the stack's own network. Under Apptainer the
+# services share the node's network, where Jaeger's unauthenticated query port would be open to every
+# user of the node, so the stack keeps metrics only and `stack.sh env` turns the agents' spans off.
+exporters:
+  otlp_grpc/jaeger:
+    endpoint: jaeger:4317
+    tls:
+      insecure: true
+
+service:
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [batch]
+      exporters: [otlp_grpc/jaeger]

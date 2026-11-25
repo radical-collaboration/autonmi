@@ -2,7 +2,7 @@
 processes, simulations through RHAPSODY, verification and ranking.
 
 Locally (CI) everything runs in threads of this process, with a thread pool in place of RHAPSODY's
-native backend. On a cluster, `RASCAL_DRAGON_TEST=1 dragon -s -m pytest -m dragon` runs the same
+native backend. On a cluster, `AUTONMI_DRAGON_TEST=1 dragon -s -m pytest -m dragon` runs the same
 campaign under Dragon (see `jobs/`).
 """
 
@@ -12,9 +12,9 @@ import os
 
 import pytest
 
-from rascal.config import Benchmark, ModelConfig
-from rascal.launch.campaign import LaunchConfig, run
-from rascal.workflow import physics
+from autonmi.demo.config import Benchmark, ModelConfig
+from autonmi.demo.launch.campaign import LaunchConfig, run
+from autonmi.demo.workflow import physics
 
 
 def bench_for(agents: int, **bench) -> Benchmark:
@@ -90,9 +90,9 @@ def test_local_campaign(tmp_path):
 
 
 def test_local_campaign_when_the_store_cant_be_read_back(tmp_path, monkeypatch):
-    """N2b's and N3a's failure: the read-back times out. The summary is still written, verified from
+    """The read-back times out. The summary is still written, verified from
     the agents' own records, and says so: `ok` is false only through the read-back check."""
-    import rascal.launch.campaign as campaign_module
+    import autonmi.demo.launch.campaign as campaign_module
 
     def broken(store, n):
         raise TimeoutError("DRAGON_TIMEOUT")
@@ -112,7 +112,7 @@ def test_local_campaign_when_the_store_cant_be_read_back(tmp_path, monkeypatch):
 
 
 def test_read_back_tries_a_fresh_client_first_on_radex(monkeypatch):
-    import rascal.launch.campaign as campaign_module
+    import autonmi.demo.launch.campaign as campaign_module
 
     class Store:
         def __init__(self, fail):
@@ -137,7 +137,7 @@ def test_read_back_tries_a_fresh_client_first_on_radex(monkeypatch):
 def test_with_deadline_leaves_a_stuck_call_behind():
     import time
 
-    from rascal.launch.campaign import with_deadline
+    from autonmi.demo.launch.campaign import with_deadline
 
     t = time.monotonic()
     with pytest.raises(TimeoutError):
@@ -149,7 +149,7 @@ def test_with_deadline_leaves_a_stuck_call_behind():
 
 
 def test_reports_from_rows():
-    from rascal.launch.verify import differing_reports, reports_from_rows
+    from autonmi.demo.launch.verify import differing_reports, reports_from_rows
 
     rows = [{"cid": physics.cid_of(0), "report": {"t": 1}}, {"cid": physics.cid_of(2), "report": None}]
     reports = reports_from_rows(rows, 3)
@@ -173,9 +173,11 @@ def test_local_campaign_with_the_reasoning_knob(tmp_path, lookups):
     # every decision call (after the lookup, or the first without one, and after each analysis) thinks for its budget
     t = summary["results"]["thinking"]
     sims = {i: physics.expected_sims(physics.candidate(i, bench), bench) for i in range(agents)}
-    assert t["decision_calls"] == sum(1 + n for n in sims.values())
+    assert summary["results"]["decision_calls"] == sum(1 + n for n in sims.values())
+    assert t["thinking_per_decision_call"]["count"] == sum(1 + n for n in sims.values())
     assert t["thinking_tokens"] == sum(physics.think_budget(i, bench) * (1 + n) for i, n in sims.items())
-    assert t["decisions_without_tool_call"] == 0 and t["over_budget_calls"] == 0
+    assert summary["results"]["decision_calls_without_tool_call"] == 0 and t["over_budget_calls"] == 0
+    assert "decision_calls" not in t  # counted once, in results
     assert t["policy"] == "proportional" and t["agent_budget"]["count"] == agents
     rows = [json.loads(line) for line in (tmp_path / "run" / "raw" / "agents-0.jsonl").read_text().splitlines()]
     for r in rows:
@@ -228,10 +230,10 @@ def test_local_campaign_with_several_mcp_servers_and_tool_services(tmp_path):
 
 @pytest.mark.dragon
 @pytest.mark.skipif(
-    not os.environ.get("RASCAL_DRAGON_TEST"), reason="needs a Dragon runtime: set RASCAL_DRAGON_TEST=1 under dragon"
+    not os.environ.get("AUTONMI_DRAGON_TEST"), reason="needs a Dragon runtime: set AUTONMI_DRAGON_TEST=1 under dragon"
 )
 def test_dragon_campaign(tmp_path):
-    agents = int(os.environ.get("RASCAL_DRAGON_AGENTS", "100"))
+    agents = int(os.environ.get("AUTONMI_DRAGON_AGENTS", "100"))
     summary = campaign(tmp_path, "dragon", agents, sim_median_s=0.5, sim_burn=True)
     check(summary, agents, bench_for(agents, sim_median_s=0.5, sim_burn=True))
 
@@ -256,5 +258,5 @@ def test_local_campaign_with_the_gain_on_the_tokens_used(tmp_path):
         assert physics.expected_sims(c, bench) <= len(r["sims"]) <= physics.expected_sims(c, plain)
         assert all(b <= r["think_budget"] for b in r["sim_budgets"].values())
     t = summary["results"]["thinking"]
-    assert t["over_budget_calls"] == 0 and t["decisions_without_tool_call"] == 0
+    assert t["over_budget_calls"] == 0 and summary["results"]["decision_calls_without_tool_call"] == 0
     assert t["thinking_per_decision_call"]["p50"] < 300  # the stub's natural length, not the budgets

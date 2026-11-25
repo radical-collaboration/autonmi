@@ -6,7 +6,7 @@ import queue
 
 import pytest
 
-from rascal.launch.runtime import LocalRuntime, assign_hosts
+from autonmi.demo.launch.runtime import LocalRuntime, assign_hosts
 
 
 @pytest.mark.parametrize(

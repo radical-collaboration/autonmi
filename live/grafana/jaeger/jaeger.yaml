@@ -1,0 +1,9 @@
+apiVersion: 1
+
+# With Docker only (compose.yaml mounts it among the data sources): the sampled traces.
+datasources:
+  - name: Jaeger
+    uid: jaeger
+    type: jaeger
+    access: proxy
+    url: http://jaeger:16686
