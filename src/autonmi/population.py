@@ -16,7 +16,7 @@ On a runtime of several nodes the campaign places it on a node (`host`): its bac
 its GPUs are that node's.
 
 The fleet is the application's stub, or (`model`) one Flowgentic `HTTPTransport` per vLLM server of
-the model job (`autonmi.models.model_transports`).
+the model job (`PopulationConfig.model`, `autonmi.models.ModelSettings`).
 """
 
 from __future__ import annotations
@@ -37,11 +37,13 @@ from flowgentic.host import Agent, AgentHost, Collector, Finished, Stagger
 from flowgentic.loop import LoopRunner
 from flowgentic.tools import ToolRuntime
 
-from autonmi import pools
-from autonmi.agent import AgentDefinition, AgentSpec, PopulationContext
-from autonmi.models import model_recovery, model_transports
-from autonmi.scripted import ScriptedAgent, ScriptRunner
+from autonmi import _placement, pools
+from autonmi.agent import TASK_COUNTS, AgentDefinition, AgentSpec, PopulationContext
+from autonmi.models import ModelSettings, _model_recovery, _model_transports
+from autonmi.scripted import ScriptedAgent, _ScriptRunner
 from autonmi.telemetry import Telemetry
+
+__all__ = ["PopulationConfig", "PopulationResult", "run_population"]
 
 log = logging.getLogger(__name__)
 
@@ -100,11 +102,8 @@ class PopulationConfig:
     node_samplers: bool | None = None
     # agents live at once, suspended ones included (Flowgentic's max_live_agents); None: all of them
     max_live: int | None = None
-    # None: the application's stub. Otherwise an OpenAI-compatible fleet: `endpoints` (base URLs) or
-    # `endpoints_file`, `api_key_file` (never the key itself: the settings go into the run's
-    # records), `name`, `max_tokens`, `timeout_s`, `thinking_off` (chat-template arguments sent with
-    # every call), `outage_s`, `poll_s`; see `autonmi.models`
-    model: dict | None = None
+    # None: the application's stub. Otherwise an OpenAI-compatible fleet (`autonmi.models.wait_for_servers`)
+    model: ModelSettings | None = None
     # configure OpenTelemetry in this process with these settings, into <run>/otel/p<index>/ (a
     # population in a process of its own; locally the campaign configures it once, in its process)
     otel: Telemetry | None = None
@@ -112,15 +111,6 @@ class PopulationConfig:
     def __post_init__(self) -> None:
         if self.gpu_slots < 1:
             raise ValueError(f"gpu_slots is {self.gpu_slots}: at least one simulation at a time on each GPU")
-
-
-# the task counts every row carries, from the tool runtime's records: field, the record's outcome
-TASK_OUTCOMES = (
-    ("tasks_ok", "ok"),
-    ("tasks_failed", "error"),
-    ("tasks_cancelled", "cancelled"),
-    ("tasks_refused", "refused"),
-)
 
 
 @dataclass
@@ -187,9 +177,9 @@ async def run_population(
             agent = definition.build(pop)
             variants = None  # a scripted agent's simulation tool on each of the population's GPUs
             if cfg.gpus and cfg.backend == "dragon":
-                agent, variants = pools.on_dragon_gpus(agent, cfg.gpus, cfg.host)
+                agent, variants = _placement.on_dragon_gpus(agent, cfg.gpus, cfg.host)
             elif not cfg.gpus and (cfg.backend == "dragon" or isinstance(engine.executor, ProcessPoolExecutor)):
-                agent = pools.without_gpus(agent)  # CPU simulations in processes of their own see no GPU
+                agent = pools._without_gpus(agent)  # CPU simulations in processes of their own see no GPU
                 if not isinstance(engine.executor, pools.SpawnPool | type(None)):
                     log.warning(
                         "population p%03d: the simulations on %s see no GPU (the GPU variables are emptied in "
@@ -211,8 +201,8 @@ async def run_population(
             if agent.on_task is not None:
                 runtime.add_listener(agent.on_task)
             if cfg.model:  # the model job's servers, waited out when one goes away
-                replicas = model_transports(cfg.model)
-                recovery = model_recovery(cfg.model, replicas)
+                replicas = _model_transports(cfg.model)
+                recovery = _model_recovery(cfg.model, replicas)
             else:
                 replicas, recovery = [definition.stub(r) for r in range(cfg.stub_replicas)], None
             stack.push_async_callback(_close_transports, replicas, recovery)
@@ -238,7 +228,7 @@ async def run_population(
 
             fleet.add_listener(on_call)
             if isinstance(agent, ScriptedAgent):
-                runner = ScriptRunner(
+                runner = _ScriptRunner(
                     fleet,
                     agent,
                     runtime,
@@ -296,7 +286,7 @@ async def run_population(
                 n, wait, service_s = calls.get(row["agent_id"], [0, 0.0, 0.0])
                 row.update(model_calls=n, model_wait_s=round(wait, 6), model_service_s=round(service_s, 6))
                 ended = tasks.get(row["agent_id"], {})
-                row.update({name: ended.get(outcome, 0) for name, outcome in TASK_OUTCOMES})
+                row.update({name: ended.get(outcome, 0) for name, outcome in TASK_COUNTS.items()})
             stats = {
                 "index": index,
                 "agents": len(specs),
@@ -369,7 +359,7 @@ async def _start_engine(stack: contextlib.AsyncExitStack, cfg: PopulationConfig,
     if cfg.backend == "dragon":
         from rhapsody.backends import DragonNativeExecutionBackend
 
-        engine.backend = await DragonNativeExecutionBackend(**native_backend_kwargs(cfg))
+        engine.backend = await DragonNativeExecutionBackend(**_placement.native_backend_kwargs(cfg))
     elif cfg.backend == "concurrent":
         from rhapsody.backends import ConcurrentExecutionBackend
 
@@ -383,8 +373,8 @@ async def _start_engine(stack: contextlib.AsyncExitStack, cfg: PopulationConfig,
         if part is not None:
             raise ValueError("a population's part of the run's MiniApp needs its RHAPSODY telemetry")
         return engine
-    if cfg.backend == "dragon" and not node_samplers(cfg):
-        _without_node_samplers()
+    if cfg.backend == "dragon" and not _placement.node_samplers(cfg):
+        _placement.without_node_samplers()
     engine.telemetry = await engine.flow.start_telemetry(
         checkpoint_path=str(pdir / "rhapsody"), resource_poll_interval=cfg.resource_poll_interval
     )
@@ -393,44 +383,6 @@ async def _start_engine(stack: contextlib.AsyncExitStack, cfg: PopulationConfig,
 
         engine.miniapp = MiniApp(engine.flow, engine.telemetry, part_of=part)
     return engine
-
-
-def native_backend_kwargs(cfg: PopulationConfig) -> dict:
-    """The population's RHAPSODY native backend: `workers` CPU workers and `gpu_slots` workers per
-    GPU; with a `host`, on that node only, which must be the node this process runs on.
-
-    `hosts=` keeps the backend's workers, its unplaced tasks and its process slots on the node;
-    without it, each population's backend would start `workers` workers on every node of the
-    runtime. A GPU-only population (`workers=0`) starts no CPU workers, so it does without."""
-    kwargs: dict = {"workers_per_node": cfg.workers, "gpu_workers_per_set": cfg.gpu_slots}
-    if cfg.host is None:
-        return kwargs
-    here = pools.dragon_host()
-    if here != cfg.host:
-        raise RuntimeError(f"population placed on {cfg.host!r} runs on {here!r}")
-    if pools.native_backend_takes_hosts():
-        kwargs["hosts"] = [cfg.host]
-    elif cfg.workers:
-        raise RuntimeError(
-            "RHAPSODY's DragonNativeExecutionBackend has no hosts=: its CPU workers would start on every node"
-        )
-    return kwargs
-
-
-def node_samplers(cfg: PopulationConfig) -> bool:
-    """Whether the population's RHAPSODY telemetry samples the nodes: as asked, else only on one node."""
-    return cfg.node_samplers if cfg.node_samplers is not None else cfg.host is None
-
-
-def _without_node_samplers() -> None:
-    """RHAPSODY's Dragon resource adapter, in this process, never starts its samplers.
-
-    RHAPSODY attaches it to every Dragon backend's telemetry, with no option to leave it out; it
-    starts a Dragon process group of one sampler per node of the runtime. Only for a population in
-    a process of its own (under Dragon), where the population's backend is the only one."""
-    from rhapsody.telemetry.adapters.dragon import DragonTelemetryAdapter
-
-    DragonTelemetryAdapter.start = lambda self: None
 
 
 async def _close_transports(replicas: list, recovery: Any) -> None:

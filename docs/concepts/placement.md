@@ -7,7 +7,7 @@ and under Dragon on one node, nothing is placed: everything runs on that node.
 
 Under one Dragon runtime that spans several nodes, the campaign uses every node:
 
-- **Populations** go to the nodes in contiguous blocks (`autonmi.runtime.assign_hosts`): population
+- **Populations** go to the nodes in contiguous blocks (`autonmi._placement.assign_hosts`): population
   `i` of `P` goes to node `i × N // P`, the mini-app's node being node 0. 6 populations on 3 nodes
   give 2 per node; 6 on 4 give 2, 1, 2, 1. With fewer populations than nodes, some nodes get none:
   2 on 4 go to the first and the third.
@@ -47,7 +47,7 @@ Ids are the job's on that node: positions in its `CUDA_VISIBLE_DEVICES` (or `ROC
 AMD), from 0, as Dragon lists them. Those variables are per node, so GPU 0 of one node is not GPU 0 of
 another.
 
-The populations on a node share its GPUs (`autonmi.pools.split_gpus`): with at least as many GPUs as
+The populations on a node share its GPUs: with at least as many GPUs as
 populations, each gets every P-th GPU; with fewer, each gets one GPU that others share.
 `PopulationConfig.gpu_slots` (1) is how many simulations run at once on each GPU.
 

@@ -13,8 +13,10 @@ import threading
 import time
 import urllib.request
 
-GAUGES = ("num_requests_running", "num_requests_waiting", "kv_cache_usage_perc")
-COUNTERS = (
+__all__ = ["VllmSampler", "fetch", "parse"]
+
+_GAUGES = ("num_requests_running", "num_requests_waiting", "kv_cache_usage_perc")
+_COUNTERS = (
     "prompt_tokens_total",
     "generation_tokens_total",
     "prefix_cache_queries_total",
@@ -55,14 +57,6 @@ def parse(text: str) -> tuple[dict[str, float], dict[str, str]]:
     return values, cache_info
 
 
-def kv_capacity(cache_info: dict[str, str]) -> int | None:
-    """The KV cache's size in tokens, from `cache_config_info`'s labels."""
-    try:
-        return int(cache_info["num_gpu_blocks"]) * int(cache_info["block_size"])
-    except (KeyError, ValueError):
-        return None
-
-
 class VllmSampler(threading.Thread):
     """Reads each server's metrics every `interval` seconds, into one time series per server."""
 
@@ -72,7 +66,7 @@ class VllmSampler(threading.Thread):
         self.key = key
         self.interval = interval
         self.series: dict[str, dict[str, list]] = {
-            u: {"t": [], **{g: [] for g in GAUGES}, **{c: [] for c in COUNTERS}} for u in self.endpoints
+            u: {"t": [], **{g: [] for g in _GAUGES}, **{c: [] for c in _COUNTERS}} for u in self.endpoints
         }
         self.cache_info: dict[str, dict] = {}
         self.errors = 0
@@ -89,7 +83,7 @@ class VllmSampler(threading.Thread):
                 self.cache_info[u] = info
             s = self.series[u]
             s["t"].append(time.time())
-            for name in GAUGES + COUNTERS:
+            for name in _GAUGES + _COUNTERS:
                 s[name].append(values.get(name))
 
     def run(self) -> None:

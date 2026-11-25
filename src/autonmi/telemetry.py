@@ -26,6 +26,8 @@ import socket
 from dataclasses import dataclass
 from pathlib import Path
 
+__all__ = ["Telemetry", "configure", "flush", "verify_export", "verify_sampled_export"]
+
 log = logging.getLogger(__name__)
 
 _providers: list = []  # the meter and tracer providers configure() installed, for flush()
@@ -125,10 +127,10 @@ def configure(run_dir: Path, run_id: str, settings: Telemetry | None = None, nam
     return shutdown
 
 
-_read: dict = {}  # the last export read, by its files' sizes and times: the verifier's and the checks'
+_last: dict = {}  # the last export read, by its files' sizes and times: the verifier's and the checks'
 
 
-def read(files):
+def _read(files):
     """`flowgentic.telemetry.read_export(files)`, read once while its files stay as they are."""
     from flowgentic.telemetry import read_export
 
@@ -137,9 +139,9 @@ def read(files):
         (str(p), p.stat().st_size, p.stat().st_mtime_ns)
         for p in sorted([*root.rglob("metrics.jsonl"), *root.rglob("spans.jsonl")])
     )
-    if _read.get("key") != (str(root), stamp):
-        _read.update(key=(str(root), stamp), export=read_export(root))
-    return _read["export"]
+    if _last.get("key") != (str(root), stamp):
+        _last.update(key=(str(root), stamp), export=read_export(root))
+    return _last["export"]
 
 
 def verify_export(files, *, sampled: bool = False):
@@ -152,7 +154,7 @@ def verify_export(files, *, sampled: bool = False):
     from wfMiniAPI.telemetry.run import ComponentReport
 
     try:
-        export = read(files)
+        export = _read(files)
     except (OSError, ValueError) as exc:
         return ComponentReport(False, reasons=(f"export unreadable: {exc}",))
     problems = export.check(sampled=sampled)

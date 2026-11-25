@@ -15,8 +15,8 @@ run's `MiniApp` its parameters, its components (Flowgentic's OpenTelemetry expor
 rows, and the model servers' counters when the mini-app sampled them) with their verifiers, and its
 checks (`autonmi.assemble`), so the run's `app.verify()` assembles and checks the whole run.
 
-The services and the store run through the runtimes (`autonmi.runtime`, `autonmi.store`,
-`autonmi.toolservice`):
+The services and the store run through the runtimes (`autonmi._runtime`, `autonmi.store`,
+`autonmi._toolservice`):
 - `"local"`: the store in memory, the tool services as threads on `queue.Queue`s, the populations as
   AsyncFlow blocks in the mini-app's process;
 - `"dragon"`: RaDEX through RHAPSODY's `DragonDataBackend`, the tool services as Dragon processes
@@ -32,7 +32,7 @@ Flowgentic's OpenTelemetry export (`autonmi.telemetry`, with `CampaignConfig.tel
 by the campaign: in the mini-app's process locally, and in each population's process under Dragon.
 
 Under Dragon the campaign runs on every node of the runtime:
-- the populations are placed on the nodes in contiguous blocks (`autonmi.runtime.assign_hosts`):
+- the populations are placed on the nodes in contiguous blocks (`autonmi._placement.assign_hosts`):
   each one's process runs on its node, and its engine's native backend keeps its workers there
   (RHAPSODY's `hosts=`);
 - RaDEX's dictionary has `store_managers` managers on every node;
@@ -62,18 +62,17 @@ import asyncio
 import faulthandler
 import json
 import logging
-import os
-import socket
 import uuid
-from collections import defaultdict
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
-from autonmi import pools
+from autonmi import _placement
 from autonmi.agent import AgentDefinition, Check
 from autonmi.population import PopulationConfig, PopulationResult, run_population
 from autonmi.telemetry import Telemetry
+
+__all__ = ["Campaign", "CampaignConfig"]
 
 log = logging.getLogger(__name__)
 
@@ -101,10 +100,9 @@ class CampaignConfig:
     store_managers: int = 4
     store_manager_gib: float = 2.0
     # the simulations' GPUs on each node, as the job numbers them on that node, shared among the
-    # populations on the node (autonmi.pools.split_gpus): None, CPUs; "all", every GPU the job has
-    # on each node, when the model servers run in a job of their own; a list, the same GPUs on
-    # every node, those the model servers leave in this job; or {node: "all" or a list}, per node,
-    # naming every node that runs populations
+    # populations on the node: None, CPUs; "all", every GPU the job has on each node, when the model
+    # servers run in a job of their own; a list, the same GPUs on every node, those the model servers
+    # leave in this job; or {node: "all" or a list}, per node, naming every node that runs populations
     simulation_gpus: list[int] | str | dict[str, list[int] | str] | None = None
 
 
@@ -118,8 +116,6 @@ class Campaign:
         held = [n for n in ("campaign.json", "app", "populations", "otel") if (self.run_dir / n).exists()]
         if held:
             raise ValueError(f"{self.run_dir} already holds a run ({', '.join(held)}): give a new run directory")
-        if (config.population.model or {}).get("api_key"):
-            raise ValueError("give the model servers' key as api_key_file: the settings go into the run's records")
         if config.runtime not in ("local", "dragon"):
             raise ValueError(f"unknown runtime {config.runtime!r}")
         self.run_dir.mkdir(parents=True, exist_ok=True)
@@ -130,7 +126,7 @@ class Campaign:
         self._mcp_procs: list = []
         self._services: tuple | None = None  # (request queues, reply queues, control, count)
         self._otel_shutdown = None
-        from autonmi.runtime import DragonRuntime, LocalRuntime
+        from autonmi._runtime import DragonRuntime, LocalRuntime
 
         if config.runtime == "dragon":
             self.runtime = DragonRuntime(managers=config.store_managers, manager_gib=config.store_manager_gib)
@@ -168,10 +164,14 @@ class Campaign:
 
     async def start_services(self) -> None:
         """Start the store (under Dragon), the application's MCP servers and the tool services. First
-        refuse what cannot run (`_check_nodes`, `_check_gpus`), so that nothing has started then."""
-        if self.config.runtime == "dragon":
-            self._check_nodes()
-        self._check_gpus()
+        refuse what cannot run (`autonmi._placement.check_nodes`, `check_gpus`), so that nothing has
+        started then."""
+        dragon = self.config.runtime == "dragon"
+        if dragon:
+            _placement.check_nodes(self.runtime.nodes, self.config.population.workers)
+        _placement.check_gpus(
+            self.config.simulation_gpus, self.config.population.gpus, self._population_hosts(), dragon
+        )
         if self.config.runtime == "dragon":
             from autonmi.store import open_store
 
@@ -182,7 +182,7 @@ class Campaign:
         self._mcp_procs = procs
         if not urls:
             return
-        from autonmi.toolservice import service_main
+        from autonmi._toolservice import service_main
 
         n = self.config.populations
         services = max(1, min(self.config.toolservices, n))
@@ -211,7 +211,7 @@ class Campaign:
         """Stop the tool services, then the application's MCP servers, whatever fails before."""
         try:
             if self._services is not None:
-                from autonmi.toolservice import pack
+                from autonmi._toolservice import pack
 
                 req_qs, _, control, services = self._services
                 self._services = None
@@ -225,7 +225,7 @@ class Campaign:
                     )
         finally:
             if self._mcp_procs:
-                from autonmi.toolservice import stop_servers
+                from autonmi.mcp import stop_servers
 
                 procs, self._mcp_procs = self._mcp_procs, []
                 await asyncio.to_thread(stop_servers, procs)
@@ -273,14 +273,8 @@ class Campaign:
 
     async def run(self) -> list[PopulationResult]:
         """One AsyncFlow node per population, on the mini-app's engine; every agent to its end."""
-        specs = list(self.definition.agents())
         n = self.config.populations
-        share, extra = divmod(len(specs), n)
-        parts, first = [], 0
-        for i in range(n):
-            count = share + (i < extra)
-            parts.append(specs[first : first + count])
-            first += count
+        parts = _split(list(self.definition.agents()), n)
         pcfg = replace(self.config.population, share=1.0 / n)
         hosts = self._population_hosts()
         gpus = self._population_gpus(hosts)
@@ -302,97 +296,17 @@ class Campaign:
     # --- placement -------------------------------------------------------------------------------
 
     def _population_hosts(self) -> list[str | None]:
-        """Each population's node: contiguous blocks over the Dragon runtime's nodes, the mini-app's
-        first. None for every population locally and on one node, where nothing is placed."""
+        """Each population's node (`autonmi._placement.population_hosts`), asked of the runtime once."""
         if self._hosts is None:
-            n = self.config.populations
             nodes = self.runtime.nodes if self.config.runtime == "dragon" else []
-            if len(nodes) > 1:
-                from autonmi.runtime import assign_hosts
-
-                self._hosts = assign_hosts(n, nodes)
-            else:
-                self._hosts = [None] * n
+            self._hosts = _placement.population_hosts(self.config.populations, nodes)
         return self._hosts
 
-    def _check_nodes(self) -> None:
-        """Refuse a runtime of several nodes where the populations' backends cannot stay on their
-        nodes: RHAPSODY's native backend without `hosts=` starts its CPU workers on every node."""
-        nodes = self.runtime.nodes
-        if len(nodes) < 2 or self.config.population.workers == 0 or pools.native_backend_takes_hosts():
-            return
-        raise RuntimeError(
-            f"Dragon has {len(nodes)} nodes, and this RHAPSODY's DragonNativeExecutionBackend has no hosts=: "
-            "each population's backend would start its CPU workers on every node. Install RHAPSODY with "
-            "hosts= (rhapsody#169), or run GPU-only populations (population.workers=0)"
-        )
-
-    def _node_gpus(self, host: str | None) -> list[int] | None:
-        """`simulation_gpus` on `host` (None: this node, locally or on one Dragon node), as GPU ids
-        in the job's numbering on that node; None for CPUs."""
-        want = self.config.simulation_gpus
-        if want is None:
-            return None
-        dragon = self.config.runtime == "dragon"
-        if isinstance(want, dict):
-            node = host if host is not None else (pools.dragon_host() if dragon else socket.gethostname())
-            if node not in want:
-                raise ValueError(f"simulation_gpus names no GPUs for node {node!r}: it names {sorted(want)}")
-            want = want[node]
-        else:
-            node = host
-        where = f"node {node!r}" if node is not None else "this node"
-        if want == "all":
-            if dragon:
-                found = pools.dragon_gpus(node if node is not None else pools.dragon_host())
-            else:
-                found = pools.local_gpus()
-            if not found:
-                raise ValueError(f"simulation_gpus='all', but the job has no GPU that can be found on {where}")
-            return found
-        if isinstance(want, str) or not want:
-            raise ValueError(f"simulation_gpus for {where} is {want!r}: None, 'all', a list of GPU ids, or a dict")
-        return [int(g) for g in want]
-
     def _population_gpus(self, hosts: list[str | None]) -> list[list[int]] | None:
-        """Each population's GPUs: its node's simulation GPUs, shared among that node's populations
-        (`pools.split_gpus`). None when the simulations run on CPUs."""
-        if self.config.simulation_gpus is None:
-            return None
-        if self.config.population.gpus is not None:
-            raise ValueError("give simulation_gpus or population.gpus, not both")
-        on_node: dict[str | None, list[int]] = defaultdict(list)  # node -> its populations, in order
-        for i, h in enumerate(hosts):
-            on_node[h].append(i)
-        out: list[list[int]] = [[] for _ in hosts]
-        for h, members in on_node.items():
-            node_gpus = self._node_gpus(h)
-            for k, i in enumerate(members):
-                out[i] = pools.split_gpus(node_gpus, k, len(members))
-        return out
-
-    def _check_gpus(self) -> None:
-        """Refuse GPU settings that do not hold, before anything starts: what `_population_gpus`
-        refuses (a node `simulation_gpus` does not name, `"all"` finding none on a node, both
-        `simulation_gpus` and `population.gpus`) and, under Dragon, a GPU id that Dragon does not list
-        on its population's node. Each population would refuse the last in its own process, once the
-        store, the MCP servers, the tool services and every other population had started."""
-        hosts = self._population_hosts()
-        gpus = self._population_gpus(hosts)
-        if gpus is None:
-            gpus = [list(self.config.population.gpus or [])] * len(hosts)
-        if self.config.runtime != "dragon":
-            return
-        on_node: dict[str | None, set[int]] = defaultdict(set)  # node -> its populations' GPUs
-        for h, ids in zip(hosts, gpus):
-            on_node[h].update(ids)
-        for h, ids in on_node.items():
-            if not ids:
-                continue
-            node = h if h is not None else pools.dragon_host()
-            listed = pools.dragon_gpus(node)
-            if wrong := sorted(ids - set(listed)):
-                raise ValueError(f"node {node!r} has no GPU {wrong}: Dragon lists {listed} there")
+        """Each population's GPUs (`autonmi._placement.population_gpus`); None on CPUs."""
+        return _placement.population_gpus(
+            self.config.simulation_gpus, self.config.population.gpus, hosts, self.config.runtime == "dragon"
+        )
 
     async def _all_or_none(self, runs: list, ended: list | None = None) -> list:
         """Every population's run to its end. When one fails, or `timeout_s` passes, cancel the
@@ -511,7 +425,9 @@ class Campaign:
 
         return await self._all_or_none(
             [
-                population(i, parts[i], self._service_of(i), refs[i], task_description=on_node(pcfgs[i].host))
+                population(
+                    i, parts[i], self._service_of(i), refs[i], task_description=_placement.on_node(pcfgs[i].host)
+                )
                 for i in range(len(parts))
             ]
         )
@@ -642,20 +558,15 @@ def _every_done_agent_has_its_result(rows: list[dict]) -> Check:
     return Check("every_done_agent_has_its_result", not done_without, detail)
 
 
-def on_node(host: str | None) -> dict:
-    """The AsyncFlow task description that starts a population as a Dragon process of its own on
-    `host` (anywhere with None), on RHAPSODY's native backend.
-
-    The process template holds the host's policy and `cwd`: a template that holds only a policy
-    would send the task to the mini-app's pool of workers, not to a process of its own. This stands
-    in for AsyncFlow's placement keys (radical.asyncflow#134): once a task can carry
-    `placement={"host": host}`, the population's task can say it there, with `process_template={}`."""
-    if host is None:
-        return {"process_template": {}}
-    from dragon.infrastructure.policy import Policy
-
-    policy = Policy(placement=Policy.Placement.HOST_NAME, host_name=host)
-    return {"process_template": {"policy": policy, "cwd": os.getcwd()}}
+def _split(items: list, populations: int) -> list[list]:
+    """Split `items` into `populations` contiguous parts, in order, the first ones larger by one."""
+    share, extra = divmod(len(items), populations)
+    parts, first = [], 0
+    for i in range(populations):
+        count = share + (i < extra)
+        parts.append(items[first : first + count])
+        first += count
+    return parts
 
 
 def _complete(result: PopulationResult) -> bool:

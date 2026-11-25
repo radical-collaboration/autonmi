@@ -7,7 +7,7 @@ A population is a contiguous share of a campaign's agents, run together. It has:
 - a Flowgentic agent host, which starts its agents in batches, caps how many are live at once, and
   resumes those that suspended once their tasks end;
 - a runner for the agents' kind: Flowgentic's `LoopRunner` for tool-calling agents, AUTONMI's
-  `ScriptRunner` for scripted ones (see [Agent definitions](agents.md));
+  own for scripted ones (see [Agent definitions](agents.md));
 - a fleet of model replicas, with this population's share of each replica's admission caps
   (see [Services](services.md));
 - the campaign's store, and a client of one of the tool services.

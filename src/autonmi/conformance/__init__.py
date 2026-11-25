@@ -58,7 +58,7 @@ from pathlib import Path
 
 from autonmi.conformance._checks import CLAUSES, Finding, RunResult, check_run, compare
 
-__all__ = ["CLAUSES", "RUNS", "Finding", "Report", "conform"]
+__all__ = ["RUNS", "Finding", "Report", "conform"]
 
 RUNS = ("one", "two", "suspended", "dragon")
 _POPULATIONS = {"one": 1, "two": 2, "suspended": 1, "dragon": 2}
@@ -115,7 +115,7 @@ class Report:
         }
 
 
-def dragon_available() -> bool:
+def _dragon_available() -> bool:
     """Dragon imports here, and `AUTONMI_DRAGON_TEST=1` says this is a node where it can run."""
     return importlib.util.find_spec("dragon") is not None and os.environ.get("AUTONMI_DRAGON_TEST") == "1"
 
@@ -170,12 +170,12 @@ def conform(
         if name not in RUNS:
             raise ValueError(f"unknown run {name!r}: the runs are {RUNS}")
         if name == "dragon":
-            if dragon == "off" or (dragon == "auto" and not dragon_available()):
+            if dragon == "off" or (dragon == "auto" and not _dragon_available()):
                 report.findings.append(
                     Finding("dragon", "the run under Dragon", True, "skipped: no Dragon here", skipped=True)
                 )
                 continue
-            if not dragon_available():
+            if not _dragon_available():
                 report.findings.append(
                     Finding(
                         "dragon",

@@ -10,7 +10,7 @@ OpenAI chat completions.
         server.url    # http://127.0.0.1:<port>
 
 With `refuse=N` it answers its first N chat requests 503, as a server that is not ready yet does:
-the fleet waits it out (`autonmi.models.ServerRecovery`) and sends them again.
+the fleet waits it out (`autonmi.models`) and sends them again.
 """
 
 from __future__ import annotations

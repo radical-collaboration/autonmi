@@ -15,7 +15,11 @@ from collections import Counter
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
+from autonmi.agent import ROW_FIELDS, TASK_COUNTS
+from autonmi.campaign import _split
 from autonmi.conformance._instrument import KIT_DIR
+
+__all__ = ["CAMPAIGN_CHECKS", "CLAUSES", "Finding", "RunResult", "check_run", "compare"]
 
 CLAUSES = {
     "A1": "The definition, its factory and its task functions live at a module's top level, and the "
@@ -53,19 +57,6 @@ CLAUSES = {
     "G7": "Each component's telemetry is complete, and the run's MiniApp report says so.",
 }
 
-TASK_FIELDS = ("tasks_ok", "tasks_failed", "tasks_cancelled", "tasks_refused")
-OUTCOMES = {"tasks_ok": "ok", "tasks_failed": "error", "tasks_cancelled": "cancelled", "tasks_refused": "refused"}
-RESERVED = (
-    "status",
-    "error",
-    "t_start",
-    "t_end",
-    "suspensions",
-    "model_calls",
-    "model_wait_s",
-    "model_service_s",
-    *TASK_FIELDS,
-)
 # the campaign's own checks, which it writes beside the application's (app/checks.json, the run's report)
 CAMPAIGN_CHECKS = (
     "every_agent_has_a_row",
@@ -89,17 +80,6 @@ class Finding:
 
     def to_dict(self) -> dict:
         return asdict(self)
-
-
-def split(ids: list[str], populations: int) -> dict[str, list[str]]:
-    """The agents of each population, as the campaign splits them: in order, the first ones larger."""
-    share, extra = divmod(len(ids), populations)
-    out, first = {}, 0
-    for i in range(populations):
-        n = share + (i < extra)
-        out[f"p{i:03d}"] = ids[first : first + n]
-        first += n
-    return out
 
 
 def _json(path: Path):
@@ -164,7 +144,7 @@ def check_run(
     found("the run ends in its time limit, with exit status 0", rc == 0, "; ".join(why), "", "either")
 
     # --- rows ---
-    expected = split(ids, populations) if ids else {}
+    expected = {f"p{i:03d}": part for i, part in enumerate(_split(ids, populations))} if ids else {}
     rows: dict[str, dict] = {}
     raw: dict[str, dict] = {}
     tasks: dict[str, dict] = {}
@@ -218,7 +198,7 @@ def check_run(
         if unserialisable:
             detail.append(f"rows that do not serialise to JSON: {_some(unserialisable, 2)}")
         found("every row has agent_id and finished, and serialises", not detail, "; ".join(detail), "R1")
-        reserved = sorted({k for r in raw_rows for k in r if k in RESERVED})
+        reserved = sorted({k for r in raw_rows for k in r if k in ROW_FIELDS})
         found(
             "no row sets a field AUTONMI adds",
             not reserved,
@@ -241,9 +221,9 @@ def check_run(
             )
         else:
             wrong = [
-                f"{a}: {', '.join(f'{k} {r.get(k)} vs {(tasks.get(a) or {}).get(o, 0)}' for k, o in OUTCOMES.items() if r.get(k) != (tasks.get(a) or {}).get(o, 0))}"
+                f"{a}: {', '.join(f'{k} {r.get(k)} vs {(tasks.get(a) or {}).get(o, 0)}' for k, o in TASK_COUNTS.items() if r.get(k) != (tasks.get(a) or {}).get(o, 0))}"
                 for a, r in rows.items()
-                if any(r.get(k) != (tasks.get(a) or {}).get(o, 0) for k, o in OUTCOMES.items())
+                if any(r.get(k) != (tasks.get(a) or {}).get(o, 0) for k, o in TASK_COUNTS.items())
             ]
             found(
                 "AUTONMI's task counts in each row equal the kit's records",
@@ -492,7 +472,7 @@ def check_run(
 
 def compare(base: RunResult, other: RunResult, stable: tuple[str, ...]) -> Finding:
     """Each agent's end and result are the same in `other` as in `base`."""
-    fields = ("status", "finished", "model_calls", "simulations", "kit_tasks_ok", *TASK_FIELDS, *stable)
+    fields = ("status", "finished", "model_calls", "simulations", "kit_tasks_ok", *TASK_COUNTS, *stable)
     diffs: dict[str, list[str]] = {}
     for a, b in base.rows.items():
         o = other.rows.get(a)

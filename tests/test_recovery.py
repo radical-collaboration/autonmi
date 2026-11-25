@@ -312,7 +312,7 @@ def test_each_new_run_goes_to_the_variant_with_the_fewest_in_flight():
     """The runner's choice among a scripted agent's tool variants, one per GPU under Dragon."""
     from concurrent.futures import Future
 
-    from autonmi.scripted import ScriptedAgent, ScriptRunner
+    from autonmi.scripted import ScriptedAgent, _ScriptRunner
 
     class Runtime:
         def __init__(self):
@@ -324,7 +324,7 @@ def test_each_new_run_goes_to_the_variant_with_the_fewest_in_flight():
 
     runtime = Runtime()
     agent = ScriptedAgent(start=dict, step=None, simulate="gpu0")
-    runner = ScriptRunner(None, agent, runtime, None, variants=["gpu0", "gpu1"])
+    runner = _ScriptRunner(None, agent, runtime, None, variants=["gpu0", "gpu1"])
     for c in range(3):
         runner._submit("a0", f"c{c}", {}, "0")
     runtime.sent[1][1].set_result(1)  # gpu1's only run ends
@@ -333,29 +333,29 @@ def test_each_new_run_goes_to_the_variant_with_the_fewest_in_flight():
 
 
 def test_several_gpus_for_tool_calling_agents_are_refused():
+    from autonmi._placement import on_dragon_gpus
     from autonmi.agent import ToolAgent
-    from autonmi.pools import on_dragon_gpus
 
     with pytest.raises(ValueError, match="takes one GPU"):
         on_dragon_gpus(ToolAgent(system_prompt="", tools=[]), [0, 1])
 
 
 def test_negative_retries_are_refused():
-    from autonmi.scripted import ScriptedAgent, ScriptRunner
+    from autonmi.scripted import ScriptedAgent, _ScriptRunner
 
     with pytest.raises(ValueError, match="retries"):
-        ScriptRunner(None, ScriptedAgent(start=dict, step=None, simulate=None), None, None, retries=-1)
+        _ScriptRunner(None, ScriptedAgent(start=dict, step=None, simulate=None), None, None, retries=-1)
     with pytest.raises(ValueError, match="max_retries"):
-        ScriptRunner(None, ScriptedAgent(start=dict, step=None, simulate=None), None, None, max_retries=-1)
+        _ScriptRunner(None, ScriptedAgent(start=dict, step=None, simulate=None), None, None, max_retries=-1)
 
 
 # --- GPUs ---------------------------------------------------------------------------------------------
 
 
 def _no_gpu_variables(monkeypatch) -> None:
-    from autonmi.pools import GPU_VARIABLES
+    from autonmi.pools import _GPU_VARIABLES
 
-    for name in GPU_VARIABLES:
+    for name in _GPU_VARIABLES:
         monkeypatch.delenv(name, raising=False)
 
 
@@ -402,23 +402,23 @@ def test_a_population_on_gpus_runs_each_simulation_on_one_of_them(population, tm
 def test_gpu_ids_are_positions_in_the_jobs_list(monkeypatch):
     from recovery_toy import simulate
 
-    from autonmi.pools import GpuPools, gpu_env, local_gpus, split_gpus
+    from autonmi.pools import GpuPools, _gpu_env, _local_gpus, _split_gpus
 
     _no_gpu_variables(monkeypatch)
-    assert gpu_env(3) == {"CUDA_VISIBLE_DEVICES": "3"} and local_gpus() in ([], list(range(len(local_gpus()))))
-    assert gpu_env("") == {"CUDA_VISIBLE_DEVICES": "", "ROCR_VISIBLE_DEVICES": "", "HIP_VISIBLE_DEVICES": ""}
+    assert _gpu_env(3) == {"CUDA_VISIBLE_DEVICES": "3"} and _local_gpus() in ([], list(range(len(_local_gpus()))))
+    assert _gpu_env("") == {"CUDA_VISIBLE_DEVICES": "", "ROCR_VISIBLE_DEVICES": "", "HIP_VISIBLE_DEVICES": ""}
     monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "4,6")
-    assert gpu_env(1) == {"CUDA_VISIBLE_DEVICES": "6"} and local_gpus() == [0, 1]
+    assert _gpu_env(1) == {"CUDA_VISIBLE_DEVICES": "6"} and _local_gpus() == [0, 1]
     with pytest.raises(ValueError, match="not one of this job's"):
-        gpu_env(2)
+        _gpu_env(2)
     pools = GpuPools([0, 1])
     try:
         assert {f.result(timeout=60)["gpu"] for f in [pools.submit(simulate, i) for i in range(4)]} == {"4", "6"}
     finally:
         pools.shutdown()
     monkeypatch.setenv("ROCR_VISIBLE_DEVICES", "1,3")  # AMD: only ROCR's, so that HIP numbers from 0
-    assert gpu_env(1) == {"ROCR_VISIBLE_DEVICES": "3"}
-    assert split_gpus([0, 1, 2, 3], 1, 2) == [1, 3] and split_gpus([0, 1], 2, 3) == [0]
+    assert _gpu_env(1) == {"ROCR_VISIBLE_DEVICES": "3"}
+    assert _split_gpus([0, 1, 2, 3], 1, 2) == [1, 3] and _split_gpus([0, 1], 2, 3) == [0]
 
 
 def test_cpu_simulations_in_worker_processes_see_no_gpu(population, tmp_path, monkeypatch):
@@ -455,7 +455,7 @@ def test_a_campaign_refuses_simulation_gpus_it_cannot_read(tmp_path, monkeypatch
     for bad, match in (("most", "None, 'all', a list"), ("all", "no GPU")):
         campaign = Campaign(None, Toy(2), CampaignConfig(run_dir=str(tmp_path / bad), simulation_gpus=bad))
         with pytest.raises(ValueError, match=match):
-            campaign._node_gpus(None)
+            campaign._population_gpus([None])
 
 
 def test_a_campaign_shares_its_gpus_the_same_way_under_dragon(tmp_path):

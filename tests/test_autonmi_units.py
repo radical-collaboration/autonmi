@@ -23,18 +23,15 @@ def test_read_endpoints(tmp_path):
     assert read_endpoints(f) == ["http://a:1", "http://b:2"]
 
 
-def test_model_transports_have_the_demos_settings(tmp_path):
-    from autonmi.models import model_transports
+def test_model_transports_have_the_settings_defaults(tmp_path):
+    from dataclasses import asdict
+
+    from autonmi.models import ModelSettings, _model_transports
 
     (tmp_path / "endpoints").write_text("http://a:1/\nhttp://b:2\n")
     (tmp_path / "api-key").write_text("secret\n")
-    model = {
-        "endpoints_file": str(tmp_path / "endpoints"),
-        "api_key_file": str(tmp_path / "api-key"),
-        "name": "Qwen3-8B",
-        "max_tokens": 512,
-    }
-    a, b = model_transports(model)
+    model = ModelSettings(endpoints_file=str(tmp_path / "endpoints"), api_key_file=str(tmp_path / "api-key"))
+    a, b = _model_transports(model)
     assert (a.base_url, b.base_url) == ("http://a:1/v1", "http://b:2/v1")
     assert a.model == "Qwen3-8B"
     assert a.params == {
@@ -42,9 +39,9 @@ def test_model_transports_have_the_demos_settings(tmp_path):
         "max_tokens": 512,
         "extra_body": {"chat_template_kwargs": {"enable_thinking": False}},
     }
-    assert "secret" not in json.dumps(model)  # the key stays in its file
+    assert "secret" not in json.dumps(asdict(model))  # the key stays in its file
     with pytest.raises(ValueError):
-        model_transports({"endpoints": []})
+        _model_transports(ModelSettings())
 
 
 def test_wait_for_servers(tmp_path):
@@ -59,23 +56,25 @@ def test_wait_for_servers(tmp_path):
     with FakeVllm(ToolStub()) as server:
         f.write_text(server.url + "\n")
         model = asyncio.run(wait_for_servers(f, tmp_path / "api-key", wait_s=5, poll_s=0.05))
-    assert model["endpoints"] == [server.url]
-    assert model["api_key_file"] == str(tmp_path / "api-key") and "api_key" not in model
-    assert model["thinking_off"] == {"enable_thinking": False} and model["max_tokens"] == 512
+    assert list(model.endpoints) == [server.url] and model.poll_s == 0.05
+    assert model.api_key_file == str(tmp_path / "api-key")
+    assert model.thinking_off == {"enable_thinking": False} and model.max_tokens == 512
 
 
 def test_server_recovery_follows_a_requeued_model_job(tmp_path):
     """A replica is back once its server answers; after a requeue (new ports, a new key) its
     transport is rebuilt from the model job's files."""
-    from autonmi.models import ServerRecovery, model_recovery, model_transports
+    from dataclasses import replace
+
+    from autonmi.models import ModelSettings, _model_recovery, _model_transports, _ServerRecovery
 
     endpoints, key = tmp_path / "endpoints", tmp_path / "api-key"
     endpoints.write_text("http://a:1\nhttp://b:2\n")
     key.write_text("k1\n")
-    model = {"endpoints_file": str(endpoints), "api_key_file": str(key)}
+    model = ModelSettings(endpoints_file=str(endpoints), api_key_file=str(key))
     up: set[str] = set()
-    transports = model_transports(model)
-    rec = ServerRecovery(model, transports, health=lambda url: url in up)
+    transports = _model_transports(model)
+    rec = _ServerRecovery(model, transports, health=lambda url: url in up)
     assert asyncio.run(rec.check(0)) is None  # not answering yet
     up.add("http://a:1")
     assert asyncio.run(rec.check(0)) is transports[0]  # back in place: the same transport
@@ -86,8 +85,8 @@ def test_server_recovery_follows_a_requeued_model_job(tmp_path):
     up.add("http://a:9")
     new = asyncio.run(rec.check(0))
     assert new is not transports[0] and new.base_url == "http://a:9/v1"
-    assert model_recovery({**model, "outage_s": 0}, transports) is None
-    assert model_recovery(model, transports).outage_s == 1800.0  # the demo's
+    assert _model_recovery(replace(model, outage_s=0), transports) is None
+    assert _model_recovery(model, transports).outage_s == 1800.0
 
 
 # --- the checks across components ----------------------------------------------------------------
@@ -172,17 +171,9 @@ def _toy():
     return Toy(4)
 
 
-def test_a_campaign_refuses_a_key_in_its_settings_and_a_used_run_directory(tmp_path):
+def test_a_campaign_refuses_a_used_run_directory(tmp_path):
     from autonmi import Campaign, CampaignConfig
-    from autonmi.models import api_key
-    from autonmi.population import PopulationConfig
 
-    keyed = PopulationConfig(model={"endpoints": ["http://a:1"], "api_key": "secret"})
-    with pytest.raises(ValueError, match="api_key_file"):
-        Campaign(None, _toy(), CampaignConfig(run_dir=str(tmp_path / "a"), population=keyed))
-    with pytest.raises(ValueError, match="api_key_file"):
-        api_key({"api_key": "secret"})
-    assert not (tmp_path / "a" / "campaign.json").exists()
     (tmp_path / "b" / "populations").mkdir(parents=True)
     with pytest.raises(ValueError, match="already holds a run"):
         Campaign(None, _toy(), CampaignConfig(run_dir=str(tmp_path / "b"), runtime="dragon"))

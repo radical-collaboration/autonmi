@@ -41,7 +41,7 @@ configure the job scripts, the tests and debugging.
 | `cap_tokens`, `cap_requests` | 235,000, 96 | admission per model replica, across every population; `cap_tokens=0` counts requests only |
 | `reply_reserve` | 64 | tokens counted for each reply |
 | `stub_replicas` | 1 | replicas of the application's stub |
-| `model` | None | the model servers' settings ([Model servers](../guides/model-servers.md)); None: the stub |
+| `model` | None | the model servers' `autonmi.models.ModelSettings` ([Model servers](../guides/model-servers.md)); None: the stub |
 | `retries` | 2 | runs again of a scripted agent's simulation whose worker died; scripted agents only |
 | `max_retries` | None | lost simulations the population runs again, at most, over all its agents; past it a lost simulation fails its agent; None: no cap. Scripted agents only: a population of tool-calling agents warns and ignores it |
 | `rhapsody_telemetry` | True | RHAPSODY's telemetry, checkpoint and `MiniApp` part for the population's engine |

@@ -32,7 +32,7 @@ can call the model in the middle of its own code, as `Model` does between steps:
 whose decision logic already awaits its model (fusion's Generator) runs unchanged. Only
 simulations need to be actions: they are where an agent suspends.
 
-`ScriptRunner` is a Flowgentic runner for the agent host, beside Flowgentic's `LoopRunner` for
+`_ScriptRunner` is a Flowgentic runner for the agent host, beside Flowgentic's `LoopRunner` for
 tool-calling agents. Because the state is data, a suspended agent holds no memory: its state goes to
 the store with the tasks it waits on, and comes back when they end. A repeat of a task is safe: the
 tool runtime keys it by agent, call and step, and the runner refuses a `call_id` an agent already used.
@@ -59,6 +59,21 @@ from typing import Any
 from flowgentic.host import AgentState, Finished, Suspended, activity, wait
 
 from autonmi.pools import lost
+
+__all__ = [
+    "Action",
+    "Ask",
+    "Done",
+    "Lookup",
+    "Model",
+    "Remember",
+    "Report",
+    "ScriptedAgent",
+    "Simulate",
+    "SimulateAll",
+    "SimulationFailed",
+    "TaskFailed",
+]
 
 Ask = Callable[..., Awaitable[str]]  # ask(messages, **kwargs) -> the reply's text
 
@@ -122,7 +137,7 @@ class TaskFailed:
     cancelled: bool = False
 
 
-TASK_ERRORS = ("raise", "value")
+_TASK_ERRORS = ("raise", "value")
 
 
 @dataclass
@@ -146,7 +161,7 @@ class ScriptedAgent:
     on_call: Callable | None = None
 
 
-class ScriptRunner:
+class _ScriptRunner:
     """Runs scripted agents in Flowgentic's agent host (its `Runner` protocol)."""
 
     def __init__(
@@ -173,8 +188,8 @@ class ScriptRunner:
         self.runtime = runtime
         self.store = store
         self.key_prefix = key_prefix
-        if agent.task_errors not in TASK_ERRORS:
-            raise ValueError(f"task_errors is {agent.task_errors!r}: one of {TASK_ERRORS}")
+        if agent.task_errors not in _TASK_ERRORS:
+            raise ValueError(f"task_errors is {agent.task_errors!r}: one of {_TASK_ERRORS}")
         step = agent.step
         # a coroutine function, or an object whose __call__ is one, gets `ask`
         self._asks = inspect.iscoroutinefunction(step) or (
