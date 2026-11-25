@@ -15,6 +15,12 @@ import socket
 import time
 
 
+def visible_gpus() -> str | None:
+    """The variable that pins this process to its GPUs: `ROCR_VISIBLE_DEVICES` on AMD, where Dragon
+    and the pools set it, else `CUDA_VISIBLE_DEVICES`."""
+    return os.environ.get("ROCR_VISIBLE_DEVICES") or os.environ.get("CUDA_VISIBLE_DEVICES")
+
+
 def simulate(x: float, die: bool = False, marker: str = "", cuda: bool = False, fail: bool = False) -> dict:
     time.sleep(0.05)
     if fail:
@@ -27,7 +33,7 @@ def simulate(x: float, die: bool = False, marker: str = "", cuda: bool = False, 
         "x": x,
         "y": 2 * x,
         "pid": os.getpid(),
-        "gpu": os.environ.get("CUDA_VISIBLE_DEVICES"),
+        "gpu": visible_gpus(),
         "host": socket.gethostname(),
     }
     if cuda:  # what CUDA itself sees: one device, the one the variable names

@@ -15,3 +15,4 @@ AUTONMI's notable changes, newest first, in the format of [Keep a Changelog](htt
 ### Fixed
 
 - The tests no longer leave `rhapsody.session.*` and `asyncflow.session.*` directories in the checkout: they run in a temporary directory.
+- The Dragon GPU tests pass on AMD GPUs: the toy simulation reports `ROCR_VISIBLE_DEVICES`, which Dragon and the pools set there, and `tests/dragon_nodes.py gpu` uses PyTorch only when it is installed.
