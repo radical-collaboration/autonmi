@@ -78,7 +78,7 @@ def test_a_fixed_number_of_simulations():
             assert physics.expected_sims(c, b) == k
             t, d = physics.reference(c, b)
             for n in range(1, k + 1):
-                s, done, nxt = physics.analysis(c, t, d, n, b)
+                _s, done, nxt = physics.analysis(c, t, d, n, b)
                 assert done == (n == k)
                 if not done:
                     t, d = nxt
@@ -88,7 +88,7 @@ def test_a_fixed_number_of_simulations():
 def test_uniform_durations_stay_in_range():
     b = Benchmark(sim_distribution="uniform", sim_range_s=(30.0, 300.0))
     xs = [physics.sim_seconds(physics.candidate(i, b), 800.0, 0.1, b) for i in range(2000)]
-    assert 30.0 <= min(xs) and max(xs) <= 300.0
+    assert min(xs) >= 30.0 and max(xs) <= 300.0
     assert 150 < sum(xs) / len(xs) < 180
     assert b.sim_mean_s == 165.0
 

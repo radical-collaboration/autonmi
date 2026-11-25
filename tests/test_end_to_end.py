@@ -37,7 +37,7 @@ def campaign(
 
 
 def check(summary: dict, agents: int, bench: Benchmark) -> None:
-    assert summary["checks"] == {k: True for k in summary["checks"]}, summary["checks"]
+    assert summary["checks"] == dict.fromkeys(summary["checks"], True), summary["checks"]
     assert summary["ok"]
     assert Benchmark.from_dict(summary["params"]["benchmark"]) == bench  # the parameters, recorded
     v = summary["verification"]

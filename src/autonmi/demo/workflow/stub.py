@@ -85,7 +85,10 @@ class WorkflowStub(BaseChatModel):
         human = next(m for m in messages if isinstance(m, HumanMessage))
         cid = CID.search(str(human.content)).group(0)
         results = [m for m in messages if isinstance(m, ToolMessage)]
-        by = lambda name: [_data(m) for m in results if m.name == name]
+
+        def by(name):
+            return [_data(m) for m in results if m.name == name]
+
         lookups, sims, analyses = by("lookup_reference"), by("simulate"), by("analyze")
         if by("report"):
             return None

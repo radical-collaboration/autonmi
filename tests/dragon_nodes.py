@@ -19,6 +19,7 @@ report is written, as `dragon_recovery.py` does.
 from __future__ import annotations
 
 import asyncio
+import importlib.util
 import json
 import os
 import sys
@@ -42,7 +43,7 @@ async def main(mode: str, report: Path, args: list[str]) -> dict:
         toy = recovery_toy.Toy(4 * populations)
         pcfg, gpus = PopulationConfig(workers=2, stagger_interval_s=0.0), None
     elif mode == "gpu":
-        cuda = os.environ.get("AUTONMI_DRAGON_CUDA", "1") == "1"
+        cuda = os.environ.get("AUTONMI_DRAGON_CUDA", "1") == "1" and importlib.util.find_spec("torch") is not None
         toy = recovery_toy.Toy(4 * populations, cuda=cuda)
         pcfg = PopulationConfig(workers=0, gpu_slots=1, stagger_interval_s=0.0)
         gpus = json.loads(args[1]) if len(args) > 1 else "all"
@@ -51,10 +52,11 @@ async def main(mode: str, report: Path, args: list[str]) -> dict:
     # population tasks are processes; AUTONMI_KILL_GRACE: how long one may take to exit after its result
     grace = os.environ.get("AUTONMI_KILL_GRACE")
     options = {"kill_grace": float(grace)} if grace else {}
+    run_dir = report.with_suffix(".run")  # a run directory of its own, beside the report
     backend = await DragonNativeExecutionBackend(workers_per_node=0, **options)
-    flow = await WorkflowEngine.create(backend=backend)
+    flow = await WorkflowEngine.create(backend=backend, work_dir=str(run_dir))  # not the working directory: tests/
     config = CampaignConfig(
-        run_dir=str(report.with_suffix(".run")),  # a run directory of its own, beside the report
+        run_dir=str(run_dir),
         runtime="dragon",
         populations=populations,
         telemetry=None,

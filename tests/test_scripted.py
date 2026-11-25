@@ -280,7 +280,7 @@ def test_a_lookup_with_no_lookup_given_says_so():
 
     agent = ScriptedAgent(start=lambda a, i: {}, step=lambda s, e: (s, Lookup("x")), simulate=None)
     runner = ScriptRunner(None, agent, None, None)
-    with pytest.raises(TypeError, match="no ScriptedAgent.lookup"):
+    with pytest.raises(TypeError, match=r"no ScriptedAgent\.lookup"):
         asyncio.run(runner._run("a0", {}, None, {"calls": 0, "sims": 0, "ids": []}))
 
 

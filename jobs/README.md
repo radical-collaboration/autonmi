@@ -2,7 +2,7 @@
 
 `jobs/scale` runs the benchmark's campaign at a fixed size, from 1,000 agents on one CPU node to
 300,000 on 30, as a chain of Slurm jobs. It uses `jobs/submit`, so any size it doesn't have can be
-run with that directly (see the main README, "A campaign across nodes").
+run with that directly ("Across nodes" in `docs/demo/slurm.md`).
 
 ## Quick start
 
@@ -37,7 +37,7 @@ Add `stub` to run a size with the stub model and no GPU job, to check the CPU si
 
 ## Set up once
 
-1. **The environment**, as in the main README: Dragon, vLLM and the rest in `AUTONMI_VENV`, with the
+1. **The environment**, as in `docs/demo/slurm.md`: Dragon, vLLM and the rest in `AUTONMI_VENV`, with the
    versions in `requirements-ci.txt`. Across nodes, RHAPSODY's native backend needs `hosts=`, which the
    version pinned there has.
 2. **The settings.** Copy `jobs/local.env.example` to `jobs/local.env` (git ignores it) and fill it in.

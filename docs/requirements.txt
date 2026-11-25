@@ -1,0 +1,13 @@
+# The documentation's build (mkdocs.yml): `pip install -r docs/requirements.txt`, then
+# `mkdocs build --strict`. The API reference reads src/ as source, so the build needs neither the
+# package nor its dependencies.
+mkdocs==1.6.1
+mkdocs-material==9.8.2
+mkdocstrings[python]==1.0.8
+mkdocstrings-python==2.0.11
+pymdown-extensions==13.1.2
+mkdocs-gen-files==0.6.1
+mkdocs-literate-nav==0.6.3
+mkdocs-section-index==0.3.12
+# formats the API reference's signatures
+ruff==0.17.6

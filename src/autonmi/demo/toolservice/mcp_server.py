@@ -25,9 +25,9 @@ from pathlib import Path
 
 from mcp.server.mcpserver import MCPServer
 
-from autonmi.toolservice import cpu_s, free_ports, stop_servers, wait_port  # noqa: F401 - cpu_s for the demo's callers
 from autonmi.demo.config import Benchmark
 from autonmi.demo.workflow import physics
+from autonmi.toolservice import cpu_s, free_ports, stop_servers, wait_port  # noqa: F401 - cpu_s for the demo's callers
 
 
 def make_server(bench: Benchmark) -> MCPServer:
