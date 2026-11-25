@@ -7,10 +7,10 @@ and under Dragon on one node, nothing is placed: everything runs on that node.
 
 Under one Dragon runtime that spans several nodes, the campaign uses every node:
 
-- **Populations** go to the nodes in contiguous blocks (`autonmi._placement.assign_hosts`): population
-  `i` of `P` goes to node `i × N // P`, the mini-app's node being node 0. 6 populations on 3 nodes
-  give 2 per node; 6 on 4 give 2, 1, 2, 1. With fewer populations than nodes, some nodes get none:
-  2 on 4 go to the first and the third.
+- **Populations** go to the nodes in contiguous blocks: population `i` of `P` goes to node
+  `i × N // P`, the mini-app's node being node 0. 6 populations on 3 nodes give 2 per node; 6 on 4
+  give 2, 1, 2, 1. With fewer populations than nodes, some nodes get none: 2 on 4 go to the first
+  and the third.
 - **A population's process** runs on its node, and its engine's native backend keeps its workers
   there (RHAPSODY's `hosts=`). Give each population its node's share of cores in `workers`.
 - **The store**: RaDEX's dictionary has `store_managers` managers on every node.
