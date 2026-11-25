@@ -69,6 +69,8 @@ calls.
 | `AUTONMI_STACKS` | the screening mini-app, populations under Dragon | write every thread's stack every so many seconds ([Run under Dragon](../guides/dragon.md)) |
 | `AUTONMI_DRAGON_TEST`, `AUTONMI_DRAGON_GPU`, `AUTONMI_DRAGON_GPUS`, `AUTONMI_DRAGON_LAUNCH`, `AUTONMI_DRAGON_POPULATIONS`, `AUTONMI_DRAGON_NODE_GPUS`, `AUTONMI_DRAGON_AGENTS`, `AUTONMI_DRAGON_CUDA`, `AUTONMI_KILL_GRACE` | the Dragon tests; the conformance kit reads `AUTONMI_DRAGON_TEST` | which Dragon tests run, and how ([Run under Dragon](../guides/dragon.md)) |
 | `AUTONMI_VENV`, `AUTONMI_OVERLAY`, `AUTONMI_RUNS`, `AUTONMI_MODEL`, `AUTONMI_CUDART` | the job scripts, from `jobs/local.env` | the environment, more paths on `PYTHONPATH`, the run directories, the model's weights, the CUDA runtime for Dragon |
+| `AUTONMI_DRAGON_ARGS` | `jobs/campaign.sh`, on several nodes | the `dragon` options for the cluster's transport and network, a bash array |
+| `AUTONMI_NODE_MEM`, `AUTONMI_NODE_PROCESSES`, `AUTONMI_NODE_WORKERS`, `AUTONMI_GPU_CPUS`, `AUTONMI_GPU_MEM_GB`, `AUTONMI_CAP_TOKENS`, `AUTONMI_QOS_TEST`, `AUTONMI_QOS_CAMPAIGN`, `AUTONMI_QOS_MODEL`, `AUTONMI_DRAGON_LOG` | `jobs/scale` | the cluster's node sizes, admission cap, Slurm QOS and Dragon logs (`jobs/README.md`) |
 | `AUTONMI_MODEL_NAME`, `AUTONMI_TOOL_PARSER`, `AUTONMI_REASONING`, `AUTONMI_REASONING_START`, `AUTONMI_REASONING_END`, `AUTONMI_TP`, `AUTONMI_VLLM_ARGS`, `AUTONMI_VLLM_RESTARTS` | the model job | the model servers ([Model servers](../guides/model-servers.md)) |
 | `AUTONMI_RUNS` | `autonmi-launch` | where runs go, without `--runs-dir` |
 | `AUTONMI_LIVE_STATE` | `live/stack.sh` | the live dashboard's state directory |

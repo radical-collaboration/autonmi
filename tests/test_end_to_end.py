@@ -84,6 +84,78 @@ def test_local_campaign(tmp_path):
     check(summary, agents, bench_for(agents))
     assert json.loads((tmp_path / "run" / "summary.json").read_text())["ok"]
     assert summary["results"]["thinking"] is None  # no reasoning knob
+    rb = summary["read_back"]
+    assert rb["reports_source"] == "store_original_client"  # a memory store: no fresh client
+    assert rb["errors"] == [] and rb["reports_differing_from_agents_records"] == 0
+
+
+def test_local_campaign_when_the_store_cant_be_read_back(tmp_path, monkeypatch):
+    """The read-back times out. The summary is still written, verified from
+    the agents' own records, and says so: `ok` is false only through the read-back check."""
+    import autonmi.demo.launch.campaign as campaign_module
+
+    def broken(store, n):
+        raise TimeoutError("DRAGON_TIMEOUT")
+
+    monkeypatch.setattr(campaign_module, "read_reports", broken)
+    agents = 50
+    summary = campaign(tmp_path, "local", agents)
+    rb = summary["read_back"]
+    assert rb["reports_source"] == "agents_records"
+    assert rb["reports_differing_from_agents_records"] is None
+    assert rb["errors"] and "DRAGON_TIMEOUT" in rb["errors"][0]
+    assert summary["verification"]["verified"] == agents
+    assert summary["checks"].pop("reports_read_back_from_store") is False
+    assert all(summary["checks"].values()), summary["checks"]
+    assert not summary["ok"]
+    assert not json.loads((tmp_path / "run" / "summary.json").read_text())["ok"]
+
+
+def test_read_back_tries_a_fresh_client_first_on_radex(monkeypatch):
+    import autonmi.demo.launch.campaign as campaign_module
+
+    class Store:
+        def __init__(self, fail):
+            self.fail = fail
+
+        def get(self, key, default=None):
+            if self.fail:
+                raise TimeoutError("stale")
+            return {"key": key}
+
+    opened = []
+    monkeypatch.setattr(campaign_module, "forget_store", lambda spec: None)
+    monkeypatch.setattr(campaign_module, "open_store", lambda spec: opened.append(spec) or Store(False))
+    reports, source, errors = campaign_module.read_back("radex:x", Store(True), 3, 10)
+    assert source == "store_fresh_client" and errors == [] and opened == ["radex:x"]
+    assert reports[physics.cid_of(0)] == {"key": f"report/{physics.cid_of(0)}"}
+    monkeypatch.setattr(campaign_module, "open_store", lambda spec: Store(True))
+    reports, source, errors = campaign_module.read_back("radex:x", Store(False), 3, 10)
+    assert source == "store_original_client" and len(errors) == 1 and errors[0].startswith("store_fresh_client")
+
+
+def test_with_deadline_leaves_a_stuck_call_behind():
+    import time
+
+    from autonmi.demo.launch.campaign import with_deadline
+
+    t = time.monotonic()
+    with pytest.raises(TimeoutError):
+        with_deadline(lambda: time.sleep(30), 0.2)
+    assert time.monotonic() - t < 5
+    assert with_deadline(lambda: 7, 5) == 7
+    with pytest.raises(ValueError):
+        with_deadline(lambda: int("x"), 5)
+
+
+def test_reports_from_rows():
+    from autonmi.demo.launch.verify import differing_reports, reports_from_rows
+
+    rows = [{"cid": physics.cid_of(0), "report": {"t": 1}}, {"cid": physics.cid_of(2), "report": None}]
+    reports = reports_from_rows(rows, 3)
+    assert reports == {physics.cid_of(0): {"t": 1}, physics.cid_of(1): None, physics.cid_of(2): None}
+    assert differing_reports({physics.cid_of(0): {"t": 2}, physics.cid_of(1): None}, rows) == 1
+    assert differing_reports(reports, rows) == 0
 
 
 @pytest.mark.parametrize("lookups", [1, 0])

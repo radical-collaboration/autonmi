@@ -4,6 +4,11 @@ Order: the store (RaDEX on a Dragon dictionary), the MCP reference-data servers,
 the model fleet (checked, not started: vLLM runs as a separate GPU job reached over HTTP), then the
 agent processes. Each component reports ready before the next starts. The agents start together on
 one signal; the campaign's wall time runs from that signal to the last agent process's report.
+
+Placement, when the runtime spans several nodes: the MCP servers, the tool services and the shared
+queues stay on the launcher's node (the services reach the servers on 127.0.0.1); the agent
+processes are spread over the nodes in contiguous blocks (`assign_hosts`), each with its reply queue
+on its node, and each runs its simulations on its own node's workers.
 """
 
 from __future__ import annotations
@@ -13,6 +18,7 @@ import json
 import os
 import platform
 import socket
+import threading
 import time
 import urllib.request
 from dataclasses import dataclass, field
@@ -21,9 +27,9 @@ from pathlib import Path
 from autonmi.demo.config import Benchmark, HostConfig, ModelConfig
 from autonmi.demo.host.agent_host import host_main
 from autonmi.demo.launch import characterize as ch
-from autonmi.demo.launch.runtime import DragonRuntime, LocalRuntime
-from autonmi.demo.launch.verify import rank, read_reports, verify
-from autonmi.demo.store import open_store
+from autonmi.demo.launch.runtime import DragonRuntime, LocalRuntime, assign_hosts
+from autonmi.demo.launch.verify import differing_reports, rank, read_reports, reports_from_rows, verify
+from autonmi.demo.store import forget_store, open_store
 from autonmi.demo.telemetry import CATEGORY, STATE_NAMES, percentiles
 from autonmi.demo.telemetry.live import LiveConfig
 from autonmi.demo.telemetry.vllm import VllmSampler, kv_capacity
@@ -280,6 +286,53 @@ def _sum(dicts: list[dict], key: str) -> float:
     return sum(d.get(key) or 0 for d in dicts)
 
 
+def with_deadline(fn, timeout_s: float):
+    """`fn()` in a daemon thread: its result, or TimeoutError after `timeout_s`. A call stuck in Dragon
+    is left behind in its thread, and can't keep the process from exiting."""
+    box: dict = {}
+
+    def target():
+        try:
+            box["value"] = fn()
+        except BaseException as exc:  # noqa: BLE001 - handed to the caller
+            box["error"] = exc
+
+    t = threading.Thread(target=target, daemon=True)
+    t.start()
+    t.join(timeout_s)
+    if t.is_alive():
+        raise TimeoutError(f"no answer after {timeout_s:.0f} s")
+    if "error" in box:
+        raise box["error"]
+    return box["value"]
+
+
+def read_back_timeout(n: int) -> float:
+    """At least 5 times a measured rate (10K reports in about 18 s on 2 nodes)."""
+    return max(300.0, n / 200)
+
+
+def read_back(spec: str, store, n: int, timeout_s: float) -> tuple[dict | None, str, list[str]]:
+    """Every report, read back from the store: first with a fresh client (on RaDEX), then with the
+    launcher's own. Launchers have timed out on their first read with the client attached at start-up.
+    Returns (reports or None, where they came from, the errors seen)."""
+    errors: list[str] = []
+
+    def fresh():
+        forget_store(spec)
+        return read_reports(open_store(spec), n)
+
+    tries = [("store_original_client", lambda: read_reports(store, n))]
+    if spec.startswith("radex:"):  # a memory store lives in this process: a fresh one would be empty
+        tries.insert(0, ("store_fresh_client", fresh))
+    for source, fn in tries:
+        try:
+            return with_deadline(fn, timeout_s), source, errors
+        except Exception as exc:  # noqa: BLE001 - recorded, then the next way
+            errors.append(f"{source}: {type(exc).__name__}: {exc}"[:300])
+    return None, "agents_records", errors
+
+
 async def run(cfg: LaunchConfig) -> dict:
     bench, model = cfg.bench, cfg.model
     n, p = bench.agents, cfg.processes
@@ -308,10 +361,12 @@ async def run(cfg: LaunchConfig) -> dict:
 
         # 3. the tool services, each for a share of the agent processes, each with clients on every server
         services = max(1, min(cfg.toolservices, p))
-        req_qs = [runtime.queue(8192) for _ in range(services)]
-        reply_qs = [runtime.queue(4096) for _ in range(p)]
-        ctrl_q = runtime.queue(256)
-        go_q = runtime.queue(p + 1)
+        head = runtime.head
+        placed = assign_hosts(p, runtime.nodes)  # each agent process's node
+        req_qs = [runtime.queue(8192, host=head) for _ in range(services)]
+        reply_qs = [runtime.queue(4096, host=placed[i]) for i in range(p)]
+        ctrl_q = runtime.queue(256, host=head)
+        go_q = runtime.queue(p + 1, host=head)
         control = Control(ctrl_q)
         for k in range(services):
             turn = k % len(mcp_urls)
@@ -322,7 +377,7 @@ async def run(cfg: LaunchConfig) -> dict:
                 "per_client": cfg.mcp_per_client,
                 "times_path": str(raw_dir / f"toolservice-{k}-times.npy"),
             }
-            runtime.start(service_main, (svc_cfg, req_qs[k], reply_qs, ctrl_q), f"toolservice-{k}")
+            runtime.start(service_main, (svc_cfg, req_qs[k], reply_qs, ctrl_q), f"toolservice-{k}", host=head)
         await control.expect("service-ready", services, 120.0)
         timeline["service_ready"] = time.time()
         print(f"[launch] {services} tool service(s) ready", flush=True)
@@ -350,10 +405,14 @@ async def run(cfg: LaunchConfig) -> dict:
             first += count
         for h in hosts:
             req_q = req_qs[h.index % services]
-            runtime.start(host_main, (h, req_q, reply_qs[h.index], ctrl_q, go_q), f"agent-host-{h.index}")
+            runtime.start(
+                host_main, (h, req_q, reply_qs[h.index], ctrl_q, go_q), f"agent-host-{h.index}", host=placed[h.index]
+            )
         ready = await control.expect("host-ready", p, 900.0)
         timeline["hosts_ready"] = time.time()
-        print(f"[launch] {p} agent processes ready: {[m[2] for m in ready]}", flush=True)
+        per_node = {node: placed.count(node) for node in runtime.nodes}
+        print(f"[launch] {p} agent processes ready on {len(runtime.nodes)} node(s) {per_node}: "
+              f"{[m[2] for m in ready]}", flush=True)  # fmt: skip
 
         # 6. the campaign, with the model servers' counters sampled throughout
         if model.kind == "openai":
@@ -366,6 +425,8 @@ async def run(cfg: LaunchConfig) -> dict:
         done = await control.expect("host-done", p, cfg.timeout_s)
         t_done = time.time()
         host_metrics = sorted((m[2] for m in done), key=lambda m: m["index"])
+        for m in host_metrics:
+            m["node"] = placed[m["index"]]
         print(f"[launch] all agents done in {t_done - t_go:.1f} s", flush=True)
 
         # 7. stop the tool service, read the counters, verify and rank
@@ -382,19 +443,38 @@ async def run(cfg: LaunchConfig) -> dict:
         service_metrics["mcp_servers_cpu_s"] = [None if c is None else round(c, 1) for c in mcp_cpu]
         service_metrics["lookups"] = lookup_record(raw_dir, services, t_go, cfg.step_s)
         vllm_after = {u: vllm_counters(u, model.api_key) for u in model.endpoints} if model.kind == "openai" else {}
-        reports = await asyncio.to_thread(read_reports, store, n)
         rows = []
         for i in range(p):
             with open(raw_dir / f"agents-{i}.jsonl") as f:
                 rows += [json.loads(line) for line in f]
+        t_read = time.time()
+        reports, source, read_errors = await asyncio.to_thread(read_back, store_spec, store, n, read_back_timeout(n))
+        read_s = round(time.time() - t_read, 1)
+        if reports is None:
+            reports = reports_from_rows(rows, n)
+        print(f"[launch] reports from {source} in {read_s} s" + (f"; {read_errors}" if read_errors else ""), flush=True)
         verification = verify(bench, reports, rows)
         ranking = rank(reports)
         timeline["verified"] = time.time()
-        dict_stats = runtime.dictionary_stats() if isinstance(runtime, DragonRuntime) else None
+        dict_stats = None
+        if isinstance(runtime, DragonRuntime):
+            try:
+                dict_stats = await asyncio.to_thread(with_deadline, runtime.dictionary_stats, 120)
+            except Exception as exc:  # noqa: BLE001 - recorded as missing
+                print(f"[launch] dictionary stats: {type(exc).__name__}: {exc}", flush=True)
         summary = summarize(
             cfg, runtime, timeline, t_go, t_done, host_metrics, service_metrics, verification, ranking, rows,
             fleet_info, vllm_before, vllm_after, dict_stats, merged_states(raw_dir, p, t_go, cfg.step_s), vllm_raw,
         )  # fmt: skip
+        from_store = source != "agents_records"
+        summary["read_back"] = {
+            "reports_source": source,
+            "read_s": read_s,
+            "errors": read_errors,
+            "reports_differing_from_agents_records": differing_reports(reports, rows) if from_store else None,
+        }
+        summary["checks"]["reports_read_back_from_store"] = from_store
+        summary["ok"] = all(summary["checks"].values())
         (run_dir / "summary.json").write_text(json.dumps(summary, indent=1) + "\n")
         print(f"[launch] summary: {run_dir / 'summary.json'}; ok={summary['ok']}", flush=True)
         return summary
@@ -760,5 +840,6 @@ def summarize(cfg, runtime, timeline, t_go, t_done, hosts, service, verification
         "dictionary": dict_stats,
         "hosts": hosts,
         "versions": versions(),
-        "node": socket.gethostname(),
+        "node": socket.gethostname(),  # the launcher's
+        "nodes": runtime.nodes,
     }

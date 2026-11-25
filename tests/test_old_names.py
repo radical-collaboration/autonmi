@@ -66,6 +66,18 @@ def test_old_variables_in_the_job_scripts():
     assert "RASCAL_VENV is now AUTONMI_VENV" in out.stderr and "RASCAL_TP" not in out.stderr
 
 
+def test_an_old_array_in_the_job_scripts_keeps_every_element():
+    script = (
+        "RASCAL_DRAGON_ARGS=(-t tcp --network-prefix '^(eth|ib)\\w*$')\n"
+        f"source {REPO / 'jobs' / 'old_names.sh'}\n"
+        "printf '%s\\n' \"${AUTONMI_DRAGON_ARGS[@]}\"\n"
+    )
+    out = subprocess.run(["bash", "-c", script], capture_output=True, text=True, check=False)
+    assert out.returncode == 0, out.stderr
+    assert out.stdout.split() == ["-t", "tcp", "--network-prefix", "^(eth|ib)\\w*$"], out.stdout
+    assert "RASCAL_DRAGON_ARGS is now AUTONMI_DRAGON_ARGS" in out.stderr
+
+
 def test_rascal_launch_is_autonmi_launch(capsys):
     import pytest
 

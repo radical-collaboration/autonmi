@@ -1,0 +1,184 @@
+#!/bin/bash
+# Scale runs: the benchmark's campaign at a fixed size, as a chain of Slurm jobs. See jobs/README.md.
+#
+#   jobs/scale dry-run RUNG [stub]  print the jobs it would submit, and submit nothing
+#   jobs/scale submit  RUNG [stub]  submit the rung's jobs and return at once
+#   jobs/scale status  RUNG [stub]  the jobs' states and the run's checks
+#   jobs/scale recover RUNG [stub]  if the campaign wrote no summary.json: verify from the agents' own records
+#   jobs/scale cancel  RUNG [stub]  cancel the rung's jobs
+#
+# RUNG: 1k, 10k, 100k or 300k agents. With `stub`, the stub model answers and no GPU job is submitted.
+# The cluster's settings come from jobs/local.env. GPUS, TIME, TIMEOUT and MODEL_TIME in the
+# environment override the rung's.
+set -euo pipefail
+REPO=$(cd "$(dirname "$0")/.." && pwd)
+SELF=$REPO/jobs/scale
+
+die() { echo "$*" >&2; exit 1; }
+usage() { sed -n '2,12p' "$SELF" | sed 's/^# \{0,1\}//'; exit 2; }
+
+what=${1:-} rung=${2:-} kind=${3:-model}
+case $what in dry-run | submit | status | recover | cancel) ;; *) usage ;; esac
+case $kind in model | stub) ;; *) usage ;; esac
+
+# Agents, CPU nodes, GPUs (one vLLM server each), requests in flight per server, MCP servers, the
+# campaign's time limit, the seconds its agents may take, and the model job's time limit.
+case $rung in
+1k) set -- 1000 1 1 96 4 00:40:00 900 02:00:00 ;;
+10k) set -- 10000 2 2 96 4 01:15:00 2700 02:00:00 ;;
+100k) set -- 100000 10 2 320 4 02:00:00 4800 08:00:00 ;;
+300k) set -- 300000 30 8 960 8 02:00:00 4800 08:00:00 ;;
+*) usage ;;
+esac
+AGENTS=$1 NODES=$2 GPUS=${GPUS:-$3} CAP=$4 MCP=$5 TIME=${TIME:-$6} TIMEOUT=${TIMEOUT:-$7} MODEL_TIME=${MODEL_TIME:-$8}
+
+[ -e "$REPO/jobs/local.env" ] || die "no jobs/local.env: copy jobs/local.env.example and fill it in (jobs/README.md)"
+export AUTONMI_DRAGON_LOG=${AUTONMI_DRAGON_LOG-INFO} # for local.env's AUTONMI_DRAGON_ARGS; the jobs inherit it
+# shellcheck source=/dev/null
+source "$REPO/jobs/local.env"
+# shellcheck source=/dev/null
+source "$REPO/jobs/old_names.sh"
+need() { for v in "$@"; do [ -n "${!v:-}" ] || die "$v is not set in jobs/local.env (jobs/README.md)"; done; }
+need AUTONMI_RUNS SLURM_ACCOUNT SLURM_CPU_PARTITION AUTONMI_NODE_MEM
+
+NODE_PROCESSES=${AUTONMI_NODE_PROCESSES:-2}
+WORKERS=${AUTONMI_NODE_WORKERS:-44} # of each agent process
+PROCESSES=$((NODES * NODE_PROCESSES))
+RUNS=$(realpath -m "$AUTONMI_RUNS")
+NAME=$rung
+[ "$kind" = stub ] && NAME=$rung-stub
+RUN=$RUNS/scale-$NAME
+FLEET=$RUNS/scale-$NAME-fleet
+STATE=$RUNS/scale-$NAME.jobs
+
+qos() { [ -n "${!1:-}" ] && printf -- '-q\n%s\n' "${!1}" || true; } # the sbatch options for a QOS that is set
+mapfile -t QOS_TEST < <(qos AUTONMI_QOS_TEST)
+mapfile -t QOS_CAMPAIGN < <(qos AUTONMI_QOS_CAMPAIGN)
+mapfile -t QOS_MODEL < <(qos AUTONMI_QOS_MODEL)
+
+SUBMITTED=()
+# Run one submit command; its job id goes in JOB. If Slurm refuses it, cancel what this run submitted
+# and stop, so that no job is left waiting on one that doesn't exist. A dry run prints the command.
+sub() {
+	local out
+	if [ "$what" = dry-run ]; then
+		JOB="<job$((${#SUBMITTED[@]} + 1))>"
+		SUBMITTED+=("$JOB")
+		echo "$JOB: $*"
+		return
+	fi
+	if ! out=$("$@") || [ -z "${out%%;*}" ]; then
+		echo "Slurm refused a job (its message is above): $*" >&2
+		if [ ${#SUBMITTED[@]} -gt 0 ]; then
+			scancel "${SUBMITTED[@]}" 2> /dev/null || true
+			echo "cancelled the jobs already submitted: ${SUBMITTED[*]}" >&2
+		fi
+		exit 1
+	fi
+	JOB=${out%%;*} # sbatch --parsable may print "id;cluster"
+	SUBMITTED+=("$JOB")
+}
+
+submit() {
+	cd "$REPO"
+	if [ "$NODES" -gt 1 ] && [ -z "${AUTONMI_DRAGON_ARGS+set}" ]; then
+		die "$rung runs on $NODES nodes: set AUTONMI_DRAGON_ARGS in jobs/local.env (jobs/README.md)"
+	fi
+	if [ "$kind" = model ]; then
+		need SLURM_GPU_PARTITION SLURM_GPU_GRES
+		[[ $SLURM_GPU_GRES =~ :[0-9]+$ ]] || die "SLURM_GPU_GRES=$SLURM_GPU_GRES must end in a count, such as gpu:1"
+	fi
+	if [ "$what" = submit ]; then
+		[ ! -e "$STATE" ] || die "$NAME was already submitted ($STATE): see '$SELF status $rung'. Remove the file to submit again."
+		for d in "$RUN" "$FLEET"; do
+			[ -z "$(ls -A "$d" 2> /dev/null)" ] || die "$d holds an earlier try: move it away first (mv $d $d.old)"
+		done
+		mkdir -p "$RUNS"
+	fi
+	local kill=(--kill-on-invalid-dep=yes) model='' stop='' options=() after fleet=$RUNS/fleet-none
+
+	sub jobs/submit test --parsable "${QOS_TEST[@]}" -J autonmi-dragon -N1 --cpus-per-task=32 --mem=64G --time=00:20:00
+	local test=$JOB
+	after=afterok:$test
+	if [ "$kind" = model ]; then
+		fleet=$FLEET
+		sub jobs/submit model "$FLEET" --parsable "${QOS_MODEL[@]}" -J autonmi-vllm -N1 \
+			--gres="${SLURM_GPU_GRES%:*}:$GPUS" --cpus-per-task=$((GPUS * ${AUTONMI_GPU_CPUS:-12})) \
+			--mem=$((GPUS * ${AUTONMI_GPU_MEM_GB:-110}))G --time="$MODEL_TIME" -d "afterok:$test" "${kill[@]}"
+		model=$JOB
+		after=after:$model # the campaign starts once the model job runs, and waits for its servers
+		options=(--model openai --stop-file "$FLEET/stop" --cap "$CAP")
+		[ -z "${AUTONMI_CAP_TOKENS:-}" ] || options+=(--cap-tokens "$AUTONMI_CAP_TOKENS")
+	else
+		options=(--model stub)
+	fi
+	# -D: Dragon's logs and the dictionary's files go in the run directory, which jobs/submit creates
+	sub jobs/submit campaign "$RUN" "$fleet" --parsable "${QOS_CAMPAIGN[@]}" -J autonmi-dragon -D "$RUN" \
+		-N"$NODES" --exclusive --ntasks-per-node=1 --mem="$AUTONMI_NODE_MEM" --time="$TIME" -d "$after" "${kill[@]}" -- \
+		--agents "$AGENTS" --processes "$PROCESSES" --workers "$WORKERS" "${options[@]}" \
+		--mcp-servers "$MCP" --timeout "$TIMEOUT"
+	local campaign=$JOB
+	if [ "$kind" = model ]; then
+		# After the campaign however it ends: the stop file ends the model job, and the scancel covers one
+		# that ignores it
+		sub sbatch --parsable -A "$SLURM_ACCOUNT" -p "$SLURM_CPU_PARTITION" "${QOS_TEST[@]}" -N1 -t 00:05:00 \
+			--mem=100M -J autonmi-stop -d "afterany:$campaign" -o /dev/null \
+			--wrap "touch '$FLEET/stop'; sleep 120; scancel $model"
+		stop=$JOB
+	fi
+	if [ "$what" = dry-run ]; then
+		echo "dry run: nothing submitted"
+		return
+	fi
+	printf 'test=%s\nmodel=%s\ncampaign=%s\nstop=%s\nsubmitted=%s\ncommit=%s\n' "$test" "$model" "$campaign" "$stop" \
+		"$(date -Is)" "$(git -C "$REPO" rev-parse --short HEAD 2> /dev/null || echo unknown)" > "$STATE"
+	echo "$NAME submitted: $AGENTS agents on $NODES CPU node(s): test $test${model:+ -> model $model ($GPUS GPUs)} -> campaign $campaign${stop:+ (stop $stop)}"
+	echo "Job ids in $STATE. Check with: $SELF status $rung${NAME#"$rung"}" | sed 's/-stub$/ stub/'
+}
+
+load_state() {
+	[ -e "$STATE" ] || { echo "$NAME not submitted yet ($STATE missing)"; exit 0; }
+	# shellcheck source=/dev/null
+	source "$STATE"
+}
+
+report() { # show or recover
+	local python=python3
+	[ -x "${AUTONMI_VENV:-}/bin/python" ] && python=$AUTONMI_VENV/bin/python
+	PYTHONPATH=$REPO/src "$python" "$REPO/jobs/scale_report.py" "$1" "$RUN" --agents "$AGENTS" \
+		--processes "$PROCESSES" --workers "$WORKERS"
+}
+
+status() {
+	load_state
+	echo "$NAME submitted $submitted, commit $commit"
+	local ids
+	ids=$(printf '%s\n' "$test" "$model" "$campaign" "$stop" | grep . | paste -sd,)
+	sacct -X -n -j "$ids" -o JobID%10,JobName%16,State%24,Elapsed,NNodes%6,NodeList%40
+	echo
+	echo "Dragon test ($test):"
+	tail -qn1 "$RUNS/test-$test.out" 2> /dev/null | sed 's/^/    /' || true
+	if [ -n "$model" ]; then
+		echo "Model job, $GPUS GPUs ($model):"
+		grep -h -E "ready in|exited|Unable to locate|died|stopping" "$FLEET"/model-*.out 2> /dev/null | sed 's/^/    /' ||
+			echo "    no servers yet"
+	fi
+	echo "Campaign, $AGENTS agents on $NODES CPU node(s) ($campaign):"
+	grep -h -E "^dragon |agent processes ready on|all agents done|Error|reports from|summary:|dragon exited|CANCELLED" \
+		"$RUN"/campaign-*.out 2> /dev/null | cut -c1-160 | sed 's/^/    /' || true
+	report show
+}
+
+cancel() {
+	load_state
+	# shellcheck disable=SC2086 - with the stub there is no model or stop job
+	scancel $test $campaign $model $stop 2> /dev/null || true
+	echo "cancelled; $STATE kept for the record (remove it to submit again)"
+}
+
+case $what in
+dry-run | submit) submit ;;
+status) status ;;
+recover) report recover ;;
+cancel) cancel ;;
+esac

@@ -42,7 +42,7 @@ jobs/submit campaign RUN FLEET --cpus-per-task=112 --mem=200G --time=01:00:00 --
 | Job | What it runs |
 |---|---|
 | `jobs/submit model FLEET [sbatch options]` | the model servers (`jobs/model.sh`): see [Model servers](../guides/model-servers.md) |
-| `jobs/submit campaign RUN FLEET [sbatch options] -- [autonmi-launch options]` | a campaign under one Dragon runtime on one node (`jobs/campaign.sh`) |
+| `jobs/submit campaign RUN FLEET [sbatch options] -- [autonmi-launch options]` | a campaign under one Dragon runtime, on one node or several (`jobs/campaign.sh`) |
 | `jobs/submit test [sbatch options]` | the end-to-end test under Dragon, with the stub model (`jobs/test.sh`) |
 | `jobs/submit bench RUN [sbatch options] -- [benchmark options]` | the MCP lookup benchmark (`jobs/bench.sh`) |
 | `jobs/submit stub-model FLEET [sbatch options] -- [stub_server options]` | stub model servers on CPUs, in place of the model job |
@@ -60,6 +60,33 @@ Give each job's size and place as sbatch options (`--cpus-per-task`, `--mem`, `-
 - `dragon` can exit 0 when its head process failed, so the job's exit status comes from the summary's
   `ok`.
 - Results go to `RUN/summary.json`; per-agent records, state counts and logs to `RUN/raw/`.
+
+## Across nodes
+
+A campaign across nodes runs under one Dragon runtime that spans the job's nodes. Set
+`AUTONMI_DRAGON_ARGS` in `jobs/local.env` to the cluster's Dragon transport and network, and give the
+job its nodes:
+
+```bash
+jobs/submit campaign RUN FLEET -N 2 --exclusive --ntasks-per-node=1 --mem=<node memory> --time=01:00:00 -- \
+    --agents 10000 --processes 4 --workers 44 --model openai --stop-file FLEET/stop
+```
+
+- RaDEX's dictionary has `--managers` managers on every node.
+- The MCP servers and the tool services stay on the first node.
+- The agent processes, `--processes` in all, are spread over the nodes in contiguous blocks. Each runs
+  its simulations on `--workers` workers of its own node, so give each process its share of the node's
+  cores. This needs RHAPSODY's native backend with `hosts=`, which `requirements-ci.txt` pins.
+- The summary records the nodes (`nodes`, and `node` on each of `hosts`).
+
+`jobs/scale` submits such campaigns at fixed sizes, from 1,000 agents on one CPU node to 300,000 on 30:
+see `jobs/README.md`.
+
+## Reading the reports back
+
+At the end the launcher reads every agent's report back from the store, first with a fresh client, then
+with its own. If both fail, the summary uses the agents' own records: `read_back` says where the reports
+came from, and the check `reports_read_back_from_store` fails.
 
 ## Outages and time limits
 

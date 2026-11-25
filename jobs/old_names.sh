@@ -4,8 +4,18 @@ for _old in $(compgen -v RASCAL_); do
 	_new=AUTONMI_${_old#RASCAL_}
 	if [ -z "${!_new+x}" ]; then
 		echo "warning: $_old is now $_new: rename it in jobs/local.env or the environment" >&2
-		printf -v "$_new" '%s' "${!_old}"
-		case $(declare -p "$_old") in "declare -x"*) export "${_new?}" ;; esac
+		case $(declare -p "$_old") in
+		"declare -a"*) # an array (AUTONMI_DRAGON_ARGS): every element
+			declare -n _from=$_old _to=$_new
+			_to=("${_from[@]}")
+			unset -n _from _to
+			;;
+		"declare -x"*)
+			printf -v "$_new" '%s' "${!_old}"
+			export "${_new?}"
+			;;
+		*) printf -v "$_new" '%s' "${!_old}" ;;
+		esac
 	fi
 done
 unset _old _new

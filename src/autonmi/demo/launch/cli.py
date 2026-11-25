@@ -248,7 +248,28 @@ def main(argv: list[str] | None = None) -> int:
 
         multiprocessing.set_start_method("dragon", force=True)
     print(f"[launch] run {cfg.run_id}: {cfg.bench.agents} agents, {cfg.processes} processes, {cfg.runtime}", flush=True)
-    summary = asyncio.run(run(cfg))
+    if cfg.runtime == "dragon":
+        # A Dragon call stuck in a thread (such as the dictionary's shutdown) would keep this, the
+        # runtime's head process, from exiting, and with it the whole runtime until the job's time
+        # limit. So the process doesn't wait for the loop's threads: it ends with os._exit once
+        # everything is written.
+        code = 1
+        loop = asyncio.new_event_loop()
+        try:
+            code = report(loop.run_until_complete(run(cfg)), cfg)
+        except BaseException:  # noqa: BLE001 - printed, then the exit below
+            import traceback
+
+            traceback.print_exc()
+        finally:
+            sys.stdout.flush()
+            sys.stderr.flush()
+            os._exit(code)
+    return report(asyncio.run(run(cfg)), cfg)
+
+
+def report(summary: dict, cfg: LaunchConfig) -> int:
+    """Print the campaign's result; the exit status (0 when every check passes)."""
     r = summary["results"]
     c = summary["characterization"]
     print(
