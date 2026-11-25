@@ -16,3 +16,4 @@ AUTONMI's notable changes, newest first, in the format of [Keep a Changelog](htt
 
 - The tests no longer leave `rhapsody.session.*` and `asyncflow.session.*` directories in the checkout: they run in a temporary directory.
 - The Dragon GPU tests pass on AMD GPUs: when `CUDA_VISIBLE_DEVICES` names no GPU, the toy simulation reports `ROCR_VISIBLE_DEVICES`, with which Dragon pins AMD GPUs; and `tests/dragon_nodes.py gpu` uses PyTorch only when it is installed.
+- Local GPU pools pin their workers with `CUDA_VISIBLE_DEVICES` when the job sets both it and `ROCR_VISIBLE_DEVICES`, as Slurm can on NVIDIA nodes. They set only `ROCR_VISIBLE_DEVICES` there, which CUDA ignores, so each worker saw every GPU of the job. `simulation_gpus="all"` without Dragon also counts `CUDA_VISIBLE_DEVICES` first.

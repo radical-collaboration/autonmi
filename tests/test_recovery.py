@@ -451,9 +451,21 @@ def test_gpu_ids_are_positions_in_the_jobs_list(monkeypatch):
         assert {f.result(timeout=60)["gpu"] for f in [pools.submit(simulate, i) for i in range(4)]} == {"4", "6"}
     finally:
         pools.shutdown()
-    monkeypatch.setenv("ROCR_VISIBLE_DEVICES", "1,3")  # AMD: only ROCR's, so that HIP numbers from 0
-    assert gpu_env(1) == {"ROCR_VISIBLE_DEVICES": "3"}
     assert split_gpus([0, 1, 2, 3], 1, 2) == [1, 3] and split_gpus([0, 1], 2, 3) == [0]
+
+
+def test_gpus_are_cudas_when_both_variables_are_set(monkeypatch):
+    """Slurm can set both, to the same list, on NVIDIA nodes, where CUDA ignores ROCR's. The lists
+    differ here only to show which one is read."""
+    from autonmi.pools import gpu_env, local_gpus
+
+    _no_gpu_variables(monkeypatch)
+    monkeypatch.setenv("ROCR_VISIBLE_DEVICES", "1,3,5")  # AMD: only ROCR's, so that HIP numbers from 0
+    assert gpu_env(1) == {"ROCR_VISIBLE_DEVICES": "3"} and local_gpus() == [0, 1, 2]
+    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "4,6")
+    assert gpu_env(1) == {"CUDA_VISIBLE_DEVICES": "6"} and local_gpus() == [0, 1]
+    with pytest.raises(ValueError, match="CUDA_VISIBLE_DEVICES=4,6"):
+        gpu_env(2)
 
 
 def test_cpu_simulations_in_worker_processes_see_no_gpu(tmp_path, monkeypatch):

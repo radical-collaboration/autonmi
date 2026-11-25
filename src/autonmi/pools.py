@@ -104,16 +104,27 @@ def _visible(name: str) -> list[str] | None:
     return [v.strip() for v in value.split(",") if v.strip()]
 
 
+def _gpu_variable() -> str:
+    """Return the variable that lists this process's GPUs: `CUDA_VISIBLE_DEVICES` when it names one,
+    else `ROCR_VISIBLE_DEVICES` (AMD) when it is set, else `CUDA_VISIBLE_DEVICES`.
+
+    CUDA's comes first because Slurm can set both, to the same list, on NVIDIA nodes, where CUDA
+    ignores ROCR's."""
+    if not _visible("CUDA_VISIBLE_DEVICES") and "ROCR_VISIBLE_DEVICES" in os.environ:
+        return "ROCR_VISIBLE_DEVICES"
+    return "CUDA_VISIBLE_DEVICES"
+
+
 def gpu_env(gpu: int | str) -> dict:
     """The variables that make a process see only the job's GPU `gpu`, or none with `""`.
 
-    Pinning sets one variable: `ROCR_VISIBLE_DEVICES` when this process has it (AMD; HIP then numbers
-    what is left from 0), else `CUDA_VISIBLE_DEVICES`, to the entry of this process's list at position
-    `gpu`, or to `gpu` itself when the variable is not set."""
+    Pinning sets one variable, the one that lists this process's GPUs (`_gpu_variable`; on AMD HIP
+    then numbers what is left from 0), to the entry of its list at position `gpu`, or to `gpu` itself
+    when the variable is not set."""
     if gpu == "":
         return dict.fromkeys(GPU_VARIABLES, "")
     gpu = int(gpu)
-    name = "ROCR_VISIBLE_DEVICES" if _visible("ROCR_VISIBLE_DEVICES") else "CUDA_VISIBLE_DEVICES"
+    name = _gpu_variable()
     listed = _visible(name)
     if listed is None:
         return {name: str(gpu)}
@@ -123,12 +134,11 @@ def gpu_env(gpu: int | str) -> dict:
 
 
 def local_gpus() -> list[int]:
-    """The job's GPUs on this machine, for `simulation_gpus="all"` without Dragon: the entries of
-    `ROCR_VISIBLE_DEVICES` or `CUDA_VISIBLE_DEVICES`, else what PyTorch counts, if it is here."""
-    for name in ("ROCR_VISIBLE_DEVICES", "CUDA_VISIBLE_DEVICES"):
-        listed = _visible(name)
-        if listed is not None:
-            return list(range(len(listed)))
+    """The job's GPUs on this machine, for `simulation_gpus="all"` without Dragon: the entries of the
+    variable that lists them (`_gpu_variable`), else what PyTorch counts, if it is here."""
+    listed = _visible(_gpu_variable())
+    if listed is not None:
+        return list(range(len(listed)))
     try:
         import torch
     except ImportError:
