@@ -6,7 +6,7 @@
 # `FLEET_DIR/stop` appears. Submit with `jobs/submit model FLEET_DIR`; for two GPUs, give `--gres`
 # with a count of 2 among the sbatch options.
 #
-# Outages, which campaigns wait out (the model settings' `outage_s`; the example mini-app's `--model-wait`):
+# Outages, which campaigns wait out (the model settings' `outage_s`):
 # - a server that dies is started again on its own port, up to AUTONMI_VLLM_RESTARTS times each
 #   (default 3); past that the job ends;
 # - a job that is preempted and requeued starts over with the same key, on new ports, appending to
