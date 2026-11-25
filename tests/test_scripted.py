@@ -311,9 +311,8 @@ def test_an_agent_done_without_its_result_fails_the_run(tmp_path, local_campaign
 # --- the framework alone ---------------------------------------------------------------------------
 
 
-def test_the_framework_imports_neither_the_demo_nor_langgraph():
-    """Every framework module loads without the demo (`autonmi.demo`, or its old name `rascal`) and
-    without LangGraph or LangChain."""
+def test_every_module_imports_without_langgraph():
+    """Every module loads without LangGraph or LangChain, even where they are installed."""
     import subprocess
     import sys
 
@@ -323,9 +322,8 @@ def test_the_framework_imports_neither_the_demo_nor_langgraph():
         "import autonmi.conformance.toy, autonmi.pools, autonmi.population, autonmi.runtime, autonmi.scripted\n"
         "import autonmi.store, autonmi.telemetry, autonmi.toolservice, autonmi.vllm\n"
         "from autonmi import Campaign, CampaignConfig\n"
-        "bad = ('rascal', 'langgraph', 'langchain', 'langchain_core', 'langchain_openai')\n"
-        "demo = sorted(m for m in sys.modules if m == 'autonmi.demo' or m.startswith('autonmi.demo.'))\n"
-        "print(sorted({m.split('.')[0] for m in sys.modules} & set(bad)) + demo)\n"
+        "bad = ('langgraph', 'langchain', 'langchain_core', 'langchain_openai')\n"
+        "print(sorted({m.split('.')[0] for m in sys.modules} & set(bad)))\n"
     )
     out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=False)
     assert out.returncode == 0, out.stderr[-2000:]

@@ -49,7 +49,7 @@ The tests run this path against two fake vLLM servers (`tests/fake_vllm.py`) tha
 tool-calling toy's stub, with vLLM's `/health`, chat API and counters:
 
 ```bash
-.venv/framework/bin/python -m pytest -q tests/test_autonmi.py -k "model_servers or outage"
+.venv/bin/python -m pytest -q tests/test_autonmi.py -k "model_servers or outage"
 ```
 
 One server refuses its first requests in the second test; the fleet waits it out, and the run's
@@ -58,7 +58,7 @@ checks, `tokens_match_the_servers` among them, pass.
 ## The model job on Slurm
 
 `jobs/submit model FLEET [sbatch options]` submits `jobs/model.sh` with the cluster's settings from
-`jobs/local.env` (see [Running on Slurm](../demo/slurm.md)). It starts one `vllm serve` per GPU of the
+`jobs/local.env` (see [Run under Dragon](dragon.md#on-slurm)). It starts one `vllm serve` per GPU of the
 job, one at a time, and writes into `FLEET`: `endpoints` and `api-key`, `gpu.csv` (`nvidia-smi` every
 second) and a log per server.
 
@@ -114,4 +114,4 @@ peaked for Qwen3-8B on the screening workflow:
 - 96 requests, with short contexts (1,500 tokens per call): past that, decoding slows with the number
   of sequences.
 
-For another model or GPU, measure before you change them: see [Measuring a run](../demo/measuring.md).
+For another model or GPU, measure before you change them.

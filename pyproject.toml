@@ -5,37 +5,15 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "autonmi"
 version = "0.1.0"
-description = "AUTONMI: agents at HPC scale on RHAPSODY, RaDEX and Dragon (autonmi.demo runs its LangGraph demo)"
+description = "AUTONMI: populations of agents at HPC scale on Flowgentic, AsyncFlow, RHAPSODY, RaDEX and Dragon"
 readme = "README.md"
 requires-python = ">=3.12"
-# What the framework (src/autonmi) and the demo (src/autonmi/demo) both need. The demo's LangGraph agents
-# need the `demo` extra: the framework installs without LangGraph.
+# It needs Flowgentic 0.6.0 (tagged v0.6.0, not on PyPI), AsyncFlow with its joinable shutdown
+# (radical.asyncflow#139: on main), wfMiniAPI's MiniApp for runs of many engines
+# (radical-cybertools/workflow-mini-apps#49: merged, not released; 0.2.0 lacks it), and RHAPSODY with
+# rhapsody#121's native backend: install the commits in requirements.txt.
 dependencies = [
-    "mcp>=2.3,<2.4",
-    "uvicorn>=0.30",
     "numpy>=2.0",
-    "psutil>=6",
-    "rhapsody-py",
-    "flowgentic[rhapsody,mcp]>=0.5.1",
-]
-
-[project.optional-dependencies]
-test = ["pytest>=8", "pytest-timeout>=2.3", "anyio>=4"]
-# The demo (src/autonmi/demo, `autonmi-launch`): LangGraph agents, on Flowgentic 0.5.1 (requirements-ci.txt)
-demo = [
-    "langgraph>=1.2,<1.3",
-    "langgraph-checkpoint>=4.3,<5",
-    "langgraph-prebuilt>=1.1,<1.2",
-    "langchain-core>=1.7,<1.8",
-    "langchain-openai>=1.7,<1.8",
-    "flowgentic[langgraph,rhapsody,mcp]>=0.5.1,<0.6",  # 0.6.0 changes the fleet API the demo uses
-]
-# AUTONMI's framework (src/autonmi). It needs Flowgentic 0.6.0 (tagged v0.6.0, not on PyPI), AsyncFlow
-# with its joinable shutdown (radical.asyncflow#139: on main), wfMiniAPI's MiniApp for runs of many
-# engines (radical-cybertools/workflow-mini-apps#49: merged, not released; 0.2.0 lacks it), and RHAPSODY with
-# rhapsody#121's native backend. Install the commits in requirements-framework.txt; the demo
-# (src/autonmi/demo) stays on requirements-ci.txt's Flowgentic 0.5.1.
-framework = [
     "flowgentic[rhapsody,mcp]>=0.6,<0.7",
     "radical.asyncflow>=0.7",
     "wfMiniAPI",
@@ -43,12 +21,11 @@ framework = [
     "opentelemetry-sdk>=1.30",
     "cloudpickle>=3",
 ]
-# optional: streaming to the live dashboard (autonmi-launch --otlp); the demo needs none of it
-live = ["opentelemetry-sdk>=1.45", "opentelemetry-exporter-otlp-proto-http>=1.45"]
 
-[project.scripts]
-autonmi-launch = "autonmi.demo.launch.cli:main"
-rascal-launch = "autonmi.demo.launch.cli:old_name_main"  # the old name: warns, then runs autonmi-launch
+[project.optional-dependencies]
+test = ["pytest>=8", "pytest-timeout>=2.3", "pytest-cov>=5", "anyio>=4"]
+# optional: the OTLP exporter, for the live dashboard (live/)
+live = ["opentelemetry-sdk>=1.45", "opentelemetry-exporter-otlp-proto-http>=1.45"]
 
 [tool.setuptools.packages.find]
 where = ["src"]
@@ -58,16 +35,14 @@ testpaths = ["tests"]
 addopts = "--strict-markers"
 timeout = 300  # seconds per test; a run under Dragon gets 1800 (tests/conftest.py)
 markers = [
-    "framework: needs the framework's environment (requirements-framework.txt); applied by tests/conftest.py",
     "dragon: needs a Dragon runtime, RaDEX and RHAPSODY's native backend, on a node; skipped unless AUTONMI_DRAGON_TEST=1",
     "gpu: needs GPUs that Dragon lists, named by AUTONMI_DRAGON_GPU, AUTONMI_DRAGON_GPUS or AUTONMI_DRAGON_NODE_GPUS",
     "live: starts local servers (an MCP server, an OTLP receiver on 127.0.0.1)",
 ]
 
 [tool.pyright]
-# The framework, in its environment (requirements-framework.txt): CI's `pyright` job, report only
+# CI's `pyright` job: it fails when the error count rises above 53, until the count reaches zero
 include = ["src/autonmi", "examples"]
-exclude = ["src/autonmi/demo"]
 typeCheckingMode = "basic"
 pythonVersion = "3.12"
 reportMissingImports = "warning"  # Dragon and PyTorch: on clusters, not in CI
@@ -113,13 +88,10 @@ allowed-confusables = ["×", "–"]
 convention = "google"
 
 [tool.ruff.lint.per-file-ignores]
-# Code that is not the framework's API: the demo, which the framework replaces, and the tests and scripts
-"src/autonmi/demo/**" = ["ANN"]
-"src/rascal/**" = ["ANN"]
+# Code that is not the framework's API: the examples, the docs' code, the tests and the job scripts
 "examples/**" = ["ANN"]
 "docs/**" = ["ANN"]
 "tests/**" = ["ANN", "D"]
-"scripts/**" = ["ANN", "D"]
 "jobs/**" = ["ANN", "D"]
 # The ratchet: each file's findings on 24 Nov 2026, when these rules came in. Remove a file's codes as
 # its cleanup fixes them; never add one. A new file gets no entry.
@@ -132,29 +104,6 @@ convention = "google"
 "src/autonmi/conformance/_instrument.py" = ["ANN001", "D205", "D209", "D401"]
 "src/autonmi/conformance/_run.py" = ["ANN001", "D401"]
 "src/autonmi/conformance/toy.py" = ["ANN001", "ANN003", "ANN201", "D101", "D102", "D401"]
-"src/autonmi/demo/config.py" = ["D102", "D205", "D209"]
-"src/autonmi/demo/fleet/__init__.py" = ["B905", "D102", "D205", "D209", "D401", "D403", "D415", "E501"]
-"src/autonmi/demo/host/agent_host.py" = ["ASYNC109", "D101", "D102", "D205", "D209", "D401"]
-"src/autonmi/demo/host/compute.py" = ["D101", "D102", "D103", "D401"]
-"src/autonmi/demo/launch/__main__.py" = ["D100"]
-"src/autonmi/demo/launch/campaign.py" = ["ASYNC109", "ASYNC230", "ASYNC240", "B905", "D101", "D102", "D103", "D205", "D209", "D401", "D403"]
-"src/autonmi/demo/launch/characterize.py" = ["B905", "D103", "D401"]
-"src/autonmi/demo/launch/cli.py" = ["D103", "D301", "E501"]
-"src/autonmi/demo/launch/rate.py" = ["ASYNC230", "ASYNC240", "B023", "D101", "D103", "D205", "D209", "D301", "D401", "E501"]
-"src/autonmi/demo/launch/size.py" = ["D103", "D401"]
-"src/autonmi/demo/launch/verify.py" = ["D103", "D205", "D209"]
-"src/autonmi/demo/telemetry/__init__.py" = ["B905", "D102", "D205", "D209"]
-"src/autonmi/demo/telemetry/live.py" = ["D102", "D205", "D209", "D401", "N801", "N802"]
-"src/autonmi/demo/toolservice/bench.py" = ["ASYNC109", "B905", "D103", "D205", "D209", "D401", "E501"]
-"src/autonmi/demo/toolservice/client.py" = ["D101", "D102"]
-"src/autonmi/demo/toolservice/mcp_server.py" = ["B905", "D103", "D205", "D209", "D401"]
-"src/autonmi/demo/workflow/graph.py" = ["D103", "D205", "D209", "D401"]
-"src/autonmi/demo/workflow/physics.py" = ["D101", "D103", "D205", "D209", "D401"]
-"src/autonmi/demo/workflow/prompts.py" = ["D103", "D205", "D209", "D401"]
-"src/autonmi/demo/workflow/sim.py" = ["D103"]
-"src/autonmi/demo/workflow/stub.py" = ["D101", "D102", "D401", "E501"]
-"src/autonmi/demo/workflow/stub_server.py" = ["ASYNC110", "ASYNC240", "D102", "D103", "D205", "D209", "D401", "D403", "E501"]
-"src/autonmi/demo/workflow/tools.py" = ["D101", "D205", "D209", "D401"]
 "src/autonmi/models.py" = ["ANN001", "ANN201", "D205", "D209", "D401"]
 "src/autonmi/pools.py" = ["ANN001", "ANN002", "ANN003", "D102", "D103", "D205", "D209", "D401", "E501"]
 "src/autonmi/population.py" = ["ANN001", "ANN204", "D101", "D205", "D209", "D401"]
@@ -166,11 +115,4 @@ convention = "google"
 "src/autonmi/vllm.py" = ["D102", "D103", "D401", "D403"]
 "tests/dragon_recovery.py" = ["E501"]
 "tests/test_conformance.py" = ["E501"]
-"tests/test_end_to_end.py" = ["E501"]
-"tests/test_fleet_recovery.py" = ["B905"]
-"tests/test_gpu_heavy.py" = ["B905"]
-"tests/test_knob.py" = ["B905"]
-"tests/test_live_dashboard.py" = ["E501"]
-"tests/test_rate.py" = ["B905", "E501"]
-"tests/test_saver.py" = ["SIM118"]
 "tests/test_scripted.py" = ["E501"]

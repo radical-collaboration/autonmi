@@ -1,37 +1,18 @@
 # Getting started
 
-This page installs AUTONMI's two Python environments and runs a campaign on a laptop, with a stub
-model and no Dragon. You need Python 3.12, [uv](https://docs.astral.sh/uv/) and git.
+This page installs AUTONMI and runs a campaign on a laptop, with a stub model and no Dragon. You need
+Python 3.12, [uv](https://docs.astral.sh/uv/) and git.
 
-## Two environments
+## Install
 
-The framework and the demo pin different Flowgentic releases, whose fleet APIs differ, so they
-install into separate environments:
-
-| Environment | Requirements | Extra | Flowgentic | Runs |
-|---|---|---|---|---|
-| Framework | `requirements-framework.txt` | `framework` | 0.6.0 | `autonmi`, the mini-app in `examples/` |
-| Demo | `requirements-ci.txt` | `demo` | 0.5.1 | `autonmi.demo`, `autonmi-launch` |
-
-The framework's environment has no LangGraph, and the framework does not import the demo. The demo
-uses the framework's store, runtimes, tool service and model-server sampler (`autonmi.store`,
-`autonmi.runtime`, `autonmi.toolservice`, `autonmi.vllm`), which load in both environments.
-
-## Install the framework
-
-From the repository's root. workflow-mini-apps installs from a clone, as in CI, whose tests also
-check the examples' shape:
+From the repository's root:
 
 ```bash
-git clone https://github.com/radical-cybertools/workflow-mini-apps ../workflow-mini-apps
-git -C ../workflow-mini-apps checkout 57a886ac81ccc3c805ea9f0b64b1da262e02ceb3
-uv venv --python 3.12 .venv/framework
-uv pip install --python .venv/framework/bin/python \
-    -r requirements-framework.txt -e ../workflow-mini-apps -e '.[test,framework]'
+uv venv --python 3.12
+uv pip install -r requirements.txt -e '.[test]'
 ```
 
-`requirements-framework.txt` pins what is not released yet, and the `git checkout` above pins
-workflow-mini-apps:
+`requirements.txt` pins what is not released yet:
 
 | Package | Pinned at | Why |
 |---|---|---|
@@ -41,8 +22,17 @@ workflow-mini-apps:
 | workflow-mini-apps | a commit of `main` | `MiniApp` for runs of many engines |
 | `opentelemetry-sdk`, `cloudpickle` | released | the OpenTelemetry export; simulations on spawned processes |
 
-Dragon is not in the requirements: install it where you run under Dragon. The framework was tested
-with Dragon 0.15.
+The conformance kit's check of a mini-app script's shape needs workflow-mini-apps from a clone, as CI
+installs it. Without one, that check is skipped:
+
+```bash
+git clone https://github.com/radical-cybertools/workflow-mini-apps ../workflow-mini-apps
+git -C ../workflow-mini-apps checkout 57a886ac81ccc3c805ea9f0b64b1da262e02ceb3
+uv pip install --no-deps -e ../workflow-mini-apps
+```
+
+Dragon and RaDEX are not in the requirements: install them where you run under Dragon. AUTONMI was
+tested with Dragon 0.15.
 
 ## A first run
 
@@ -57,7 +47,7 @@ them as tasks on its population's AsyncFlow engine, and reports their sum:
 <!-- fmt: on -->
 
 ```bash
-.venv/framework/bin/python docs/examples/toy_campaign.py
+.venv/bin/python docs/examples/toy_campaign.py
 ```
 
 It takes a second or two and ends with `checks pass: True`. On a machine without NVIDIA's management
@@ -71,7 +61,7 @@ The example mini-app runs an application as a workflow mini-app, with the run's 
 look a number up on an MCP server, double it and the next ones as tasks, and report their sum:
 
 ```bash
-.venv/framework/bin/python examples/miniapp.py --agents 200 --populations 2
+.venv/bin/python examples/miniapp.py --agents 200 --populations 2
 ```
 
 It takes a few seconds and ends with:
@@ -89,33 +79,17 @@ Read the run's summary again from its report, and verify the report with workflo
 verifier:
 
 ```bash
-.venv/framework/bin/python -m autonmi.assemble runs/miniapp-200-20261125T004240
-.venv/framework/bin/python -m wfMiniAPI.verify runs/miniapp-200-20261125T004240/launcher
+.venv/bin/python -m autonmi.assemble runs/miniapp-200-20261125T004240
+.venv/bin/python -m wfMiniAPI.verify runs/miniapp-200-20261125T004240/launcher
 ```
 
 ## Run the tests
 
-The framework's tests, as CI's `framework` job runs them. The Dragon tests skip without Dragon:
+As CI runs them. The Dragon tests skip without Dragon:
 
 ```bash
-.venv/framework/bin/python -m pytest -q -rs tests/test_autonmi.py tests/test_autonmi_units.py \
-    tests/test_scripted.py tests/test_contract.py tests/test_conformance.py tests/test_recovery.py \
-    tests/test_nodes.py tests/test_shared.py
+.venv/bin/python -m pytest -q -rs
 ```
-
-## Install the demo
-
-```bash
-uv venv --python 3.12 .venv/demo
-uv pip install --python .venv/demo/bin/python -r requirements-ci.txt -e '.[test,demo]'
-.venv/demo/bin/python -m pytest -q
-.venv/demo/bin/autonmi-launch --runtime local --agents 200 --sim-median 0.05 --no-burn
-```
-
-`pytest -q` runs the demo's tests and a local campaign; most of the framework's tests skip in this
-environment.
-`autonmi-launch` writes its run under `runs/` (or `--runs-dir`, or `$AUTONMI_RUNS`). See
-[The demo](demo/index.md).
 
 ## Next
 

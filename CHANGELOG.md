@@ -8,16 +8,24 @@ AUTONMI's notable changes, newest first, in the format of [Keep a Changelog](htt
 
 - Lint rules for ruff, with a ratchet for the files written before them, and a blocking `lint` job in CI.
 - pre-commit hooks: ruff, ruff-format, and checks for private keys, large files, trailing whitespace and final newlines.
-- A `pyright` job in CI, in basic mode on the framework, that reports and does not fail.
+- A `pyright` job in CI, in basic mode, that fails when its error count rises above 53.
 - Line coverage in the test jobs' output, reported only.
 - AGENTS.md, CONTRIBUTING.md and this changelog.
 - A tool-calling toy beside the scripted one in `autonmi.conformance.toy` (`ToolToy`, factories `tool_definition` and `tool_definition_without_lookups`): an MCP lookup on servers it starts, a task that suspends and writes to the store, and a stub that answers from the messages alone.
 - `examples/miniapp.py`, a mini-app that runs any application by its factory (`--definition module:function`), with the runtime, model-server and telemetry options the screening mini-app had.
-- Test markers `framework` and `gpu`, unknown markers refused (`--strict-markers`), and a time limit per test (`pytest-timeout`, in the `test` extra).
+- A `gpu` test marker, unknown markers refused (`--strict-markers`), and a time limit per test (`pytest-timeout`, in the `test` extra).
+- `jobs/submit framework-dragon` (`jobs/framework-dragon.sh`): the tests with Dragon, then the conformance kit's Dragon run on the toys, as a Slurm job.
+
+### Changed
+
+- One environment. The framework's dependencies are the base ones; `requirements.txt` replaces `requirements-ci.txt`, `requirements-framework.txt` and `requirements-live.txt`, and installs wfMiniAPI from its commit, without a clone. The `framework` and `demo` extras are gone; `pytest-cov` is in the `test` extra.
+- `import autonmi` imports the names it exports at once.
+- CI: one `tests` job replaces `unit`, `framework` and `live`.
 
 ### Removed
 
 - The screening application (`autonmi.apps.screening`), its mini-app (`examples/screening/miniapp.py`) and `scripts/parity_screening.py`. The agentic screening mini-app lives in workflow-mini-apps; run your own application with `examples/miniapp.py --definition`.
+- The demo (`autonmi.demo`, `autonmi-launch`), its job scripts, tests and pages, `scripts/compare_e2e.py`, and the old names (the `rascal` package, `rascal-launch`, the `RASCAL_*` settings). The demo lives in the `autonmi-demo` repository.
 
 ### Fixed
 

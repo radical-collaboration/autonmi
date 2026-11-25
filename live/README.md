@@ -3,6 +3,10 @@
 A campaign, live: the agents working, waiting and making model requests, model calls per second, the
 simulations in flight, the model servers' queues, tokens and KV cache, and the tools, in Grafana.
 
+Only the demo streams to it today. Its launcher, `autonmi-launch`, and its job scripts live in the
+`autonmi-demo` repository, and the commands below run from a checkout of it. The framework's
+mini-apps do not stream to the dashboard yet.
+
 All of it is optional. The demo runs without it: without `--otlp`, `autonmi-launch` streams nothing and
 imports nothing of OpenTelemetry's SDK, and nothing in the demo, its launcher or its job scripts needs a
 container runtime. This folder is a convenience for watching a run:

@@ -10,22 +10,20 @@ application's records and, when it samples them, the model servers' counters.
 
 Experimental, version 0.1.0; the API will change. Tested locally, and under Dragon on one node and
 across nodes, on CPUs and GPUs. It needs unreleased commits of Flowgentic, AsyncFlow, RHAPSODY and
-workflow-mini-apps, pinned below and in `requirements-framework.txt`. The repository also holds the demo
-(`autonmi.demo`), the screening benchmark with LangGraph agents.
+workflow-mini-apps, pinned in `requirements.txt`. The LangGraph demo it grew from lives in the
+`autonmi-demo` repository.
 
 ## Install
 
 Python 3.12 and [uv](https://docs.astral.sh/uv/). From the repository's root:
 
 ```bash
-git clone https://github.com/radical-cybertools/workflow-mini-apps ../workflow-mini-apps
-git -C ../workflow-mini-apps checkout 57a886ac81ccc3c805ea9f0b64b1da262e02ceb3
-uv venv --python 3.12 .venv/framework
-uv pip install --python .venv/framework/bin/python \
-    -r requirements-framework.txt -e ../workflow-mini-apps -e '.[test,framework]'
+uv venv --python 3.12
+uv pip install -r requirements.txt -e '.[test]'
 ```
 
-The demo needs an environment of its own: see [Getting started](docs/getting-started.md).
+[Getting started](docs/getting-started.md#install) says what the requirements pin, and how to add the
+clone of workflow-mini-apps that the conformance kit's shape check needs.
 
 ## Example
 
@@ -63,7 +61,7 @@ if __name__ == "__main__":
 ```
 
 ```bash
-.venv/framework/bin/python docs/examples/toy_campaign.py
+.venv/bin/python docs/examples/toy_campaign.py
 ```
 
 A run directory holds one run: remove `runs/toy` before you run it again.
@@ -78,11 +76,10 @@ uv pip install --python .venv/docs/bin/python -r docs/requirements.txt
 .venv/docs/bin/mkdocs serve
 ```
 
-- [Getting started](docs/getting-started.md): the two environments and a first run.
+- [Getting started](docs/getting-started.md): the install and a first run.
 - [Concepts](docs/concepts/miniapp.md): the mini-app, populations, agent definitions, services,
   placement, failures, telemetry and checks.
 - [Guides](docs/guides/write-an-application.md): writing an application, Dragon, model servers, GPUs.
-- [The demo](docs/demo/index.md): the screening benchmark and its job scripts.
 - [Reference](docs/reference/cli.md): the command line, settings, the run directory, the API.
 
 ## License

@@ -25,7 +25,7 @@ stands in for AsyncFlow placement keys, which do not exist yet.
 ### Rules
 
 - Populations with CPU workers on several nodes need RHAPSODY's native backend with `hosts=`, which is
-  not merged into RHAPSODY yet; the commit `requirements-framework.txt` pins lacks it. Without it each
+  not merged into RHAPSODY yet; the commit `requirements.txt` pins lacks it. Without it each
   population's backend would start its CPU workers on every node, and the campaign refuses to start.
   GPU-only populations (`workers=0`) start no CPU workers and run without it.
 - The run directory, and the directory the mini-app starts in, must be on a filesystem every node

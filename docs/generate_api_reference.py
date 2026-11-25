@@ -1,7 +1,6 @@
 """Generate the API reference: a page per public module of the framework, and its navigation.
 
-Left out: the demo (`autonmi.demo`), whose modules are its own; the old package name (`rascal`);
-private modules (`_name.py`) and `__main__.py`, which their package documents.
+Left out: private modules (`_name.py`) and `__main__.py`, which their package documents.
 """
 
 from pathlib import Path
@@ -14,7 +13,7 @@ nav = mkdocs_gen_files.Nav()
 for path in sorted((src / "autonmi").rglob("*.py")):
     module = path.relative_to(src).with_suffix("")
     parts = module.parts
-    if parts[:2] == ("autonmi", "demo") or (path.name.startswith("_") and path.name != "__init__.py"):
+    if path.name.startswith("_") and path.name != "__init__.py":
         continue
     if parts[-1] == "__init__":
         parts = parts[:-1]

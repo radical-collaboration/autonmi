@@ -1,7 +1,7 @@
 # Command line
 
-The Python modules and the mini-app print their options with `--help`; `autonmi.assemble`, the
-scripts and `jobs/submit` take the arguments shown.
+The Python modules and the mini-app print their options with `--help`; `autonmi.assemble` and
+`jobs/submit` take the arguments shown.
 
 ## The example mini-app
 
@@ -68,19 +68,10 @@ python -m wfMiniAPI.verify RUN_DIR/launcher
 check passes. `wfMiniAPI.verify` is workflow-mini-apps' own verifier of the run's report. See
 [Telemetry and checks](../concepts/telemetry.md).
 
-## Scripts
+## Jobs
 
 | Command | What it does |
 |---|---|
-| `python scripts/compare_e2e.py DEMO_RUN FRAMEWORK_RUN [DEMO_FLEET FRAMEWORK_FLEET]` | puts a demo run and a framework run side by side, in Markdown and JSON |
-
-## The demo
-
-| Command | What it does |
-|---|---|
-| `autonmi-launch [options]` | a campaign of the demo: see [The screening benchmark](../demo/index.md) and [Knobs](../demo/knobs.md) |
-| `jobs/submit JOB ...` | the demo's Slurm jobs (`model`, `campaign`, `test`, `bench`, `stub-model`): see [Running on Slurm](../demo/slurm.md) |
-| `python -m autonmi.demo.workflow.stub_server --fleet DIR` | stub model servers that answer as vLLM does: see [Model servers](../guides/model-servers.md) |
-| `python -m autonmi.demo.launch.rate`, `python -m autonmi.demo.launch.size` | the rate probe and the sizing: see [Measuring a run](../demo/measuring.md) |
-| `python -m autonmi.demo.toolservice.bench` | the MCP lookup benchmark |
+| `jobs/submit model FLEET [sbatch options]` | the model servers' GPU job: see [Model servers](../guides/model-servers.md) |
+| `jobs/submit framework-dragon [sbatch options] [-- pytest options]` | the tests with Dragon and the conformance kit's Dragon run: see [Run under Dragon](../guides/dragon.md#on-slurm) |
 | `live/stack.sh COMMAND` | the live dashboard's stack: see [Live dashboard](../guides/live-dashboard.md) |
