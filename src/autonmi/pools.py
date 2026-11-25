@@ -118,9 +118,14 @@ def _gpu_variable() -> str:
 def gpu_env(gpu: int | str) -> dict:
     """The variables that make a process see only the job's GPU `gpu`, or none with `""`.
 
-    Pinning sets one variable, the one that lists this process's GPUs (`_gpu_variable`; on AMD HIP
-    then numbers what is left from 0), to the entry of its list at position `gpu`, or to `gpu` itself
-    when the variable is not set."""
+    Pinning sets the variable that lists this process's GPUs (`_gpu_variable`) to the entry of its
+    list at position `gpu`, or to `gpu` itself when the variable is not set. On AMD a pinned
+    `CUDA_VISIBLE_DEVICES` or `HIP_VISIBLE_DEVICES` is an index into what `ROCR_VISIBLE_DEVICES`
+    leaves, and HIP reads its own variable instead of CUDA's when it is not empty: pinning CUDA's then
+    sets HIP's to the same entry.
+
+    Raises `ValueError` when `gpu` is not a position in the list. An empty list has none: with
+    `ROCR_VISIBLE_DEVICES` empty and `CUDA_VISIBLE_DEVICES` unset, the process has no GPU."""
     if gpu == "":
         return dict.fromkeys(GPU_VARIABLES, "")
     gpu = int(gpu)
@@ -130,6 +135,8 @@ def gpu_env(gpu: int | str) -> dict:
         return {name: str(gpu)}
     if not 0 <= gpu < len(listed):
         raise ValueError(f"GPU {gpu} is not one of this job's: {name}={','.join(listed)}")
+    if name == "CUDA_VISIBLE_DEVICES" and _visible("HIP_VISIBLE_DEVICES"):
+        return {name: listed[gpu], "HIP_VISIBLE_DEVICES": listed[gpu]}
     return {name: listed[gpu]}
 
 
