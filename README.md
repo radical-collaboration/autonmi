@@ -236,6 +236,9 @@ jobs/submit campaign RUN FLEET -N 2 --exclusive --ntasks-per-node=1 --mem=<node 
 
 The summary records the nodes (`nodes`, and `node` on each of `hosts`).
 
+`jobs/scale` submits such campaigns at fixed sizes, from 1,000 agents on one CPU node to 300,000 on 30
+([jobs/README.md](jobs/README.md)).
+
 Cluster names, paths and logs stay out of this repository: they belong in `jobs/local.env` and in
 the run directories.
 
