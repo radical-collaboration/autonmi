@@ -40,7 +40,7 @@ Under Dragon the campaign runs on every node of the runtime:
   on 127.0.0.1), and so do all their queues, the populations' replies included: populations put
   their requests and get their replies across the nodes. Replies on the populations' own nodes,
   written there by the services, wedged Dragon 0.15's TCP transport on those nodes as their
-  populations ended (every 2-node run of 3,000 agents on rust);
+  populations ended (every 2-node run of 3,000 agents);
 - `simulation_gpus` names each node's GPUs (the job's numbering on that node), shared among the
   populations on that node, and each simulation is pinned to its node and GPU.
 A population is placed through its task's `process_template` (a host policy, and `cwd` so that

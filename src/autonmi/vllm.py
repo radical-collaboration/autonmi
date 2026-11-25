@@ -1,7 +1,7 @@
 """The model servers' own counters, sampled over a run.
 
 `nvidia-smi` reads a GPU as busy whenever a kernel runs, so it showed 99 % while vLLM ran 10 to 20
-requests (M1). vLLM's Prometheus metrics say what the server does: requests running and waiting,
+requests. vLLM's Prometheus metrics say what the server does: requests running and waiting,
 KV cache use, prompt and generated tokens, prefix-cache queries and hits, preemptions, and the
 prompt tokens it had to compute (not found in its prefix cache).
 """
