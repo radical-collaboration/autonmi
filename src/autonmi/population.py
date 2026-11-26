@@ -16,7 +16,8 @@ On a runtime of several nodes the campaign places it on a node (`host`): its bac
 its GPUs are that node's.
 
 The fleet is the application's stub, or (`model`) one Flowgentic `HTTPTransport` per vLLM server of
-the model job (`PopulationConfig.model`, `autonmi.models.ModelSettings`).
+the model job (`PopulationConfig.model`, `autonmi.models.ModelSettings`). With `remote`, its replicas
+are to be transports to the agents' sessions on Dragon's side (`autonmi.remote`, not wired yet).
 """
 
 from __future__ import annotations
@@ -40,6 +41,7 @@ from flowgentic.tools import ToolRuntime
 from autonmi import _placement, pools
 from autonmi.agent import TASK_COUNTS, AgentDefinition, AgentSpec, PopulationContext
 from autonmi.models import ModelSettings, _model_recovery, _model_transports
+from autonmi.remote import RemoteAgents
 from autonmi.scripted import ScriptedAgent, _ScriptRunner
 from autonmi.telemetry import Telemetry
 
@@ -107,10 +109,16 @@ class PopulationConfig:
     # configure OpenTelemetry in this process with these settings, into <run>/otel/p<index>/ (a
     # population in a process of its own; locally the campaign configures it once, in its process)
     otel: Telemetry | None = None
+    # None: local-side agents, in this population's process. Otherwise remote-side agents, each a
+    # session of RHAPSODY's agent sessions on Dragon's side, its turns this population's fleet's
+    # calls (`autonmi.remote`; not wired yet)
+    remote: RemoteAgents | None = None
 
     def __post_init__(self) -> None:
         if self.gpu_slots < 1:
             raise ValueError(f"gpu_slots is {self.gpu_slots}: at least one simulation at a time on each GPU")
+        if self.remote is not None and self.model is not None:
+            raise ValueError("a population's model calls go to model servers (model) or to sessions (remote), not both")
 
 
 @dataclass
@@ -200,7 +208,11 @@ async def run_population(
             runtime.add_listener(on_task)
             if agent.on_task is not None:
                 runtime.add_listener(agent.on_task)
-            if cfg.model:  # the model job's servers, waited out when one goes away
+            if cfg.remote is not None:  # remote-side agents: each turn a call to the agent's session
+                from autonmi.remote import transports
+
+                replicas, recovery = transports(cfg.remote), None
+            elif cfg.model:  # the model job's servers, waited out when one goes away
                 replicas = _model_transports(cfg.model)
                 recovery = _model_recovery(cfg.model, replicas)
             else:

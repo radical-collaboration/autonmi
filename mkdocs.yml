@@ -14,6 +14,7 @@ nav:
       - Placement: concepts/placement.md
       - Failures: concepts/failures.md
       - Telemetry and checks: concepts/telemetry.md
+      - Remote-side agents: concepts/remote-agents.md
   - Guides:
       - Write an application: guides/write-an-application.md
       - Run under Dragon: guides/dragon.md
