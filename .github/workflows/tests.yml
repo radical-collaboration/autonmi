@@ -22,7 +22,10 @@ jobs:
       - name: ruff format
         run: ruff format --check .
 
-  unit:
+  tests:
+    # The tests without Dragon: the Dragon tests skip themselves here and run on a node with Dragon
+    # (jobs/framework-dragon.sh). Coverage is reported, never enforced, and counts the pytest process
+    # only, not the campaigns' subprocesses.
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -30,49 +33,23 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Install
-        run: |
-          python -m pip install --upgrade pip
-          pip install -r requirements-ci.txt -e '.[test,demo]' pytest-cov
-      - name: Test
-        # The Dragon campaign test skips itself without a Dragon runtime; everything else runs here,
-        # including the end-to-end campaign in local mode, without the optional OpenTelemetry SDK.
-        # The framework's tests skip here: they need the unreleased commits the `framework` job installs.
-        # Coverage is reported, never enforced, and counts the pytest process only, not the campaigns'
-        # subprocesses.
-        run: |
-          pytest -q --cov=autonmi --cov-report=term:skip-covered
-          echo "Line coverage of autonmi, pytest process only: $(coverage report --format=total)%" >> "$GITHUB_STEP_SUMMARY"
-
-  framework:
-    # AUTONMI's framework (src/autonmi) on Flowgentic 0.6.0, AsyncFlow main, RHAPSODY at rhapsody#121
-    # and workflow-mini-apps#49 (requirements-framework.txt). Its Dragon test skips itself; it runs
-    # on a node with Dragon.
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-      - name: workflow-mini-apps with #49 merged (its tests hold the examples' contract check)
+      - name: workflow-mini-apps from a clone, at requirements.txt's commit (its tests hold the kit's shape check)
         run: |
           git clone --quiet https://github.com/radical-cybertools/workflow-mini-apps ../workflow-mini-apps
           git -C ../workflow-mini-apps checkout --quiet 57a886ac81ccc3c805ea9f0b64b1da262e02ceb3
       - name: Install
         run: |
           python -m pip install --upgrade pip
-          pip install -r requirements-framework.txt -e ../workflow-mini-apps -e '.[test,framework]' pytest-cov
-      - name: The framework installs without LangGraph or LangChain (the demo's `demo` extra)
-        run: python -c "import importlib.util as u, sys; sys.exit(any(u.find_spec(m) for m in ('langgraph', 'langchain_core')))"
+          pip install -r requirements.txt -e '.[test]'
+          pip install --no-deps -e ../workflow-mini-apps
       - name: Test
         run: |
-          pytest -q --cov=autonmi --cov-report=term:skip-covered tests/test_autonmi.py tests/test_autonmi_units.py tests/test_scripted.py tests/test_contract.py tests/test_conformance.py tests/test_recovery.py tests/test_nodes.py tests/test_shared.py -rs
+          pytest -q -rs --cov=autonmi --cov-report=term:skip-covered
           echo "Line coverage of autonmi, pytest process only: $(coverage report --format=total)%" >> "$GITHUB_STEP_SUMMARY"
 
   pyright:
-    # Pyright in basic mode on the framework, in its environment ([tool.pyright] in pyproject.toml).
-    # It reports and never fails the build, until its error count reaches zero.
+    # Pyright in basic mode ([tool.pyright] in pyproject.toml). It fails when the error count rises
+    # above 53, the count when it came in, until it becomes blocking at zero.
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -80,33 +57,13 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: workflow-mini-apps with #49 merged
-        run: |
-          git clone --quiet https://github.com/radical-cybertools/workflow-mini-apps ../workflow-mini-apps
-          git -C ../workflow-mini-apps checkout --quiet 57a886ac81ccc3c805ea9f0b64b1da262e02ceb3
       - name: Install
         run: |
           python -m pip install --upgrade pip
-          pip install -r requirements-framework.txt -e ../workflow-mini-apps -e '.[test,framework]' pyright==1.1.414
+          pip install -r requirements.txt -e '.[test]' pyright==1.1.414
       - name: pyright
-        continue-on-error: true
-        run: pyright
-
-  live:
-    # The optional live dashboard: its tests with the OpenTelemetry SDK, which the demo does not
-    # install. The job above runs the demo's tests without it.
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-      - name: Install
         run: |
-          python -m pip install --upgrade pip
-          pip install -r requirements-ci.txt -r requirements-live.txt -e '.[test,demo]' pytest-cov
-      - name: Test
-        run: |
-          pytest -q --cov=autonmi --cov-report=term:skip-covered tests/test_live_dashboard.py
-          echo "Line coverage of autonmi, pytest process only: $(coverage report --format=total)%" >> "$GITHUB_STEP_SUMMARY"
+          pyright | tee pyright.txt || true
+          errors=$(grep -oE '^[0-9]+ errors?' pyright.txt | grep -oE '^[0-9]+')
+          echo "pyright: ${errors:?no summary line} errors, at most 53" >> "$GITHUB_STEP_SUMMARY"
+          test "$errors" -le 53

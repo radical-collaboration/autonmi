@@ -3,6 +3,10 @@
 A campaign, live: the agents working, waiting and making model requests, model calls per second, the
 simulations in flight, the model servers' queues, tokens and KV cache, and the tools, in Grafana.
 
+Only the demo streams to it today. Its launcher, `autonmi-launch`, and its job scripts live in the
+`autonmi-demo` repository, and the commands below run from a checkout of it. The framework's
+mini-apps do not stream to the dashboard yet.
+
 All of it is optional. The demo runs without it: without `--otlp`, `autonmi-launch` streams nothing and
 imports nothing of OpenTelemetry's SDK, and nothing in the demo, its launcher or its job scripts needs a
 container runtime. This folder is a convenience for watching a run:
@@ -116,8 +120,10 @@ for this stack only: it lets a process send metrics to the collector, and nothin
 The dashboard reads only metrics that both Flowgentic 0.5.1, which the demo pins, and Flowgentic 0.6.0
 send. So it also shows the processes of a Flowgentic 0.6.0 application that call
 `flowgentic.otlp.configure()` with the same names: `run` the run, `service` `agents`, `instance` the
-process (`agents-<i>`; `local` in a local run, whose agent hosts are threads of one process). `tests/test_live_dashboard.py` ties every query to the instruments' names, and to what a
-campaign streamed with `--otlp` sends.
+process (`agents-<i>`; `local` in a local run, whose agent hosts are threads of one process).
+autonmi-demo's `tests/test_live_dashboard.py` ties every query to the instruments' names, and to
+what a campaign streamed with `--otlp` sends. Here, `tests/test_live_stack.py` checks the stack's
+scripts and secrets, and that every panel reads the run and the servers chosen.
 
 ## Files
 

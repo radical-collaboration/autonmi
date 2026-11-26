@@ -11,12 +11,12 @@ engine, on RHAPSODY's Concurrent backend: what a laptop needs. Under Dragon (`ba
 is an AsyncFlow task that RHAPSODY's native backend starts as a Dragon process of its own; there it
 runs its engine on a native backend of its own, opens the store by its spec, starts its tool-service
 client on the Dragon queues it was given, and writes its own OpenTelemetry export
-(`<run>/otel/p<index>/`). The demo's agent processes run the same way, started by its launcher.
+(`<run>/otel/p<index>/`).
 On a runtime of several nodes the campaign places it on a node (`host`): its backend's workers and
 its GPUs are that node's.
 
 The fleet is the application's stub, or (`model`) one Flowgentic `HTTPTransport` per vLLM server of
-the model job, with the demo's settings (`autonmi.models.model_transports`).
+the model job (`autonmi.models.model_transports`).
 """
 
 from __future__ import annotations

@@ -15,18 +15,18 @@ run's `MiniApp` its parameters, its components (Flowgentic's OpenTelemetry expor
 rows, and the model servers' counters when the mini-app sampled them) with their verifiers, and its
 checks (`autonmi.assemble`), so the run's `app.verify()` assembles and checks the whole run.
 
-The services and the store run as the demo runs them, through the runtimes it shares with the demo
-(`autonmi.runtime`, `autonmi.store`, `autonmi.toolservice`):
+The services and the store run through the runtimes (`autonmi.runtime`, `autonmi.store`,
+`autonmi.toolservice`):
 - `"local"`: the store in memory, the tool services as threads on `queue.Queue`s, the populations as
   AsyncFlow blocks in the mini-app's process;
 - `"dragon"`: RaDEX through RHAPSODY's `DragonDataBackend`, the tool services as Dragon processes
   on Dragon queues, and each population an AsyncFlow function task that RHAPSODY's native backend
   starts as a Dragon process of its own (`process_template={}`), with its engine on a native
   backend of its own. The mini-app's engine must then run on RHAPSODY's native backend too.
-In both, the MCP servers are processes on 127.0.0.1 (`mcp_servers`, 4 as in the demo), and there is
+In both, the MCP servers are processes on 127.0.0.1 (`mcp_servers`, 4 by default), and there is
 one tool service per population, up to `toolservices` (population i uses service i mod S), each with
-clients on every MCP server, the first one different for each, as in the demo. The services become
-AsyncFlow services of the mini-app's graph once a backend implements service readiness.
+clients on every MCP server, the first one different for each. The services become AsyncFlow
+services of the mini-app's graph once a backend implements service readiness.
 
 Flowgentic's OpenTelemetry export (`autonmi.telemetry`, with `CampaignConfig.telemetry`) is configured
 by the campaign: in the mini-app's process locally, and in each population's process under Dragon.
@@ -586,9 +586,7 @@ class _Unwound:
 
 
 class _Control:
-    """Reads the control queue the tool services report on: `(kind, ...)` messages (the demo's
-    `autonmi.demo.launch.campaign.Control`, kept here so that the framework does not import the demo's
-    launcher)."""
+    """Reads the control queue the tool services report on: `(kind, ...)` messages."""
 
     def __init__(self, q) -> None:
         self.q = q

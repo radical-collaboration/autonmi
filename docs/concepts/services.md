@@ -53,8 +53,7 @@ the agents:
 - locally a service is a thread on `queue.Queue`s; under Dragon a Dragon process on Dragon queues, on
   the mini-app's node, beside the MCP servers, which listen on 127.0.0.1.
 
-An application without MCP servers returns `([], [])`, and no tool service starts. The demo measured
-what tool services and MCP servers get through at scale: see [Measuring a run](../demo/measuring.md).
+An application without MCP servers returns `([], [])`, and no tool service starts.
 
 ## The store
 

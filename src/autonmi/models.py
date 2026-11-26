@@ -1,13 +1,12 @@
 """The model servers: finding the model job's servers, and the fleet's transports to them.
 
-The demo's model job (`jobs/model.sh`) starts one `vllm serve` per GPU and writes, once every server
+The model job (`jobs/model.sh`) starts one `vllm serve` per GPU and writes, once every server
 answers, `endpoints` (one base URL per server, without `/v1`) and `api-key`. A campaign waits for
 them (`wait_for_servers`), and each population's fleet gets one Flowgentic `HTTPTransport` per server
-(`model_transports`) with the demo's settings (`autonmi.demo.fleet.openai_model`): temperature 0,
-`max_tokens` 512, a 600 s timeout, and the model's thinking off as chat-template arguments of every
-call. It waits out a server that went away, as the demo's fleet does (`model_recovery`). The settings
-travel as a plain dict, so they cross into a population's process; the key stays in its file, since
-the settings go into the run's records.
+(`model_transports`) with these settings: temperature 0, `max_tokens` 512, a 600 s timeout, and the
+model's thinking off as chat-template arguments of every call. It waits out a server that went away
+(`model_recovery`). The settings travel as a plain dict, so they cross into a population's process;
+the key stays in its file, since the settings go into the run's records.
 """
 
 from __future__ import annotations
@@ -109,7 +108,7 @@ def endpoints_of(model: dict) -> list[str]:
 
 
 def model_transports(model: dict) -> list:
-    """One `transport` per server of the fleet's settings, with the demo's settings."""
+    """One `transport` per server of the fleet's settings."""
     urls = endpoints_of(model)
     if not urls:
         raise ValueError("the model fleet has no endpoints")
@@ -118,8 +117,7 @@ def model_transports(model: dict) -> list:
 
 
 class ServerRecovery:
-    """The check behind Flowgentic's `Recovery` for a model job's servers, as the demo's fleet has it
-    (`autonmi.demo.fleet.Recovery`).
+    """The check behind Flowgentic's `Recovery` for a model job's servers.
 
     Flowgentic waits out a replica whose calls failed with a transient error (a refused connection, a
     timeout, a 5xx, a 401 after a new key), for at most the fleet's `outage_s`, calling `check` every
@@ -159,7 +157,7 @@ class ServerRecovery:
 
 
 def model_recovery(model: dict, transports: list):
-    """Flowgentic's `Recovery` for the fleet's servers, waiting `outage_s` (1,800 s, the demo's) for a
+    """Flowgentic's `Recovery` for the fleet's servers, waiting `outage_s` (1,800 s by default) for a
     replica to come back; None with `outage_s` 0, where a failed call fails at once."""
     outage_s = float(model.get("outage_s", 1800.0))
     if outage_s <= 0:

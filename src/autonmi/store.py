@@ -1,4 +1,4 @@
-"""Where agents keep their state and simulations their results (the demo's `autonmi.demo.store` too).
+"""Where agents keep their state and simulations their results.
 
 `open_store(spec)` returns this process's store for a spec, made once and reused:
 

@@ -64,9 +64,38 @@ AUTONMI_DRAGON_TEST=1 python -m pytest -m dragon tests/test_autonmi.py tests/tes
 | `AUTONMI_DRAGON_LAUNCH` | the `dragon` options for `tests/test_nodes.py`'s run, such as `-w slurm -t tcp --network-prefix RE` in a job of several nodes (default `-s`) |
 | `AUTONMI_DRAGON_POPULATIONS` | the populations of that run: 4 on CPUs, 2 on GPUs |
 | `AUTONMI_DRAGON_NODE_GPUS=1` | its test on GPU nodes |
-| `AUTONMI_DRAGON_AGENTS` | agents in the Dragon runs of `tests/test_autonmi.py` and of the demo's `tests/test_end_to_end.py`, which runs inside `dragon` (`jobs/pytest_dragon.py`) (100) |
+| `AUTONMI_DRAGON_AGENTS` | agents in the Dragon run of `tests/test_autonmi.py` (100) |
 | `AUTONMI_DRAGON_CUDA` | `1` (the default): the GPU tests' simulations also ask PyTorch what CUDA sees, where PyTorch is installed. `0`: no PyTorch |
 | `AUTONMI_KILL_GRACE` | the `kill_grace` of the mini-app's backend in `tests/test_nodes.py`'s runs |
+
+### On Slurm
+
+`jobs/` holds job scripts for a Slurm cluster. The cluster's paths and account stay out of the
+repository, in `jobs/local.env`, which git ignores. Copy `jobs/local.env.example` to `jobs/local.env`
+and fill it in:
+
+<!-- fmt: off -->
+```bash
+--8<-- "jobs/local.env.example"
+```
+<!-- fmt: on -->
+
+The job scripts read `jobs/local.env`, but pass on only what is exported. Then:
+
+```bash
+jobs/submit framework-dragon --cpus-per-task=32 --mem=64G --time=00:30:00
+```
+
+The job runs every test with `AUTONMI_DRAGON_TEST=1`, then the conformance kit's Dragon run on the two
+toys, and writes their output into `AUTONMI_RUNS/framework-dragon-<job>/`. Options after `--` go to
+pytest. Its exit status is 0 when every step passes.
+
+- One Dragon runtime per node: the job stops at once on a node where another running job of yours
+  has "dragon" in its name.
+- Each step ends by its own timeout, two minutes before the job's time limit, so that Slurm never
+  kills a Dragon runtime; when the job ends, it removes the files it left in `/dev/shm`, when no
+  other job of yours runs on the node.
+- `jobs/submit model` starts the model servers: see [Model servers](model-servers.md).
 
 ## When a run hangs
 

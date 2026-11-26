@@ -2,8 +2,6 @@
 # shellcheck source=/dev/null
 source "${AUTONMI_REPO:?set by jobs/submit}/jobs/local.env"
 # shellcheck source=/dev/null
-source "$AUTONMI_REPO/jobs/old_names.sh"
-# shellcheck source=/dev/null
 source "$AUTONMI_VENV/bin/activate"
 export PYTHONPATH="$AUTONMI_REPO/src${AUTONMI_OVERLAY:+:$AUTONMI_OVERLAY}"
 export LD_LIBRARY_PATH="${AUTONMI_CUDART:+$AUTONMI_CUDART:}${LD_LIBRARY_PATH:-}"

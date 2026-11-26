@@ -61,8 +61,3 @@ Each line of `app/agents-p<index>.jsonl` is one agent: the application's fields 
 `finished`, optionally `simulations`, and its own), then AUTONMI's: `status`, `error`, `t_start`,
 `t_end`, `suspensions`, `model_calls`, `model_wait_s`, `model_service_s`, `tasks_ok`,
 `tasks_failed`, `tasks_cancelled`, `tasks_refused`. See [Agent definitions](../concepts/agents.md).
-
-## The demo's run directory
-
-`autonmi-launch` writes `RUN/summary.json`, and its per-agent records, state counts and logs to
-`RUN/raw/`. Its summary has the [characterization](../demo/measuring.md).

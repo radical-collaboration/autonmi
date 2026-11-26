@@ -1,18 +1,15 @@
 #!/bin/bash
-# Submit the demo's jobs with this cluster's settings, read from jobs/local.env (not committed).
+# Submit jobs with this cluster's settings, read from jobs/local.env (not committed).
 #
-#   jobs/submit model    FLEET_DIR [sbatch options]                                 the model servers' GPU job:
-#                                                                                   one vLLM server per GPU (--gres),
-#                                                                                   or per AUTONMI_TP GPUs
-#   jobs/submit campaign RUN_DIR FLEET_DIR [sbatch options] -- [autonmi-launch options] a campaign, under Dragon
-#   jobs/submit test     [sbatch options]                                           the end-to-end test under Dragon
-#   jobs/submit bench    RUN_DIR [sbatch options] -- [benchmark options]            the MCP lookup benchmark
-#   jobs/submit stub-model FLEET_DIR [sbatch options] -- [stub_server options]      stub model servers on CPUs,
-#                                                                                   in place of the model job
+#   jobs/submit model            FLEET_DIR [sbatch options]                the model servers' GPU job: one vLLM
+#                                                                          server per GPU (--gres), or per
+#                                                                          AUTONMI_TP GPUs
+#   jobs/submit framework-dragon [sbatch options] [-- pytest options]      the framework's tests with Dragon and
+#                                                                          the conformance kit's Dragon run
 #
-# One model job can serve several campaigns: it ends when FLEET_DIR/stop appears, which a campaign
-# writes only when given `--stop-file FLEET_DIR/stop`, or at its time limit. It is requeueable, with
-# its output appended across starts: if it is preempted, campaigns wait for it (`--model-outage`).
+# One model job can serve several campaigns: it ends when FLEET_DIR/stop appears, or at its time
+# limit. It is requeueable, with its output appended across starts: if it is preempted, campaigns
+# wait for it (the model settings' `outage_s`).
 #
 # Give the job's size and place as sbatch options (--cpus-per-task, --mem, --time, -w, -J, -d, and
 # --reservation and --qos for a reserved node).
@@ -21,9 +18,7 @@ AUTONMI_REPO=$(cd "$(dirname "$0")/.." && pwd)
 export AUTONMI_REPO
 # shellcheck source=/dev/null
 source "$AUTONMI_REPO/jobs/local.env"
-# shellcheck source=/dev/null
-source "$AUTONMI_REPO/jobs/old_names.sh"
-what=${1:?model, campaign or test}
+what=${1:?model or framework-dragon}
 shift
 case $what in
 model)
@@ -34,37 +29,14 @@ model)
 	sbatch -A "$SLURM_ACCOUNT" -p "$SLURM_GPU_PARTITION" "${gres[@]}" --requeue --open-mode=append \
 		-o "$fleet/model-%j.out" "$@" "$AUTONMI_REPO/jobs/model.sh" "$fleet"
 	;;
-campaign)
-	run=$(realpath -m "${1:?run directory}"); shift
-	fleet=$(realpath -m "${1:?fleet directory}"); shift
-	mkdir -p "$run"
-	sb=()
-	while [ $# -gt 0 ] && [ "$1" != "--" ]; do sb+=("$1"); shift; done
-	[ $# -gt 0 ] && shift
-	sbatch -A "$SLURM_ACCOUNT" -p "$SLURM_CPU_PARTITION" -o "$run/campaign-%j.out" "${sb[@]}" \
-		"$AUTONMI_REPO/jobs/campaign.sh" "$run" "$fleet" "$@"
-	;;
-bench)
-	run=$(realpath -m "${1:?run directory}"); shift
-	mkdir -p "$run"
-	sb=()
-	while [ $# -gt 0 ] && [ "$1" != "--" ]; do sb+=("$1"); shift; done
-	[ $# -gt 0 ] && shift
-	sbatch -A "$SLURM_ACCOUNT" -p "$SLURM_CPU_PARTITION" -o "$run/bench-%j.out" "${sb[@]}" \
-		"$AUTONMI_REPO/jobs/bench.sh" "$run" "$@"
-	;;
-stub-model)
-	fleet=$(realpath -m "${1:?fleet directory}"); shift
-	mkdir -p "$fleet"
-	sb=()
-	while [ $# -gt 0 ] && [ "$1" != "--" ]; do sb+=("$1"); shift; done
-	[ $# -gt 0 ] && shift
-	sbatch -A "$SLURM_ACCOUNT" -p "$SLURM_CPU_PARTITION" -o "$fleet/stub-model-%j.out" "${sb[@]}" \
-		"$AUTONMI_REPO/jobs/stub_model.sh" "$fleet" "$@"
-	;;
-test)
+framework-dragon)
 	mkdir -p "$AUTONMI_RUNS"
-	sbatch -A "$SLURM_ACCOUNT" -p "$SLURM_CPU_PARTITION" -o "$AUTONMI_RUNS/test-%j.out" "$@" "$AUTONMI_REPO/jobs/test.sh"
+	sb=()
+	while [ $# -gt 0 ] && [ "$1" != "--" ]; do sb+=("$1"); shift; done
+	[ $# -gt 0 ] && shift
+	# "dragon" in the name: env.sh's guard keeps one Dragon job of ours per node
+	sbatch -A "$SLURM_ACCOUNT" -p "$SLURM_CPU_PARTITION" -N 1 -J autonmi-framework-dragon \
+		-o "$AUTONMI_RUNS/framework-dragon-%j.out" "${sb[@]}" "$AUTONMI_REPO/jobs/framework-dragon.sh" "$@"
 	;;
 *)
 	echo "unknown job $what" >&2

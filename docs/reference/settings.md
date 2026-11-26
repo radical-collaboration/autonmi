@@ -70,10 +70,8 @@ calls.
 | `AUTONMI_DRAGON_TEST`, `AUTONMI_DRAGON_GPU`, `AUTONMI_DRAGON_GPUS`, `AUTONMI_DRAGON_LAUNCH`, `AUTONMI_DRAGON_POPULATIONS`, `AUTONMI_DRAGON_NODE_GPUS`, `AUTONMI_DRAGON_AGENTS`, `AUTONMI_DRAGON_CUDA`, `AUTONMI_KILL_GRACE` | the Dragon tests; the conformance kit reads `AUTONMI_DRAGON_TEST` | which Dragon tests run, and how ([Run under Dragon](../guides/dragon.md)) |
 | `AUTONMI_VENV`, `AUTONMI_OVERLAY`, `AUTONMI_RUNS`, `AUTONMI_MODEL`, `AUTONMI_CUDART` | the job scripts, from `jobs/local.env` | the environment, more paths on `PYTHONPATH`, the run directories, the model's weights, the CUDA runtime for Dragon |
 | `AUTONMI_MODEL_NAME`, `AUTONMI_TOOL_PARSER`, `AUTONMI_REASONING`, `AUTONMI_REASONING_START`, `AUTONMI_REASONING_END`, `AUTONMI_TP`, `AUTONMI_VLLM_ARGS`, `AUTONMI_VLLM_RESTARTS` | the model job | the model servers ([Model servers](../guides/model-servers.md)) |
-| `AUTONMI_RUNS` | `autonmi-launch` | where runs go, without `--runs-dir` |
 | `AUTONMI_LIVE_STATE` | `live/stack.sh` | the live dashboard's state directory |
-| `AUTONMI_REPO`, `AUTONMI_COMMIT` | the job scripts | set by `jobs/submit` and `jobs/env.sh`: the checkout the jobs run from, and its commit, which each job prints and `autonmi-launch` records |
+| `AUTONMI_REPO`, `AUTONMI_COMMIT` | the job scripts | set by `jobs/submit` and `jobs/env.sh`: the checkout the jobs run from, and its commit, which each job prints |
 
 `jobs/local.env` holds the cluster's settings: copy `jobs/local.env.example`, which lists them (see
-[Running on Slurm](../demo/slurm.md)). The demo also reads the old names, `RASCAL_*`, when the
-`AUTONMI_*` ones are unset, with a warning.
+[Run under Dragon](../guides/dragon.md#on-slurm)).

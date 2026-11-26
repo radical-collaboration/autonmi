@@ -1,13 +1,10 @@
-"""What the tests share: the gates that skip them, and the runs they make.
+"""What the tests share: the Dragon gate, and the runs the tests make.
 
-The framework's tests need Flowgentic 0.6.0, AsyncFlow, wfMiniAPI and cloudpickle
-(requirements-framework.txt): marked `framework`, they skip where any is missing. Tests marked
-`dragon` skip unless `AUTONMI_DRAGON_TEST=1`. The helper modules in this directory (`fake_vllm`,
-`recovery_toy`, `broken_toys`) import by name.
+Tests marked `dragon` skip unless `AUTONMI_DRAGON_TEST=1`. The helper modules in this directory
+(`fake_vllm`, `recovery_toy`, `broken_toys`) import by name.
 """
 
 import asyncio
-import importlib.util
 import json
 import os
 import subprocess
@@ -20,36 +17,9 @@ import pytest
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
-FRAMEWORK_TESTS = {
-    "test_autonmi.py",
-    "test_autonmi_units.py",
-    "test_conformance.py",
-    "test_contract.py",
-    "test_nodes.py",
-    "test_recovery.py",
-    "test_scripted.py",
-}
-
-
-def _missing(module: str) -> bool:
-    try:
-        return importlib.util.find_spec(module) is None
-    except ModuleNotFoundError:
-        return True
-
-
-FRAMEWORK_MISSING = [
-    m for m in ("flowgentic.loop", "flowgentic.telemetry", "wfMiniAPI.api", "radical.asyncflow", "cloudpickle")
-    if _missing(m)
-]  # fmt: skip
-
 
 def pytest_collection_modifyitems(config, items):
     for item in items:
-        if item.path.name in FRAMEWORK_TESTS:
-            item.add_marker(pytest.mark.framework)
-            if FRAMEWORK_MISSING:
-                item.add_marker(pytest.mark.skip(reason=f"needs {FRAMEWORK_MISSING}"))
         if item.get_closest_marker("dragon") is not None:
             if os.environ.get("AUTONMI_DRAGON_TEST") != "1":
                 item.add_marker(pytest.mark.skip(reason="needs Dragon on a node: set AUTONMI_DRAGON_TEST=1"))
