@@ -18,6 +18,8 @@ from collections import Counter, defaultdict
 from pathlib import Path
 from typing import Any
 
+__all__ = ["KIT_DIR", "Instrumented", "agent_ids_after_unpickling", "load"]
+
 KIT_DIR = "conformance"  # the kit's own records, in each run's directory
 _STATE = "autonmi.conformance"  # the kit's key in a population's state
 

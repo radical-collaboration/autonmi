@@ -29,6 +29,8 @@ from pathlib import Path
 
 from autonmi.conformance._instrument import KIT_DIR, Instrumented, agent_ids_after_unpickling, load
 
+__all__ = ["main"]
+
 RUNNER_PREFIXES = ("script/", "loop/")  # the store's keys the runners own (a suspended agent's state)
 
 

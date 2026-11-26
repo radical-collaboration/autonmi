@@ -92,7 +92,7 @@ def _host(policy) -> str | None:
 
 
 def test_assign_hosts_places_components_in_contiguous_blocks():
-    from autonmi.runtime import assign_hosts
+    from autonmi._placement import assign_hosts
 
     assert assign_hosts(4, ["a", "b"]) == ["a", "a", "b", "b"]
     assert assign_hosts(5, ["a", "b"]) == ["a", "a", "a", "b", "b"]
@@ -104,7 +104,7 @@ def test_assign_hosts_places_components_in_contiguous_blocks():
 
 
 def test_the_local_runtime_has_one_node_and_ignores_placements():
-    from autonmi.runtime import LocalRuntime
+    from autonmi._runtime import LocalRuntime
 
     rt = LocalRuntime()
     assert rt.nodes == [rt.head] == [socket.gethostname()]
@@ -117,7 +117,7 @@ def test_the_local_runtime_has_one_node_and_ignores_placements():
 def test_a_dragon_runtime_names_its_nodes_this_one_first_and_places_by_host(dragon, monkeypatch):
     import rhapsody.backends.data.dragon as data
 
-    from autonmi.runtime import DragonRuntime, GiB
+    from autonmi._runtime import DragonRuntime, GiB
 
     made = {}
 
@@ -138,7 +138,6 @@ def test_a_dragon_runtime_names_its_nodes_this_one_first_and_places_by_host(drag
     assert [_host(p.policy) for p in dragon.procs] == ["n0", None]
     with pytest.raises(ValueError, match="not a node of this runtime"):  # before Dragon sees it
         rt.queue(8, host="nowhere")
-    assert rt.describe()["dictionary_managers"] == 6 and rt.describe()["nodes"] == ["n1", "n0", "n2"]
 
 
 # --- the campaign's placement -------------------------------------------------------------------------
@@ -216,9 +215,9 @@ def _campaign(tmp_path, nodes, populations=4, workers=2, gpus=None, **config):
 
 
 def test_populations_go_to_the_nodes_in_blocks_and_the_services_and_queues_to_the_mini_apps(tmp_path, monkeypatch):
-    from autonmi import pools
+    from autonmi import _placement
 
-    monkeypatch.setattr(pools, "native_backend_takes_hosts", lambda: True)
+    monkeypatch.setattr(_placement, "native_backend_takes_hosts", lambda: True)
     campaign = _campaign(tmp_path, ["a", "b"])
     asyncio.run(campaign.start_services())
     rt = campaign.runtime
@@ -240,9 +239,9 @@ def test_on_one_node_nothing_is_placed(tmp_path):
 
 
 def test_several_nodes_without_rhapsody_s_hosts_take_only_gpu_only_populations(tmp_path, monkeypatch):
-    from autonmi import pools
+    from autonmi import _placement
 
-    monkeypatch.setattr(pools, "native_backend_takes_hosts", lambda: False)
+    monkeypatch.setattr(_placement, "native_backend_takes_hosts", lambda: False)
     with pytest.raises(RuntimeError, match="hosts="):
         asyncio.run(_campaign(tmp_path / "cpu", ["a", "b"]).start_services())
     campaign = _campaign(tmp_path / "gpu", ["a", "b"], workers=0)  # no CPU workers to start anywhere
@@ -252,11 +251,11 @@ def test_several_nodes_without_rhapsody_s_hosts_take_only_gpu_only_populations(t
 
 
 def test_simulation_gpus_are_each_node_s_shared_by_its_populations(tmp_path, monkeypatch):
-    from autonmi import pools
+    from autonmi import _placement
 
     hosts = ["a", "a", "b", "c"]
     found = {"a": [0, 1], "b": [0, 1, 2, 3], "c": [0]}
-    monkeypatch.setattr(pools, "dragon_gpus", lambda host: found[host])
+    monkeypatch.setattr(_placement, "dragon_gpus", lambda host: found[host])
     # a list: the same GPU ids on every node, in each node's own numbering
     campaign = _campaign(tmp_path / "list", ["a", "b", "c"], simulation_gpus=[0, 1])
     assert campaign._population_gpus(hosts) == [[0], [1], [0, 1], [0, 1]]
@@ -282,12 +281,12 @@ def test_gpu_settings_that_do_not_hold_are_refused_before_anything_starts(tmp_pa
     """A node that `simulation_gpus` does not name, a GPU that a node lacks, or both GPU settings:
     `start_services` refuses them before the store, the MCP servers and the tool services start, not
     once every population has started."""
-    from autonmi import pools
+    from autonmi import _placement
 
-    monkeypatch.setattr(pools, "native_backend_takes_hosts", lambda: True)
+    monkeypatch.setattr(_placement, "native_backend_takes_hosts", lambda: True)
     found = {"a": [0, 1], "b": [0]}
-    monkeypatch.setattr(pools, "dragon_gpus", lambda host: found[host])
-    monkeypatch.setattr(pools, "dragon_host", lambda: "a")
+    monkeypatch.setattr(_placement, "dragon_gpus", lambda host: found[host])
+    monkeypatch.setattr(_placement, "dragon_host", lambda: "a")
 
     def refused(name: str, nodes: list[str], match: str, **config) -> None:
         campaign = _campaign(tmp_path / name, nodes, **config)
@@ -311,11 +310,11 @@ def test_each_population_task_names_its_node_and_carries_its_gpus(tmp_path, monk
     """`run()` under Dragon: each population's task description places its process on its node,
     and its settings carry the node and that node's GPUs."""
     import autonmi.campaign as campaign_module
-    from autonmi import pools
+    from autonmi import _placement
     from autonmi.population import PopulationResult
 
-    monkeypatch.setattr(pools, "native_backend_takes_hosts", lambda: True)
-    monkeypatch.setattr(pools, "dragon_gpus", lambda host: [0, 1])
+    monkeypatch.setattr(_placement, "native_backend_takes_hosts", lambda: True)
+    monkeypatch.setattr(_placement, "dragon_gpus", lambda host: [0, 1])
     ran: dict = {}
 
     async def run_population(definition, index, specs, run_dir, cfg, *args, **kwargs):
@@ -349,7 +348,7 @@ def test_a_population_s_template_is_a_process_of_its_own_not_the_pool(dragon):
     holds `cwd` too, so it gets a process of its own, on its node."""
     from rhapsody.backends import DragonNativeExecutionBackend
 
-    from autonmi.campaign import on_node
+    from autonmi._placement import on_node
 
     assert on_node(None) == {"process_template": {}}
     template = on_node("n2")["process_template"]
@@ -362,10 +361,11 @@ def test_a_population_s_template_is_a_process_of_its_own_not_the_pool(dragon):
 
 
 def test_a_placed_population_keeps_its_backend_on_its_node(dragon, monkeypatch):
-    from autonmi import pools
-    from autonmi.population import PopulationConfig, native_backend_kwargs
+    from autonmi import _placement
+    from autonmi._placement import native_backend_kwargs
+    from autonmi.population import PopulationConfig
 
-    monkeypatch.setattr(pools, "native_backend_takes_hosts", lambda: True)
+    monkeypatch.setattr(_placement, "native_backend_takes_hosts", lambda: True)
     assert native_backend_kwargs(PopulationConfig(workers=4, gpu_slots=2)) == {
         "workers_per_node": 4,
         "gpu_workers_per_set": 2,
@@ -374,7 +374,7 @@ def test_a_placed_population_keeps_its_backend_on_its_node(dragon, monkeypatch):
     assert placed["hosts"] == ["n1"] and placed["workers_per_node"] == 4
     with pytest.raises(RuntimeError, match="placed on 'n2' runs on 'n1'"):
         native_backend_kwargs(PopulationConfig(host="n2"))
-    monkeypatch.setattr(pools, "native_backend_takes_hosts", lambda: False)
+    monkeypatch.setattr(_placement, "native_backend_takes_hosts", lambda: False)
     with pytest.raises(RuntimeError, match="hosts="):
         native_backend_kwargs(PopulationConfig(workers=4, host="n1"))
     assert "hosts" not in native_backend_kwargs(PopulationConfig(workers=0, host="n1"))
@@ -385,8 +385,8 @@ def test_a_gpu_pin_names_the_population_s_node_and_its_gpu(dragon):
     is checked against what Dragon lists on that node."""
     from recovery_toy import Toy
 
+    from autonmi._placement import on_dragon_gpu
     from autonmi.agent import PopulationContext
-    from autonmi.pools import on_dragon_gpu
 
     dragon.gpus = {"n1": [0, 1], "n2": [0]}
     agent = Toy(1).build(PopulationContext(index=0, agent_ids=["a0"], store=None, store_spec="", run_dir=".", knobs={}))
@@ -427,7 +427,7 @@ def test_under_dragon_each_population_s_simulations_run_on_its_node(dragon_repor
     pops = report["populations"]
     assert len(pops) == populations
     if len(nodes) > 1:
-        from autonmi.runtime import assign_hosts
+        from autonmi._placement import assign_hosts
 
         assert [p["host"] for p in sorted(pops, key=lambda p: p["index"])] == assign_hosts(populations, nodes)
         for p in pops:  # every simulation on its population's node, none seeing a GPU
@@ -464,14 +464,15 @@ def test_placed_populations_start_no_node_samplers_unless_asked(monkeypatch):
     the adapter starts nothing."""
     from rhapsody.telemetry.adapters.dragon import DragonTelemetryAdapter
 
-    from autonmi.population import PopulationConfig, _without_node_samplers, node_samplers
+    from autonmi._placement import node_samplers, without_node_samplers
+    from autonmi.population import PopulationConfig
 
     assert node_samplers(PopulationConfig(backend="dragon"))
     assert not node_samplers(PopulationConfig(backend="dragon", host="n1"))
     assert node_samplers(PopulationConfig(backend="dragon", host="n1", node_samplers=True))
     assert not node_samplers(PopulationConfig(backend="dragon", node_samplers=False))
     monkeypatch.setattr(DragonTelemetryAdapter, "start", DragonTelemetryAdapter.start)  # restored after
-    _without_node_samplers()
+    without_node_samplers()
     adapter = DragonTelemetryAdapter(session_id="s", backend_name="b")
     adapter.start()
     assert adapter._thread is None and not adapter._running

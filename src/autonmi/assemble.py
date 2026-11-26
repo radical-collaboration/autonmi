@@ -22,6 +22,18 @@ import sys
 from collections import defaultdict
 from pathlib import Path
 
+from autonmi.agent import TASK_COUNTS
+
+__all__ = [
+    "assemble",
+    "fleet_calls_match",
+    "main",
+    "simulations_match",
+    "tokens_match_the_servers",
+    "verify_rows",
+    "verify_vllm",
+]
+
 
 def _jsonl(path: Path):
     with open(path) as f:
@@ -36,7 +48,7 @@ def _checkpoint(directory: Path) -> Path | None:
     return found[0] if len(found) == 1 else None
 
 
-def tasks_of(path: Path) -> dict:
+def _tasks_of(path: Path) -> dict:
     """Task events of one population's checkpoint: completed tasks' end times, and counts by type.
     A population's engine runs only its agents' task tools, so every completed task is one of
     theirs (the `simulations` of the rows)."""
@@ -57,7 +69,7 @@ def tasks_of(path: Path) -> dict:
     return {"counts": dict(counts), "sim_ends": sorted(sim_ends), "sim_run_s": sim_runs, "t0": first}
 
 
-VLLM_COUNTERS = {
+_VLLM_COUNTERS = {
     "prompt_tokens": "prompt_tokens_total",
     "generation_tokens": "generation_tokens_total",
     "requests": "request_success_total",
@@ -76,20 +88,20 @@ def verify_vllm(files):
     new endpoints, `endpoints_at_end` in `vllm.json`, which the sampler did not follow) leaves
     counters that do not cover the run: the counts say `comparable: False`, and why, and
     `tokens_match_the_servers` does not compare them. Both are outages the fleet waits out
-    (`autonmi.models.ServerRecovery`), not a failed run."""
+    (`autonmi.models`), not a failed run."""
     from wfMiniAPI.telemetry.run import ComponentReport
 
     path = Path(files) / "vllm.json"
     if not path.exists():
         return ComponentReport(False, reasons=("vllm.json missing",))
     raw = json.loads(path.read_text())
-    totals = dict.fromkeys(VLLM_COUNTERS, 0.0)
+    totals = dict.fromkeys(_VLLM_COUNTERS, 0.0)
     reasons, not_comparable = [], []
     for url, s in raw.get("series", {}).items():
         if len(s.get("t", [])) < 2:
             reasons.append(f"{url}: fewer than two samples")
             continue
-        for key, name in VLLM_COUNTERS.items():
+        for key, name in _VLLM_COUNTERS.items():
             vals = [v for v in s.get(name, []) if v is not None]
             if len(vals) < 2:
                 continue
@@ -113,12 +125,12 @@ def tokens_match_the_servers(run):
     """The tokens and successful calls Flowgentic's fleets counted equal the model servers' own
     counters over the run (`flowgentic.telemetry`'s `check_servers`): prompt tokens, generated
     tokens, and successful requests."""
-    from autonmi.telemetry import read
+    from autonmi.telemetry import _read
 
     v = run.components["vllm"]["counts"]
     if v.get("comparable") is False:  # a server restarted, or the model job moved: see verify_vllm
         return True, {"compared": False, "why": v.get("not_comparable")}
-    problems = read(run.components["flowgentic"]["files"]).check_servers(
+    problems = _read(run.components["flowgentic"]["files"]).check_servers(
         prompt_tokens=v.get("prompt_tokens"), completion_tokens=v.get("generation_tokens"), requests=v.get("requests")
     )
     f = run.components["flowgentic"]["counts"]
@@ -133,16 +145,13 @@ def tokens_match_the_servers(run):
     return not problems, {**detail, "problems": problems}
 
 
-CATEGORY = {
+_CATEGORY = {
     "working": "working",
     "tool_call": "working",
     "model_queued": "waiting",
     "tool_wait": "waiting",
     "model_request": "model_request",
 }  # Flowgentic's states, in the three the demo reports
-
-
-TASK_FIELDS = ("tasks_ok", "tasks_failed", "tasks_cancelled", "tasks_refused")  # AUTONMI's, per row
 
 
 def verify_rows(files):
@@ -164,13 +173,13 @@ def verify_rows(files):
     for path in found:
         population = path.stem.split("-", 1)[1]  # agents-p000 -> p000, the population's part name
         n, counted = 0, False
-        t = dict.fromkeys(TASK_FIELDS, 0)
+        t = dict.fromkeys(TASK_COUNTS, 0)
         for r in _jsonl(path):
             agents += 1
             calls += r.get("model_calls", 0)
             ends[_end(r)] += 1
             recorded = recorded or "tasks_ok" in r
-            for k in TASK_FIELDS:
+            for k in TASK_COUNTS:
                 t[k] += r.get(k) or 0
             if "simulations" in r:  # the application's own count (AgentDefinition.rows), optional
                 counted = True
@@ -270,7 +279,7 @@ def assemble(run_dir: str | Path) -> dict:
     per_pop, all_sim_ends, t0 = [], [], None
     for name, part in sorted(report.get("parts", {}).items()):
         ck = _checkpoint(run / "populations" / name / "rhapsody")
-        tasks = tasks_of(ck) if ck else {"sim_ends": [], "t0": None}
+        tasks = _tasks_of(ck) if ck else {"sim_ends": [], "t0": None}
         per_pop.append(
             {
                 "population": name,
@@ -299,10 +308,10 @@ def assemble(run_dir: str | Path) -> dict:
 
     export = None
     if any((run / "otel").rglob("metrics.jsonl")):
-        from autonmi.telemetry import read
+        from autonmi.telemetry import _read
 
         try:
-            export = read(run / "otel")
+            export = _read(run / "otel")
         except (OSError, ValueError):
             export = None
     calls = rows.get("model_calls")
@@ -314,7 +323,7 @@ def assemble(run_dir: str | Path) -> dict:
         points = [point for _, point in export.agents]
         states = {"t_s": [round(t - base, 2) for t, _ in export.agents]}
         for cat in ("working", "waiting", "model_request"):
-            states[cat] = [sum(v for s, v in point.items() if CATEGORY.get(s) == cat) for point in points]
+            states[cat] = [sum(v for s, v in point.items() if _CATEGORY.get(s) == cat) for point in points]
         states["done"] = [point.get("done", 0) for point in points]
     summary = {
         "application": campaign["application"],

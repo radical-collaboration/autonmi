@@ -89,11 +89,11 @@ def test_an_agent_may_read_a_failed_simulation_as_a_value(population, suspend):
 
 
 def test_task_errors_must_be_raise_or_value():
-    from autonmi.scripted import ScriptedAgent, ScriptRunner
+    from autonmi.scripted import ScriptedAgent, _ScriptRunner
 
     agent = ScriptedAgent(start=lambda a, i: {}, step=lambda s, e: (s, None), simulate=None, task_errors="ignore")
     with pytest.raises(ValueError, match="task_errors is 'ignore'"):
-        ScriptRunner(None, agent, None, None)
+        _ScriptRunner(None, agent, None, None)
 
 
 def _rows(tmp_path, rows: list[dict]):

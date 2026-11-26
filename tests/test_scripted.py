@@ -226,21 +226,21 @@ def test_a_suspend_policy_is_asked_for_every_call_of_a_fan_out(population):
 
 
 def test_a_step_that_is_an_object_with_an_async_call_gets_ask():
-    from autonmi.scripted import Done, ScriptedAgent, ScriptRunner
+    from autonmi.scripted import Done, ScriptedAgent, _ScriptRunner
 
     class Step:
         async def __call__(self, state, event, ask):
             return state, Done(await ask([]))
 
-    runner = ScriptRunner(None, ScriptedAgent(start=dict, step=Step(), simulate=None), None, None)
+    runner = _ScriptRunner(None, ScriptedAgent(start=dict, step=Step(), simulate=None), None, None)
     assert runner._asks
 
 
 def test_a_lookup_with_no_lookup_given_says_so():
-    from autonmi.scripted import Lookup, ScriptedAgent, ScriptRunner
+    from autonmi.scripted import Lookup, ScriptedAgent, _ScriptRunner
 
     agent = ScriptedAgent(start=lambda a, i: {}, step=lambda s, e: (s, Lookup("x")), simulate=None)
-    runner = ScriptRunner(None, agent, None, None)
+    runner = _ScriptRunner(None, agent, None, None)
     with pytest.raises(TypeError, match=r"no ScriptedAgent\.lookup"):
         asyncio.run(runner._run("a0", {}, None, {"calls": 0, "sims": 0, "ids": []}))
 
@@ -317,11 +317,11 @@ def test_every_module_imports_without_langgraph():
     import sys
 
     code = (
-        "import sys\n"
-        "import autonmi, autonmi.agent, autonmi.assemble, autonmi.campaign, autonmi.conformance, autonmi.models\n"
-        "import autonmi.conformance.toy, autonmi.pools, autonmi.population, autonmi.runtime, autonmi.scripted\n"
-        "import autonmi.store, autonmi.telemetry, autonmi.toolservice, autonmi.vllm\n"
-        "from autonmi import Campaign, CampaignConfig\n"
+        "import importlib, pkgutil, sys\n"
+        "import autonmi\n"
+        "for m in pkgutil.walk_packages(autonmi.__path__, 'autonmi.'):\n"
+        "    if not m.name.endswith('.__main__'):\n"
+        "        importlib.import_module(m.name)\n"
         "bad = ('langgraph', 'langchain', 'langchain_core', 'langchain_openai')\n"
         "print(sorted({m.split('.')[0] for m in sys.modules} & set(bad)))\n"
     )

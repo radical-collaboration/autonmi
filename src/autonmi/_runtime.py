@@ -21,29 +21,15 @@ import queue
 import socket
 import threading
 import uuid
+from collections.abc import Callable
+
+__all__ = ["DragonRuntime", "LocalRuntime"]
 
 GiB = 1024**3
 
 
-def assign_hosts(count: int, nodes: list[str]) -> list[str]:
-    """The node of each of `count` components (agent processes, populations), in order: component i
-    goes to node i * N // count.
-
-    With at least as many components as nodes, that makes contiguous blocks, as even as they can
-    be, the larger ones first: 4 components on 2 nodes put 0 and 1 on the first node and 2 and 3 on
-    the second; 5 put 3 on the first, which is the launcher's node (under a campaign, also the tool
-    services' and every queue's). With fewer components than nodes they spread out, at most one per
-    node: 2 components on 4 nodes go to the first and the third, and some nodes get none."""
-    if not nodes:
-        raise ValueError("no nodes to place components on")
-    if count < 0:
-        raise ValueError(f"cannot place {count} components")
-    return [nodes[i * len(nodes) // count] for i in range(count)]
-
-
 class LocalRuntime:
     kind = "local"
-    compute = "local"
 
     def __init__(self) -> None:
         self.threads: list[threading.Thread] = []
@@ -58,14 +44,11 @@ class LocalRuntime:
     def queue(self, maxsize: int = 0, host: str | None = None):
         return queue.Queue(maxsize)
 
-    def start(self, target, args: tuple, name: str, host: str | None = None):
+    def start(self, target: Callable, args: tuple, name: str, host: str | None = None):
         t = threading.Thread(target=target, args=args, name=name, daemon=True)
         t.start()
         self.threads.append(t)
         return t
-
-    def describe(self) -> dict:
-        return {"kind": self.kind, "nodes": self.nodes}
 
     async def stop(self) -> None:
         from autonmi.store import forget_store
@@ -78,11 +61,10 @@ class LocalRuntime:
 
 class DragonRuntime:
     kind = "dragon"
-    compute = "native"
 
     def __init__(self, managers: int = 4, manager_gib: float = 2.0) -> None:
         if manager_gib > 2.0:
-            raise ValueError("RaDEX managers stay at 2 GiB or less until Dragon fixes the put cost (S2)")
+            raise ValueError("RaDEX managers stay at 2 GiB or less until Dragon fixes the put cost")
         self.managers = managers  # per node
         self.manager_gib = manager_gib
         self.data = None
@@ -130,8 +112,11 @@ class DragonRuntime:
         return "radex:" + self.data.endpoints[0].serialize()
 
     def queue(self, maxsize: int = 4096, host: str | None = None):
-        """A Dragon queue; in `host`'s memory when given, else where Dragon puts it. A campaign puts
-        every tool-service queue on the services' node, whichever side reads it (`Campaign.start_services`)."""
+        """Return a Dragon queue, in `host`'s memory when given, else where Dragon puts it.
+
+        A campaign puts every tool-service queue on the services' node, whichever side reads it
+        (`Campaign.start_services`).
+        """
         from dragon.native.queue import Queue
 
         policy = self._policy(host)
@@ -139,8 +124,8 @@ class DragonRuntime:
             return Queue(maxsize=maxsize, block_size=4096)
         return Queue(maxsize=maxsize, block_size=4096, policy=policy)
 
-    def start(self, target, args: tuple, name: str, host: str | None = None):
-        """`target(*args)` as a Dragon process; on `host` when given, else where Dragon puts it."""
+    def start(self, target: Callable, args: tuple, name: str, host: str | None = None):
+        """Start `target(*args)` as a Dragon process, on `host` when given, else where Dragon puts it."""
         from dragon.native.process import Process
 
         policy = self._policy(host)
@@ -148,28 +133,6 @@ class DragonRuntime:
         p.start()
         self.procs.append(p)
         return p
-
-    def describe(self) -> dict:
-        nodes = self.nodes
-        return {
-            "kind": self.kind,
-            "nodes": nodes,
-            "dictionary_managers": self.managers * len(nodes),
-            "dictionary_managers_per_node": self.managers,
-            "manager_gib": self.manager_gib,
-        }
-
-    def dictionary_stats(self) -> dict | None:
-        try:
-            stats = self.data._ddict.stats
-        except Exception:  # noqa: BLE001
-            return None
-        return {
-            "managers": len(stats),
-            "keys": sum(s.num_keys for s in stats),
-            "used_bytes": sum(s.total_used_bytes for s in stats),
-            "max_manager_utilization_percent": round(max(s.pool_utilization for s in stats), 2),
-        }
 
     async def stop(self) -> None:
         for p in self.procs:

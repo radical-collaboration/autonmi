@@ -72,7 +72,8 @@ BROKEN = [
 
 @pytest.mark.parametrize(("factory", "runs", "where", "check", "clause", "fix"), BROKEN, ids=[b[0] for b in BROKEN])
 def test_the_kit_catches(tmp_path, factory, runs, where, check, clause, fix):
-    from autonmi.conformance import CLAUSES, conform
+    from autonmi.conformance import conform
+    from autonmi.conformance._checks import CLAUSES
 
     report = conform(f"broken_toys:{factory}", run_dir=tmp_path, agents=8, runs=runs)
     assert not report.ok

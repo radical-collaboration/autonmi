@@ -58,17 +58,18 @@ An application without MCP servers returns `([], [])`, and no tool service start
 ## The store
 
 The store holds the agents' saved state while they are suspended, and whatever the application's
-tasks write, such as simulation results. `autonmi.store.open_store(spec)` opens it in any process:
+tasks write, such as simulation results. `autonmi.store.open_store(spec)` opens it in any process,
+as one of Flowgentic's stores:
 
 | Spec | Store | Where |
 |---|---|---|
-| `memory:<name>` | a dictionary in this process, shared by its threads | locally |
-| `radex:<descriptor>` | RaDEX on a Dragon distributed dictionary, started through RHAPSODY's `DragonDataBackend` | under Dragon |
+| `memory:<name>` | `flowgentic.store.MemoryStore`, a dictionary in this process, shared by its threads | locally |
+| `radex:<descriptor>` | `flowgentic.store.RadexStore`, RaDEX on a Dragon distributed dictionary, started through RHAPSODY's `DragonDataBackend` | under Dragon |
 
 Under Dragon the dictionary has `CampaignConfig.store_managers` managers (4) of `store_manager_gib`
 (2 GiB, the most allowed) on every node of the runtime. A task opens the store from
 `pop.store_spec`, or `Campaign.store_spec` for the mini-app's own tasks. A `memory:` store is shared
 only by the threads of one process: a task in a spawned process (`spawn_pool`, `GpuPools`) that opens
 it gets a new, empty store, and its writes never reach the population. Locally, write results to the
-store from the agents' process, or return them as the task's value. A store is also a Flowgentic
-`KeyValueStore`, and it times every call by operation.
+store from the agents' process, or return them as the task's value. Both stores are Flowgentic
+`KeyValueStore`s, and hold float64 tensors (`put_tensor`, `get_tensor`).

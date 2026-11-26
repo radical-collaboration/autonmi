@@ -62,6 +62,38 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol
 
+__all__ = [
+    "ROW_FIELDS",
+    "TASK_COUNTS",
+    "AgentDefinition",
+    "AgentSpec",
+    "Check",
+    "PopulationContext",
+    "ToolAgent",
+]
+
+TASK_COUNTS: dict[str, str] = {
+    "tasks_ok": "ok",
+    "tasks_failed": "error",
+    "tasks_cancelled": "cancelled",
+    "tasks_refused": "refused",
+}
+"""The task counts AUTONMI adds to every row: each field, and the outcome it counts in the tool
+runtime's task records."""
+
+ROW_FIELDS: tuple[str, ...] = (
+    "status",
+    "error",
+    "t_start",
+    "t_end",
+    "suspensions",
+    "model_calls",
+    "model_wait_s",
+    "model_service_s",
+    *TASK_COUNTS,
+)
+"""The fields AUTONMI adds to every row; an application's rows set none of them."""
+
 
 @dataclass(frozen=True)
 class AgentSpec:
@@ -141,10 +173,10 @@ class AgentDefinition(Protocol):
         Each row carries `agent_id` and `finished` (the agent delivered its result: true only when
         its status is done), and anything else the application keeps. It may carry `simulations`,
         the application's own count of its agent's tasks that completed: the run checks it against
-        AUTONMI's, agent by agent. AUTONMI adds `status`, `error`, `t_start`, `t_end`,
+        AUTONMI's, agent by agent. AUTONMI adds `ROW_FIELDS`: `status`, `error`, `t_start`, `t_end`,
         `suspensions`, `model_calls`, `model_wait_s`, `model_service_s`, and the agent's tasks by
-        how they ended (`tasks_ok`, `tasks_failed`, `tasks_cancelled`, `tasks_refused`, from the tool
-        runtime's records); the application sets none of these. Rows are written to
+        how they ended (`TASK_COUNTS`, from the tool runtime's records); the application sets none of
+        these. Rows are written to
         `<run>/app/agents-p<index>.jsonl`."""
 
     def verify(self, rows: list[dict], store: Any) -> list[Check]:

@@ -6,9 +6,8 @@ from concurrent.futures import ThreadPoolExecutor
 from radical.asyncflow import WorkflowEngine
 from rhapsody.backends import ConcurrentExecutionBackend
 
-from autonmi import Campaign, CampaignConfig
+from autonmi import Campaign, CampaignConfig, PopulationConfig
 from autonmi.conformance.toy import Toy
-from autonmi.population import PopulationConfig
 
 
 async def main() -> bool:

@@ -9,8 +9,15 @@ An application gives an `AgentDefinition`: how its agents decide, their tools, t
 their checks. `autonmi.conformance.toy` holds two small ones, a scripted and a tool-calling one.
 """
 
+from importlib.metadata import version
+
 from autonmi.agent import AgentDefinition, AgentSpec, Check, PopulationContext, ToolAgent
 from autonmi.campaign import Campaign, CampaignConfig
+from autonmi.population import PopulationConfig, PopulationResult
+from autonmi.scripted import ScriptedAgent
+from autonmi.telemetry import Telemetry
+
+__version__ = version("autonmi")
 
 __all__ = [
     "AgentDefinition",
@@ -18,6 +25,11 @@ __all__ = [
     "Campaign",
     "CampaignConfig",
     "Check",
+    "PopulationConfig",
     "PopulationContext",
+    "PopulationResult",
+    "ScriptedAgent",
+    "Telemetry",
     "ToolAgent",
+    "__version__",
 ]

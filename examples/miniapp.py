@@ -45,11 +45,9 @@ from pathlib import Path
 from radical.asyncflow import WorkflowEngine
 from wfMiniAPI.api import MiniApp
 
-from autonmi import Campaign, CampaignConfig
+from autonmi import Campaign, CampaignConfig, PopulationConfig, Telemetry
 from autonmi.assemble import assemble
 from autonmi.models import api_key, read_endpoints, wait_for_servers
-from autonmi.population import PopulationConfig
-from autonmi.telemetry import Telemetry
 from autonmi.vllm import VllmSampler
 
 # --node-samplers: the populations' `PopulationConfig.node_samplers`
@@ -190,7 +188,7 @@ async def miniapp_workflow(cfg: argparse.Namespace, flow, run_dir: Path, app) ->
         await campaign.start_services()
         sampler = None
         if model is not None:
-            sampler = VllmSampler(model["endpoints"], api_key(model), cfg.vllm_interval)
+            sampler = VllmSampler(list(model.endpoints), api_key(model), cfg.vllm_interval)
             sampler.start()
         try:
             t0 = time.time()

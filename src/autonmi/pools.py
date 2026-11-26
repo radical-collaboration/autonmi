@@ -10,15 +10,15 @@ the GPU with the fewest in flight: a dead worker costs only its GPU's pool's tas
 function only for one, and Flowgentic hands it a wrapper that cannot be pickled by reference; they
 run nothing in their own processes.
 
-Under Dragon, RHAPSODY's native backend fails only a dead worker's task and replaces the worker.
-`pinned` gives a task tool a GPU there: its tasks then run on a pool worker that Dragon starts for
-that host and GPU, and that sees only that GPU.
+Under Dragon, RHAPSODY's native backend fails only a dead worker's task and replaces the worker. A
+task tool is pinned to a GPU there (`autonmi._placement.pinned`): its tasks then run on a pool
+worker that Dragon starts for that host and GPU, and that sees only that GPU.
 
 `lost` tells a task that failed because its worker died from one that failed in its own code.
 
 GPU ids are the job's: positions in the list of GPUs it sees (`CUDA_VISIBLE_DEVICES`, or
 `ROCR_VISIBLE_DEVICES` on AMD), from 0, as Dragon lists them. CPU simulations see no GPU:
-`without_gpus` empties the variables in the worker that runs them, before the simulation starts.
+`_without_gpus` empties the variables in the worker that runs them, before the simulation starts.
 """
 
 from __future__ import annotations
@@ -33,9 +33,11 @@ from concurrent.futures import Future, ProcessPoolExecutor
 from concurrent.futures.process import BrokenProcessPool
 from typing import Any
 
+__all__ = ["GpuPools", "SpawnPool", "lost", "spawn_pool"]
+
 # The variables that choose the GPUs a process sees: NVIDIA's, then AMD's (HIP also reads
 # CUDA_VISIBLE_DEVICES, as an index into what ROCR_VISIBLE_DEVICES leaves).
-GPU_VARIABLES = ("CUDA_VISIBLE_DEVICES", "ROCR_VISIBLE_DEVICES", "HIP_VISIBLE_DEVICES")
+_GPU_VARIABLES = ("CUDA_VISIBLE_DEVICES", "ROCR_VISIBLE_DEVICES", "HIP_VISIBLE_DEVICES")
 
 # How RHAPSODY's native backend (rhapsody#121) words a pool task whose worker died: "Dragon worker
 # <n> on <host> exited with code <c> while running <uid>", or, for a task that waited for a worker
@@ -115,7 +117,7 @@ def _gpu_variable() -> str:
     return "CUDA_VISIBLE_DEVICES"
 
 
-def gpu_env(gpu: int | str) -> dict:
+def _gpu_env(gpu: int | str) -> dict:
     """The variables that make a process see only the job's GPU `gpu`, or none with `""`.
 
     Pinning sets the variable that lists this process's GPUs (`_gpu_variable`) to the entry of its
@@ -127,7 +129,7 @@ def gpu_env(gpu: int | str) -> dict:
     Raises `ValueError` when `gpu` is not a position in the list. An empty list has none: with
     `ROCR_VISIBLE_DEVICES` empty and `CUDA_VISIBLE_DEVICES` unset, the process has no GPU."""
     if gpu == "":
-        return dict.fromkeys(GPU_VARIABLES, "")
+        return dict.fromkeys(_GPU_VARIABLES, "")
     gpu = int(gpu)
     name = _gpu_variable()
     listed = _visible(name)
@@ -140,7 +142,7 @@ def gpu_env(gpu: int | str) -> dict:
     return {name: listed[gpu]}
 
 
-def local_gpus() -> list[int]:
+def _local_gpus() -> list[int]:
     """The job's GPUs on this machine, for `simulation_gpus="all"` without Dragon: the entries of the
     variable that lists them (`_gpu_variable`), else what PyTorch counts, if it is here."""
     listed = _visible(_gpu_variable())
@@ -153,7 +155,7 @@ def local_gpus() -> list[int]:
     return list(range(torch.cuda.device_count())) if torch.cuda.is_available() else []
 
 
-def split_gpus(gpus: list[int], index: int, populations: int) -> list[int]:
+def _split_gpus(gpus: list[int], index: int, populations: int) -> list[int]:
     """Population `index`'s share of a node's simulation GPUs: every `populations`-th GPU when
     there are at least as many GPUs as populations, else one GPU, shared with other populations."""
     if not gpus:
@@ -163,7 +165,7 @@ def split_gpus(gpus: list[int], index: int, populations: int) -> list[int]:
     return [gpus[index % len(gpus)]]
 
 
-def without_gpus(agent: Any) -> Any:
+def _without_gpus(agent: Any) -> Any:
     """A population's agent (a `ScriptedAgent` or a `ToolAgent`) whose task tools run with no GPU
     visible: each task empties the GPU variables in the worker that runs it, before the simulation
     starts, so that a simulation meant for CPUs cannot reach the model servers' GPUs. For workers
@@ -172,7 +174,7 @@ def without_gpus(agent: Any) -> Any:
 
     if isinstance(agent, ScriptedAgent):
         return dataclasses.replace(agent, simulate=_hidden(agent.simulate))
-    return dataclasses.replace(agent, tools=[_hidden(t) if is_task_tool(t) else t for t in agent.tools])
+    return dataclasses.replace(agent, tools=[_hidden(t) if _is_task_tool(t) else t for t in agent.tools])
 
 
 def _hidden(tool: Any) -> Any:
@@ -204,7 +206,7 @@ class SpawnPool(ProcessPoolExecutor):
     """A pool of `workers` spawned processes that replaces itself when a worker dies.
 
     The tasks in the broken pool, running or queued, fail with `BrokenProcessPool` (`lost` says so);
-    the next task starts a new pool. `gpu`: the job's GPU each worker sees (`gpu_env`), `""` for none
+    the next task starts a new pool. `gpu`: the job's GPU each worker sees (`_gpu_env`), `""` for none
     (the default), or None to leave the variables as they are. `replaced`: how many times the pool was
     replaced. Once shut down, it takes no task."""
 
@@ -216,7 +218,7 @@ class SpawnPool(ProcessPoolExecutor):
         super().__init__(max_workers=workers, mp_context=context)
         self.workers = workers
         self.gpu = gpu
-        self._env = None if gpu is None else gpu_env(gpu)  # read here, in the parent
+        self._env = None if gpu is None else _gpu_env(gpu)  # read here, in the parent
         self.replaced = 0
         self._context = context
         self._lock = threading.Lock()
@@ -306,100 +308,7 @@ def spawn_pool(workers: int) -> SpawnPool:
     return SpawnPool(workers)
 
 
-# --- Dragon -----------------------------------------------------------------------------------------
-
-
-def dragon_host() -> str:
-    """The name of the Dragon node this process runs on, as Dragon's policies name it."""
-    from dragon.native.machine import current
-
-    return current().hostname  # as RHAPSODY's native backend names this node
-
-
-def native_backend_takes_hosts() -> bool:
-    """Whether RHAPSODY's native Dragon backend can be kept to some nodes (`hosts=`, rhapsody#169)."""
-    from rhapsody.backends import DragonNativeExecutionBackend
-
-    return "hosts" in inspect.signature(DragonNativeExecutionBackend.__init__).parameters
-
-
-def dragon_gpus(host: str) -> list[int]:
-    """The GPUs Dragon lists on `host` (empty when it finds none: on some machines Dragon needs the
-    CUDA runtime's unversioned `libcudart.so` on `LD_LIBRARY_PATH` to find them)."""
-    from dragon.native.machine import Node, System
-
-    for h_uid in System().nodes:
-        node = Node(h_uid)
-        if node.hostname == host:
-            return list(node.gpus or [])
-    raise ValueError(f"{host!r} is not a node of this Dragon runtime")
-
-
-def pinned(tool: Any, host: str, gpu: int) -> Any:
-    """A copy of Flowgentic task tool `tool` whose tasks run, under RHAPSODY's native backend, on a
-    pool worker for GPU `gpu` of `host`, which sees only that GPU.
-
-    The task carries `process_template={"policy": Policy(host, gpu_affinity=[gpu])}`: a template
-    that holds only a policy naming a host and GPUs sends a function task to the pool. A tool that
-    already gives its tasks a process template is refused."""
-    from dragon.infrastructure.policy import Policy
-
-    task = dict(tool.task)
-    specific = dict(task.get("task_backend_specific_kwargs") or {})
-    if "process_template" in specific or "process_templates" in specific:
-        raise ValueError(
-            f"task tool {tool.name} gives its tasks a process template already: it cannot be pinned to a GPU"
-        )
-    policy = Policy(placement=Policy.Placement.HOST_NAME, host_name=host, gpu_affinity=[gpu])
-    specific["process_template"] = {"policy": policy}
-    task["task_backend_specific_kwargs"] = specific
-    return dataclasses.replace(tool, task=task)
-
-
-def is_task_tool(tool: Any) -> bool:
+def _is_task_tool(tool: Any) -> bool:
     from flowgentic.tools import TaskTool
 
     return isinstance(tool, TaskTool)
-
-
-def on_dragon_gpus(agent: Any, gpus: list[int], host: str | None = None) -> tuple[Any, list | None]:
-    """A population's agent on its GPUs of its Dragon node (`host`, by default this process's), and,
-    for a scripted agent with several, a variant of its simulation's tool per GPU, for its runner to
-    choose from at each call.
-
-    A tool-calling agent's runner (Flowgentic's `LoopRunner`) cannot choose per call: it takes one
-    GPU per population until Flowgentic can place each call."""
-    from autonmi.scripted import ScriptedAgent
-
-    if len(gpus) == 1:
-        return on_dragon_gpu(agent, gpus, host), None
-    scripted = isinstance(agent, ScriptedAgent)
-    if not scripted:  # a setting to change, not a wrong type
-        raise ValueError(
-            f"under Dragon a population of tool-calling agents takes one GPU, not {len(gpus)} ({gpus}): "
-            "give the campaign at least as many populations as GPUs"
-        )
-    variants = [on_dragon_gpu(agent, [g], host).simulate for g in gpus]
-    return dataclasses.replace(agent, simulate=variants[0]), variants
-
-
-def on_dragon_gpu(agent: Any, gpus: list[int], host: str | None = None) -> Any:
-    """A population's agent (a `ScriptedAgent` or a `ToolAgent`) with its task tools pinned to the
-    population's GPU on its Dragon node (`host`, by default this process's). The pin names the host
-    as well as the GPU: GPU ids are the job's numbering on that node (`CUDA_VISIBLE_DEVICES` and
-    `ROCR_VISIBLE_DEVICES` are per node), and Dragon sets the worker's variable there."""
-    from autonmi.scripted import ScriptedAgent
-
-    if len(gpus) != 1:
-        raise ValueError(
-            f"under Dragon a population's simulations take one GPU for now, not {len(gpus)} ({gpus}): "
-            "give each population one"
-        )
-    host = host or dragon_host()
-    listed = dragon_gpus(host)
-    if gpus[0] not in listed:
-        raise ValueError(f"GPU {gpus[0]} is not on Dragon node {host!r}, whose GPUs are {listed}")
-    if isinstance(agent, ScriptedAgent):
-        return dataclasses.replace(agent, simulate=pinned(agent.simulate, host, gpus[0]))
-    tools = [pinned(t, host, gpus[0]) if is_task_tool(t) else t for t in agent.tools]
-    return dataclasses.replace(agent, tools=tools)

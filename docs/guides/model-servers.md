@@ -10,18 +10,17 @@ job of their own. AUTONMI finds them through two files, as the repository's mode
 ## In a script
 
 `autonmi.models.wait_for_servers` waits until every server in `endpoints` answers `/health`, and
-returns the fleet's settings:
+returns the fleet's settings, a frozen `autonmi.models.ModelSettings`:
 
 ```python
-from autonmi import CampaignConfig
+from autonmi import CampaignConfig, PopulationConfig
 from autonmi.models import wait_for_servers
-from autonmi.population import PopulationConfig
 
 model = await wait_for_servers("FLEET/endpoints", "FLEET/api-key", name="Qwen3-8B", max_tokens=512)
 config = CampaignConfig(run_dir=..., population=PopulationConfig(model=model))
 ```
 
-| Setting | Default | What it is |
+| `ModelSettings` field | Default | What it is |
 |---|---|---|
 | `endpoints`, `endpoints_file` | | the servers' base URLs, and the file read again after an outage |
 | `api_key_file` | None | the key's file; never the key itself, since the settings go into the run's records |
@@ -30,12 +29,14 @@ config = CampaignConfig(run_dir=..., population=PopulationConfig(model=model))
 | `timeout_s` | 600 | per call |
 | `thinking_off` | `{"enable_thinking": False}` | chat-template arguments sent with every call |
 | `outage_s` | 1,800 | how long a call waits for its server to come back ([Failures](../concepts/failures.md)) |
+| `poll_s` | 5 | seconds between checks of the servers, while waiting for them and during an outage |
 
-`wait_for_servers` itself waits at most `wait_s` (1,800 s) for every server to answer, checking every
-`poll_s` (5 s), and raises `TimeoutError` past it. The example mini-app's `--model-wait` sets `wait_s`.
+`wait_for_servers` takes the fields after its two files as keywords. It waits at most `wait_s`
+(1,800 s) for every server to answer, and raises `TimeoutError` past it. The example mini-app's
+`--model-wait` sets `wait_s`.
 
-Each population gets one Flowgentic `HTTPTransport` per server, with temperature 0. The campaign
-refuses settings that hold the key itself.
+Each population gets one Flowgentic `HTTPTransport` per server, with temperature 0. The settings have
+no field for the key itself: they go into the run's records.
 
 To compare the fleet's token counts with the servers' own, the script samples the servers' counters
 over the campaign with `autonmi.vllm.VllmSampler` and writes them to `RUN/vllm/vllm.json` before it
