@@ -4,18 +4,17 @@ Not implemented yet: this module holds the interface and the seams for the wirin
 `docs/concepts/remote-agents.md`.
 
 Local-side agents, the default, run in their population's process on Flowgentic's agent host and
-loop. Each model call goes through the population's fleet to a model server, with the whole
-conversation. Remote-side agents (`PopulationConfig.remote`) are each a long-lived session of
-RHAPSODY's agent sessions, which Dragon's Agent Batch Generator runs. The session holds the agent's
-conversation and runs its turns on Dragon's side, one at a time, in order.
+loop. The loop makes each model call through the population's fleet, and runs each tool call on
+AUTONMI's side. Remote-side agents (`PopulationConfig.remote`) are each a long-lived session of
+Dragon's Agent Batch Generator, reached through RHAPSODY. A session keeps the agent's conversation
+and runs its turns in order. A turn takes one message and makes the agent's model calls and tool
+calls on Dragon's side, until the model answers.
 
 The path is AUTONMI, Flowgentic, RHAPSODY, Dragon: AUTONMI never calls Dragon. Flowgentic keeps the
-agent host, the loop and the fleet. Each turn is a model call that the fleet admits, routes and
-counts, sent by a fleet transport that speaks `AgentSessions` instead of HTTP. The tools run where
-they run for local-side agents: task tools as tasks on the population's engine, MCP tools through
-the tool service.
+agent host, which starts the agents, caps the live ones and reports each one's end. A session runner
+takes the loop's place. The fleet has no model call to admit, since the sessions make them.
 
-Until they are wired, `start_service` and `transports` raise `NotImplementedError`. A campaign given
+Until they are wired, `start_service` and `runner` raise `NotImplementedError`. A campaign given
 `remote` raises it from `start_services`, before it starts anything.
 """
 
@@ -24,7 +23,9 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Protocol
 
-__all__ = ["AgentSessions", "RemoteAgents", "start_service", "transports"]
+from autonmi.agent import ToolAgent
+
+__all__ = ["AgentSessions", "RemoteAgents", "runner", "start_service"]
 
 _NOT_WIRED = "remote-side agents are not wired yet (docs/concepts/remote-agents.md): {what}"
 
@@ -34,15 +35,14 @@ class RemoteAgents:
     """How a population's agents run on the remote side.
 
     Attributes:
-        model: The model's name, as the service serves it.
-        max_tokens: Tokens per turn.
-        timeout_s: Seconds per turn, its wait on Dragon's side included.
+        pipeline: The service's inference pipelines that the sessions' model calls go to, by name:
+            each session uses that pipeline's replica on its own node.
+        timeout_s: Seconds per turn.
         service: The service's handle, from `start_service`, which the campaign fills in. It pickles
             into a population's process, as the tool services' Dragon queues do.
     """
 
-    model: str
-    max_tokens: int = 512
+    pipeline: str = "default"
     timeout_s: float = 600.0
     service: Any = None
 
@@ -50,46 +50,49 @@ class RemoteAgents:
 class AgentSessions(Protocol):
     """RHAPSODY's agent sessions: what the remote side offers, at RHAPSODY's boundary.
 
-    A session is one agent's conversation, which the service holds from `open` to `close`. Its turns
-    run one at a time, in the order they are sent. Messages, tool schemas and replies are OpenAI Chat
-    Completions JSON, as a vLLM server's. A session never calls a tool: a turn returns the model's
-    tool calls, and the next turn brings their results.
+    A session is one agent's conversation, which the service keeps from `open` to `close`. Its turns
+    run one at a time, in the order they are sent. A turn takes one message, and makes the agent's
+    model calls and tool calls until the model answers or the turn's rounds run out. Messages are
+    OpenAI Chat Completions JSON.
     """
 
-    async def open(self, agent_id: str, *, model: str, system_prompt: str | None, tools: list[dict]) -> str:
+    async def open(
+        self,
+        agent_id: str,
+        *,
+        pipeline: str,
+        system_prompt: str,
+        mcp_servers: list[str],
+        max_rounds: int,
+        timeout_s: float,
+    ) -> str:
         """Open a session for an agent, and return the session's id.
 
         Args:
             agent_id: The agent's id, unique in the campaign.
-            model: The model's name.
-            system_prompt: The system message the session puts first; None: none.
-            tools: The tools' JSON schemas, as Chat Completions' `tools`: what the model may call.
+            pipeline: The inference pipelines its model calls go to, by name.
+            system_prompt: The agent's system prompt.
+            mcp_servers: The URLs of the MCP servers whose tools the agent may call. They must be
+                reachable from where the session runs.
+            max_rounds: Model calls per turn, at most, each with the tool calls of its reply.
+            timeout_s: Seconds per turn.
         """
         ...
 
-    async def turn(self, session: str, number: int, messages: list[dict], **sampling: Any) -> dict:
-        """Run one turn: add `messages` to the conversation, call the model, and add its reply.
+    async def send(self, session: str, message: str) -> dict:
+        """Run one turn with `message` as the user's, and return the turn's result.
 
-        Args:
-            session: The session's id.
-            number: The turn's number in the session, from 0. A turn sent again with a number the
-                session has run returns that turn's reply and adds nothing, so a call that the fleet
-                sends again after a failure is not added twice.
-            messages: What the conversation lacks: the agent's first input, a user's message, or the
-                results of the previous turn's tool calls.
-            **sampling: This turn's settings, such as `max_tokens`, `temperature` and `extra_body`.
+        A turn that fails adds nothing to the conversation, and the session goes on.
 
         Returns:
-            A Chat Completions response: `choices[0].message`, with its content and `tool_calls`;
-            `choices[0].finish_reason`; and `usage`, with the prompt, completion and cached tokens.
+            `turn`, the turn's number in the session, from 0; `answer`, the model's last reply, or
+            None when the turn failed; `error`, why it failed, or None; `messages`, those the turn
+            added, the model's tool calls and their results included; and `elapsed_s`.
         """
         ...
 
-    async def close(self, session: str) -> dict:
-        """End the session and free what it holds; return its counts.
-
-        The counts are the session's turns and tokens, and the times the service measured.
-        """
+    async def close(self, session: str) -> None:
+        """End the session and free what it holds."""
         ...
 
 
@@ -101,8 +104,9 @@ async def start_service(settings: RemoteAgents, runtime: Any) -> Any:
     `RemoteAgents.service`.
 
     TODO(Aymen): RHAPSODY's agent sessions on Dragon's Agent Batch Generator. A RHAPSODY backend with
-    `initialize()` and `shutdown()`, as RHAPSODY's vLLM inference backend has, that offers
-    `AgentSessions` through a handle that pickles into a population's process.
+    `initialize()` and `shutdown()`, as RHAPSODY's vLLM inference backend has. It starts the
+    inference pipelines, one per node, and offers `AgentSessions` through a handle that pickles into
+    a population's process.
 
     TODO(Andrew): start it here through RHAPSODY's API, and stop it in `Campaign.close`.
 
@@ -112,28 +116,27 @@ async def start_service(settings: RemoteAgents, runtime: Any) -> Any:
     raise NotImplementedError(_NOT_WIRED.format(what="RHAPSODY's agent sessions"))
 
 
-def transports(settings: RemoteAgents) -> list:
-    """Return the population fleet's replicas for remote-side agents.
+def runner(settings: RemoteAgents, agent: ToolAgent) -> Any:
+    """Return the population's runner for remote-side agents, whose agents are sessions.
 
-    The fleet admits, routes and counts each turn as it does each call to a model server. The agent
-    loop, the tools and the store do not change.
+    The agent host drives it as it drives the loop: it starts the agents, caps the live ones and
+    reports each one's end. The population's fleet makes no call: the sessions make the model calls.
+    Tool-calling agents only: a scripted agent's code picks its steps on AUTONMI's side.
 
-    TODO(Andrew): a Flowgentic fleet transport (`flowgentic.fleet.Transport`) over
-    `settings.service`, one per inference pipeline the service runs, so that the fleet's caps hold
-    per pipeline. Its `complete(messages, tools, **kwargs)`:
+    TODO(Andrew): a Flowgentic runner (`flowgentic.host.Runner`) over `settings.service`. Its
+    `start(agent)`:
 
-    - opens the current agent's session at the agent's first call (`flowgentic.host.current_agent()`),
-      with the system prompt and the tools' schemas the loop sends;
-    - sends the messages the session lacks, with the turn's number, and reads the reply with
-      `flowgentic.fleet.parse_completion`;
-    - opens a new session with the whole conversation when the conversation no longer extends the
-      session's, as after the loop's `trim`, or when the service has lost the session: Flowgentic
-      still holds every message.
+    - opens the agent's session with `agent.system_prompt`, the URLs of the MCP servers behind its
+      MCP tools, and `agent.max_model_calls` as the turn's rounds;
+    - sends the agent's input as one turn, and returns `Finished` with the turn's messages, or fails
+      the agent with the turn's error;
+    - closes the session, however the agent ends.
 
-    It closes the agent's session when the agent ends: on the fleet's `agent_done`, which a transport
-    does not hear yet.
+    It counts each agent's model calls and tool calls from the turn's messages, for the rows. Task
+    tools and inline tools have no place on the remote side yet: the design note's "Tools" and
+    "Simulations" say what they would need.
 
     Raises:
         NotImplementedError: Always, until it is wired.
     """
-    raise NotImplementedError(_NOT_WIRED.format(what="Flowgentic's transport for agent sessions"))
+    raise NotImplementedError(_NOT_WIRED.format(what="Flowgentic's runner for agent sessions"))

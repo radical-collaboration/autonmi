@@ -21,14 +21,14 @@ def test_a_population_runs_its_agents_on_the_local_side_by_default(tmp_path):
 
 
 def test_a_population_calls_model_servers_or_sessions_not_both():
-    assert PopulationConfig(remote=RemoteAgents(model="m")).remote == RemoteAgents(model="m")
+    assert PopulationConfig(remote=RemoteAgents()).remote == RemoteAgents()
     with pytest.raises(ValueError, match="not both"):
-        PopulationConfig(remote=RemoteAgents(model="m"), model=ModelSettings(endpoints=("http://127.0.0.1:1",)))
+        PopulationConfig(remote=RemoteAgents(), model=ModelSettings(endpoints=("http://127.0.0.1:1",)))
 
 
 def test_a_campaign_with_remote_side_agents_stops_before_it_starts_anything(tmp_path):
     """The service is the first thing it would start: no MCP server and no tool service started."""
-    remote = PopulationConfig(remote=RemoteAgents(model="m"))
+    remote = PopulationConfig(remote=RemoteAgents())
     campaign = Campaign(
         None, ToolToy(4), CampaignConfig(run_dir=str(tmp_path / "run"), population=remote, telemetry=None)
     )
@@ -46,8 +46,8 @@ def test_a_campaign_with_remote_side_agents_stops_before_it_starts_anything(tmp_
 
 
 def test_a_population_with_remote_side_agents_does_not_run_them_on_the_local_side(population):
-    with pytest.raises(NotImplementedError, match="Flowgentic's transport"):
-        population(ToolToy(4, lookups=False), remote=RemoteAgents(model="m"))
+    with pytest.raises(NotImplementedError, match="Flowgentic's runner for agent sessions"):
+        population(ToolToy(4, lookups=False), remote=RemoteAgents())
 
 
 def test_a_local_side_run_never_reaches_the_remote_seams(tmp_path, monkeypatch, local_campaign):
@@ -57,7 +57,7 @@ def test_a_local_side_run_never_reaches_the_remote_seams(tmp_path, monkeypatch, 
         raise AssertionError("a local-side run reached a remote seam")
 
     monkeypatch.setattr(autonmi.remote, "start_service", reached)
-    monkeypatch.setattr(autonmi.remote, "transports", reached)
+    monkeypatch.setattr(autonmi.remote, "runner", reached)
     campaign = local_campaign(ToolToy(6), tmp_path, check=True, populations=2)
     assert campaign.config.population.remote is None
     assert campaign.checks and all(c.ok for c in campaign.checks), campaign.checks

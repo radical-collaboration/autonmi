@@ -18,7 +18,7 @@ AUTONMI's notable changes, newest first, in the format of [Keep a Changelog](htt
 - `autonmi` exports what a mini-app script and an application need: `Campaign`, `CampaignConfig`, `PopulationConfig`, `PopulationResult`, `Telemetry`, `AgentDefinition`, `AgentSpec`, `PopulationContext`, `ToolAgent`, `Check`, `ScriptedAgent`, and `__version__`. Every module declares its public names in `__all__`.
 - `autonmi.models.ModelSettings`, a frozen dataclass of the model servers' settings, each default held once.
 - `autonmi.agent.TASK_COUNTS` and `ROW_FIELDS`: the fields AUTONMI adds to every row, defined once.
-- A design for remote-side agents, each agent a session on Dragon's side reached through RHAPSODY (`docs/concepts/remote-agents.md`), and its seams: `PopulationConfig.remote` (None, the default: local-side agents, as before) and `autonmi.remote`, whose `start_service` and `transports` raise `NotImplementedError` until they are wired. A campaign records `remote` with its settings.
+- A design for remote-side agents, each agent a session on Dragon's side reached through RHAPSODY (`docs/concepts/remote-agents.md`), and its seams: `PopulationConfig.remote` (None, the default: local-side agents, as before) and `autonmi.remote`, whose `start_service` and `runner` raise `NotImplementedError` until they are wired. A campaign records `remote` with its settings.
 
 ### Changed
 

@@ -16,8 +16,9 @@ On a runtime of several nodes the campaign places it on a node (`host`): its bac
 its GPUs are that node's.
 
 The fleet is the application's stub, or (`model`) one Flowgentic `HTTPTransport` per vLLM server of
-the model job (`PopulationConfig.model`, `autonmi.models.ModelSettings`). With `remote`, its replicas
-are to be transports to the agents' sessions on Dragon's side (`autonmi.remote`, not wired yet).
+the model job (`PopulationConfig.model`, `autonmi.models.ModelSettings`). With `remote`, the agents
+are to be sessions on Dragon's side, which make their model and tool calls there, and a session
+runner takes the loop's place (`autonmi.remote`, not wired yet).
 """
 
 from __future__ import annotations
@@ -110,8 +111,8 @@ class PopulationConfig:
     # population in a process of its own; locally the campaign configures it once, in its process)
     otel: Telemetry | None = None
     # None: local-side agents, in this population's process. Otherwise remote-side agents, each a
-    # session of RHAPSODY's agent sessions on Dragon's side, its turns this population's fleet's
-    # calls (`autonmi.remote`; not wired yet)
+    # session of RHAPSODY's agent sessions, which makes its model and tool calls on Dragon's side
+    # (`autonmi.remote`; not wired yet)
     remote: RemoteAgents | None = None
 
     def __post_init__(self) -> None:
@@ -208,11 +209,7 @@ async def run_population(
             runtime.add_listener(on_task)
             if agent.on_task is not None:
                 runtime.add_listener(agent.on_task)
-            if cfg.remote is not None:  # remote-side agents: each turn a call to the agent's session
-                from autonmi.remote import transports
-
-                replicas, recovery = transports(cfg.remote), None
-            elif cfg.model:  # the model job's servers, waited out when one goes away
+            if cfg.model:  # the model job's servers, waited out when one goes away
                 replicas = _model_transports(cfg.model)
                 recovery = _model_recovery(cfg.model, replicas)
             else:
@@ -239,7 +236,11 @@ async def run_population(
                     agent.on_call(rec, reply)
 
             fleet.add_listener(on_call)
-            if isinstance(agent, ScriptedAgent):
+            if cfg.remote is not None:  # each agent a session on Dragon's side, which makes its model and tool calls
+                from autonmi.remote import runner as session_runner
+
+                runner = session_runner(cfg.remote, agent)
+            elif isinstance(agent, ScriptedAgent):
                 runner = _ScriptRunner(
                     fleet,
                     agent,
