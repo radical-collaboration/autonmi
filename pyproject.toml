@@ -20,7 +20,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-test = ["pytest>=8", "anyio>=4"]
+test = ["pytest>=8", "pytest-timeout>=2.3", "anyio>=4"]
 # The demo (src/autonmi/demo, `autonmi-launch`): LangGraph agents, on Flowgentic 0.5.1 (requirements-ci.txt)
 demo = [
     "langgraph>=1.2,<1.3",
@@ -55,8 +55,12 @@ where = ["src"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+addopts = "--strict-markers"
+timeout = 300  # seconds per test; a run under Dragon gets 1800 (tests/conftest.py)
 markers = [
-    "dragon: needs a Dragon runtime, RaDEX and RHAPSODY's native backend (run on a cluster, under `dragon`)",
+    "framework: needs the framework's environment (requirements-framework.txt); applied by tests/conftest.py",
+    "dragon: needs a Dragon runtime, RaDEX and RHAPSODY's native backend, on a node; skipped unless AUTONMI_DRAGON_TEST=1",
+    "gpu: needs GPUs that Dragon lists, named by AUTONMI_DRAGON_GPU, AUTONMI_DRAGON_GPUS or AUTONMI_DRAGON_NODE_GPUS",
     "live: starts local servers (an MCP server, an OTLP receiver on 127.0.0.1)",
 ]
 
@@ -119,11 +123,7 @@ convention = "google"
 "jobs/**" = ["ANN", "D"]
 # The ratchet: each file's findings on 24 Nov 2026, when these rules came in. Remove a file's codes as
 # its cleanup fixes them; never add one. A new file gets no entry.
-"examples/screening/miniapp.py" = ["D103", "D401"]
 "src/autonmi/agent.py" = ["D205", "D209", "D401"]
-"src/autonmi/apps/screening/__init__.py" = ["ANN001", "ANN201", "D101", "D102", "E501"]
-"src/autonmi/apps/screening/conformance.py" = ["D401", "D415"]
-"src/autonmi/apps/screening/stub.py" = ["ANN001", "ANN003", "D102"]
 "src/autonmi/assemble.py" = ["ANN001", "ANN201", "D103", "D205", "D209", "D401"]
 "src/autonmi/campaign.py" = ["ANN001", "ASYNC109", "B905", "D101", "D102", "D205", "D209", "D401"]
 "src/autonmi/conformance/__init__.py" = ["ANN001", "D102", "D205", "D209", "D401"]

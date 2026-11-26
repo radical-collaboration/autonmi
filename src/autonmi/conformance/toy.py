@@ -1,32 +1,50 @@
-"""A toy scripted application that conforms: the kit's worked example, and its check in CI.
+"""Two toy applications that conform: the kit's worked examples, and its checks in CI.
 
-Each agent asks the model how many simulations to run (the stub answers 3 or 4, by agent), runs them
-at once (`SimulateAll`, a fan-out with a barrier), and reports their sum. Agents with an even index
-suspend while their simulations run; the others wait in place.
+Agent `a<i>` doubles `wanted(i)` numbers, from `i` on, as simulations on its population's engine,
+and reports their sum. Agents with an even index suspend while a simulation runs.
+- `Toy` is scripted: its step asks the model how many simulations to run (the stub answers 3 or 4,
+  by agent) and runs them at once (`SimulateAll`, a fan-out with a barrier).
+- `ToolToy` is tool-calling: its model looks the agent's first number up on an MCP server
+  (`lookup`), calls `double` once per number, then `report`. Each `double` writes its value to the
+  population's store, as a tensor, under the key it returns; `report` reads the values back by the
+  keys the model passes on. Its stub plays that model from the messages alone, so that a fake model
+  server can serve it too.
 
     python -m autonmi.conformance autonmi.conformance.toy:definition --stable result
+    python -m autonmi.conformance autonmi.conformance.toy:tool_definition --stable result
+    python -m autonmi.conformance.toy PORT     # the tool-calling toy's MCP server
 
-What makes it conform, clause by clause:
-- the definition, its factory, the simulation and the stub live at this module's top level (A1);
+What makes them conform, clause by clause:
+- the definitions, their factories, the simulation and the stubs live at this module's top level (A1);
 - `agents()` makes the same ids every time (A2);
-- the state is a plain dict, and only `step`'s return changes it (A4);
-- the stub answers from the agent's id alone (A6);
+- the scripted agent's state is a plain dict, and only `step`'s return changes it (A4);
+- the stubs answer from the agent's id and messages alone (A6);
 - `rows` gives one row per agent of the population, finished or not, with `agent_id`, `finished`
   and `simulations` (the agent's tasks that completed, counted as each one ends, so that an agent
   that fails has its count too), and no field AUTONMI adds (A7, R1-R3);
-- `verify` checks every agent's sum (A8).
+- `verify` checks every agent's sum (A8): the tool-calling toy's, as `report` put it in the store.
 """
 
 from __future__ import annotations
 
+import json
 import os
+import re
+import subprocess
+import sys
 import time
 from collections import Counter
 from pathlib import Path
 
-from pydantic import BaseModel
+from flowgentic.fleet import Reply, ToolCall, Usage
+from flowgentic.host import current_agent
+from flowgentic.tools import mcp_tool, task_tool
+from pydantic import BaseModel, Field
 
-from autonmi.agent import AgentSpec, Check, PopulationContext
+from autonmi.agent import AgentSpec, Check, PopulationContext, ToolAgent
+from autonmi.scripted import Done, Report, ScriptedAgent, Simulate, SimulateAll
+from autonmi.store import open_store
+from autonmi.toolservice import free_ports, stop_servers, wait_port
 
 
 class DoubleArgs(BaseModel):
@@ -34,14 +52,35 @@ class DoubleArgs(BaseModel):
 
 
 def double(x: float) -> dict:
-    """The toy's simulation, long enough that an agent finds it running and suspends."""
+    """The toys' simulation, long enough that an agent finds it running and suspends."""
     time.sleep(0.02)
     return {"x": x, "y": 2 * x, "pid": os.getpid()}
 
 
+def double_into_store(x: float, store_spec: str, key: str) -> dict:
+    """The tool-calling toy's simulation: write `double`'s value to the store as a tensor, under `key`."""
+    value = double(x)
+    open_store(store_spec).put_tensor(key, [value["x"], value["y"]])
+    return {"key": key}
+
+
+def suspends(agent_id: str, args: dict) -> bool:
+    """Whether a simulation suspends its agent: those of agents with an even index do."""
+    return int(agent_id[1:]) % 2 == 0
+
+
 def wanted(i: int) -> int:
-    """How many simulations agent `a<i>` runs: what the stub answers it."""
+    """How many simulations agent `a<i>` runs."""
     return 3 + i % 2
+
+
+def expected(i: int) -> dict:
+    """Agent `a<i>`'s result in the scripted toy; the tool-calling toy's is its `total`."""
+    k = wanted(i)
+    return {"k": k, "total": sum(2 * (i + j) for j in range(k)), "order": [i + j for j in range(k)]}
+
+
+# --- the scripted toy -------------------------------------------------------------------------------
 
 
 class ToyStub:
@@ -50,9 +89,6 @@ class ToyStub:
     model = "toy-stub"
 
     async def complete(self, messages, tools=None, **kwargs):
-        from flowgentic.fleet import Reply, Usage
-        from flowgentic.host import current_agent
-
         agent = current_agent()
         if agent is None:
             raise RuntimeError("the stub was called outside an agent")
@@ -60,7 +96,7 @@ class ToyStub:
 
 
 class Toy:
-    """The toy's agent definition."""
+    """The scripted toy's agent definition."""
 
     name = "toy"
 
@@ -78,10 +114,6 @@ class Toy:
         return [], []
 
     def build(self, pop: PopulationContext):
-        from flowgentic.tools import task_tool
-
-        from autonmi.scripted import Done, Report, ScriptedAgent, Simulate, SimulateAll
-
         results = pop.state.setdefault("results", {})
         completed = pop.state.setdefault("completed", Counter())  # the agents' tasks that completed
 
@@ -89,9 +121,7 @@ class Toy:
             if record.ok:
                 completed[record.info.agent_id] += 1
 
-        tool = task_tool(
-            double, name="double", args_schema=DoubleArgs, suspend=lambda agent_id, args: int(agent_id[1:]) % 2 == 0
-        )
+        tool = task_tool(double, name="double", args_schema=DoubleArgs, suspend=suspends)
         question = [{"role": "user", "content": "How many simulations?"}]
 
         async def step(s: dict, event, ask):
@@ -131,12 +161,188 @@ class Toy:
         return [Check("every_sum_is_right", not wrong, {"wrong": wrong[:10]})]
 
 
-def expected(i: int) -> dict:
-    """Agent `a<i>`'s result."""
-    k = wanted(i)
-    return {"k": k, "total": sum(2 * (i + j) for j in range(k)), "order": [i + j for j in range(k)]}
+# --- the tool-calling toy ---------------------------------------------------------------------------
+
+
+class LookupArgs(BaseModel):
+    agent: str = Field(description="the agent's id, such as a7")
+
+
+LOOKUP = mcp_tool("lookup", description="Look up an agent's first number.", args_schema=LookupArgs, idempotent=True)
+_AGENT = re.compile(r"agent (a\d+)")
+
+
+def tool_results(messages: list[dict]) -> list[tuple[str, dict]]:
+    """Return every tool result of a conversation, in order, as (the tool's name, its value).
+
+    A result that is not JSON, such as a tool's error, raises: the stub then fails its agent's call.
+    """
+    names: dict[str, str] = {}
+    out = []
+    for m in messages:
+        if m.get("role") == "assistant":
+            for call in m.get("tool_calls") or ():
+                names[call["id"]] = call["function"]["name"]
+        elif m.get("role") == "tool":
+            out.append((names[m["tool_call_id"]], json.loads(m["content"])))
+    return out
+
+
+class ToolStub:
+    """A Flowgentic transport that plays the tool-calling toy's model.
+
+    It calls `lookup` when it is offered, `double` once per number, `report`, then answers with no
+    tool call.
+    """
+
+    model = "tool-toy-stub"
+
+    def next_call(self, messages: list[dict], tools: list[dict] | None) -> tuple[str, dict] | None:
+        """The next tool call, as its name and arguments; None once the agent has reported."""
+        agent = _AGENT.findall(next(m["content"] for m in messages if m.get("role") == "user"))[0]
+        results = tool_results(messages)
+        called = [name for name, _ in results]
+        if "report" in called:
+            return None
+        if "lookup" not in called and "lookup" in {t["function"]["name"] for t in tools or ()}:
+            return "lookup", {"agent": agent}
+        first = next((v["x"] for name, v in results if name == "lookup"), int(agent[1:]))
+        keys = [v["key"] for name, v in results if name == "double"]
+        if len(keys) < wanted(int(agent[1:])):
+            return "double", {"x": first + len(keys)}
+        return "report", {"keys": keys}
+
+    async def complete(self, messages, tools=None, **kwargs) -> Reply:
+        call = self.next_call(list(messages), tools)
+        calls = () if call is None else (ToolCall(id=f"call-{len(messages)}", name=call[0], args=call[1]),)
+        return Reply(
+            content="" if calls else "Reported.",
+            tool_calls=calls,
+            usage=Usage(prompt_tokens=8 * len(messages), completion_tokens=8),
+            finish_reason="tool_calls" if calls else "stop",
+            model=self.model,
+        )
+
+
+class ToolToy(Toy):
+    """The tool-calling toy's agent definition: the scripted toy's rows, with the model choosing each step.
+
+    `lookups`: whether its agents look their first number up, on MCP servers that `services` starts.
+    """
+
+    name = "tool-toy"
+
+    def __init__(self, agents: int, lookups: bool = True) -> None:
+        self.knobs = {"agents": agents, "lookups": lookups}
+
+    def agents(self):
+        for i in range(self.knobs["agents"]):
+            yield AgentSpec(f"a{i}", f"You are agent a{i}. Double your numbers one by one, then report their sum.")
+
+    def stub(self, replica: int) -> ToolStub:
+        return ToolStub()
+
+    def services(self, run_dir: Path, servers: int = 1) -> tuple[list, list[str]]:
+        """Start `servers` MCP servers on 127.0.0.1, with lookups; none without.
+
+        Each logs to `mcp-server-<i>.log` in `run_dir`. Returns their processes and URLs, once all listen.
+        """
+        if not self.knobs["lookups"]:
+            return [], []
+        run_dir.mkdir(parents=True, exist_ok=True)
+        procs: list[subprocess.Popen] = []
+        ports = free_ports(servers)
+        try:
+            for i, port in enumerate(ports):
+                with open(run_dir / f"mcp-server-{i}.log", "w") as log:
+                    command = [sys.executable, "-m", "autonmi.conformance.toy", str(port)]
+                    procs.append(subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT))
+            for port in ports:
+                wait_port(port, 60)
+        except BaseException:
+            stop_servers(procs)
+            raise
+        return procs, [f"http://127.0.0.1:{port}/mcp" for port in ports]
+
+    def build(self, pop: PopulationContext) -> ToolAgent:
+        results = pop.state.setdefault("results", {})
+        completed = pop.state.setdefault("completed", Counter())
+
+        def on_task(record) -> None:
+            if record.ok:
+                completed[record.info.agent_id] += 1
+
+        def prepare(agent_id: str, call_id: str, args: dict) -> dict:
+            return {"x": args["x"], "store_spec": pop.store_spec, "key": f"double/{agent_id}/{call_id}"}
+
+        async def report(keys: list[str]) -> dict:
+            """Report the sum of the doubles that `double` wrote under these keys."""
+            agent, total = current_agent(), sum(float(pop.store.get_tensor(k)[1]) for k in keys)
+            results[agent] = total
+            pop.store.put(f"report/{agent}", total)
+            return {"total": total}
+
+        double_tool = task_tool(
+            double_into_store,
+            name="double",
+            description="Double a number.",
+            args_schema=DoubleArgs,
+            prepare=prepare,
+            suspend=suspends,
+        )
+        tools = [double_tool, report]
+        if self.knobs["lookups"]:
+            tools.insert(0, LOOKUP)
+        return ToolAgent(
+            system_prompt="Double numbers with `double`, then report their sum with `report`.",
+            tools=tools,
+            max_model_calls=10,
+            on_task=on_task,
+        )
+
+    def verify(self, rows: list[dict], store) -> list[Check]:
+        def right(agent_id: str) -> bool:
+            return store.get(f"report/{agent_id}", None) == expected(int(agent_id[1:]))["total"]
+
+        wrong = [r["agent_id"] for r in rows if not right(r["agent_id"])]
+        return [Check("every_sum_is_right", not wrong, {"wrong": wrong[:10]})]
+
+
+def serve(port: int) -> None:
+    """Serve the tool-calling toy's `lookup` over MCP's Streamable HTTP, on 127.0.0.1:`port`."""
+    import uvicorn
+    from mcp.server.mcpserver import MCPServer
+
+    server = MCPServer("autonmi-toy", log_level="WARNING")
+
+    @server.tool()
+    async def lookup(agent: str) -> dict:
+        """An agent's first number."""
+        return {"x": int(agent.removeprefix("a"))}
+
+    # Stateless, with JSON replies: any client of a tool service's pool can send any call. The
+    # keep-alive outlasts uvicorn's 5 s, at which the server can close a connection a client reuses.
+    app = server.streamable_http_app(stateless_http=True, json_response=True, host="127.0.0.1")
+    uvicorn.run(app, host="127.0.0.1", port=port, log_level="warning", timeout_keep_alive=600)
+
+
+# --- the kit's factories ------------------------------------------------------------------------------
 
 
 def definition(agents: int, run_dir: Path) -> Toy:
-    """The kit's factory: the toy for `agents` agents."""
+    """The scripted toy for `agents` agents."""
     return Toy(agents)
+
+
+def tool_definition(agents: int, run_dir: Path) -> ToolToy:
+    """The tool-calling toy for `agents` agents, with its MCP servers."""
+    return ToolToy(agents)
+
+
+def tool_definition_without_lookups(agents: int, run_dir: Path) -> ToolToy:
+    """The tool-calling toy without lookups: no MCP server, so no tool service."""
+    return ToolToy(agents, lookups=False)
+
+
+if __name__ == "__main__":
+    serve(int(sys.argv[1]))

@@ -28,9 +28,8 @@ Experimental, version 0.1.0. The API will change.
   workflow-mini-apps at commits of their `main` branches. [Getting started](getting-started.md) lists
   them. Across nodes, populations with CPU workers also need RHAPSODY's `hosts=` on its native Dragon
   backend, which is not merged yet.
-- **The demo:** this repository also holds the demo (`autonmi.demo`), the first code, which runs the
-  same screening workload with LangGraph agents on Flowgentic 0.5.1. It is the reference the framework
-  is checked against. See [The demo](demo/index.md).
+- **The demo:** this repository also holds the demo (`autonmi.demo`), the first code, which runs a
+  screening workload with LangGraph agents on Flowgentic 0.5.1. See [The demo](demo/index.md).
 
 ## What it is not
 

@@ -3,26 +3,25 @@
 The Python modules and the mini-app print their options with `--help`; `autonmi.assemble`, the
 scripts and `jobs/submit` take the arguments shown.
 
-## The screening mini-app
+## The example mini-app
 
 ```bash
-python examples/screening/miniapp.py [options]
+python examples/miniapp.py [options]
 ```
 
-Exit status 0 when every check passes and the telemetry is complete.
+It runs an application as a workflow mini-app. Exit status 0 when every check passes and the
+telemetry is complete.
 
 | Option | Default | What it sets |
 |---|---|---|
-| `--agents` | 100 | agents, one per candidate |
-| `--seed` | 0 | the workload's seed |
+| `--definition` | `autonmi.conformance.toy:tool_definition` | the application's factory, `module:function`, as the conformance kit names it |
+| `--agents` | 200 | agents |
 | `--populations` | 1 | `CampaignConfig.populations` |
-| `--workers` | 8 | simulation workers per population |
+| `--workers` | 8 | task workers per population |
 | `--runtime` | `local` | `local` or `dragon` |
 | `--kill-grace` | RHAPSODY's, 2 s | under Dragon, how long a population's process may take to exit after its result |
-| `--mcp-servers` | 4 | the application's MCP servers |
+| `--mcp-servers` | 4 | the application's MCP servers, if it has any |
 | `--toolservices` | 8 | tool services, at most one per population |
-| `--lookup-calls`, `--sims-per-agent`, `--sim-median`, `--suspend-fraction`, `--no-burn` | the demo's | the workload: see [Knobs](../demo/knobs.md) |
-| `--stub-latency` | 0 | seconds per stub model call |
 | `--stagger-batch`, `--stagger-interval` | 100, 0.5 s | agents started per batch, and between batches |
 | `--model` | `stub` | `stub`, or `openai` for model servers |
 | `--endpoints-file`, `--api-key-file` | | the model servers' files; `--endpoints-file` is required with `--model openai` |
@@ -36,7 +35,7 @@ Exit status 0 when every check passes and the telemetry is complete.
 | `--no-rhapsody-telemetry` | | populations without RHAPSODY's telemetry |
 | `--node-samplers` | `auto` | under Dragon, whether the populations' telemetry samples the nodes: `on`, `off`, or `auto`: on one node yes, across nodes no |
 | `--reuse-event-loop` | | one event loop per worker thread (needs an unmerged RHAPSODY change) |
-| `--run-dir` | `runs/screening-<agents>-<time>` | the run directory; it must be new or empty |
+| `--run-dir` | `runs/miniapp-<agents>-<time>` | the run directory; it must be new or empty |
 
 ## The conformance kit
 
@@ -73,7 +72,6 @@ check passes. `wfMiniAPI.verify` is workflow-mini-apps' own verifier of the run'
 
 | Command | What it does |
 |---|---|
-| `python scripts/parity_screening.py RUN_A RUN_B` | compares two screening runs, the demo's or the mini-app's, agent by agent; exit 0 when every agent matches |
 | `python scripts/compare_e2e.py DEMO_RUN FRAMEWORK_RUN [DEMO_FLEET FRAMEWORK_FLEET]` | puts a demo run and a framework run side by side, in Markdown and JSON |
 
 ## The demo

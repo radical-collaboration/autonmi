@@ -2,9 +2,7 @@
 
 The workflow is one setting of the benchmark's parameters, `autonmi.demo.config.Benchmark`. Every run
 records the parameters it used. `autonmi-launch` takes each as an option, except the physics'
-constants (`start_offset`, `contraction`, `converge_tol`, `verify_tol`). The screening mini-app takes
-`--seed`, `--lookup-calls`, `--sims-per-agent`, `--sim-median`, `--suspend-fraction` and `--no-burn`
-(see [the command line](../reference/cli.md)).
+constants (`start_offset`, `contraction`, `converge_tol`, `verify_tol`).
 
 | Parameter | Option | Default |
 |---|---|---|

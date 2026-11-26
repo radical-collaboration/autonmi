@@ -10,9 +10,6 @@ CPUs see none.
 
 from __future__ import annotations
 
-import asyncio
-import importlib.util
-import json
 import logging
 import multiprocessing
 import os
@@ -28,22 +25,7 @@ import pytest
 HERE = Path(__file__).parent
 
 
-def _missing(*modules: str) -> list[str]:
-    out = []
-    for m in modules:
-        try:
-            if importlib.util.find_spec(m) is None:
-                out.append(m)
-        except ModuleNotFoundError:
-            out.append(m)
-    return out
-
-
-NEEDS = _missing("flowgentic.loop", "wfMiniAPI.api", "radical.asyncflow", "cloudpickle")
-pytestmark = [
-    pytest.mark.skipif(bool(NEEDS), reason=f"needs {NEEDS}"),
-    pytest.mark.skipif(sys.platform == "win32", reason="kills workers with SIGKILL"),
-]
+pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="kills workers with SIGKILL")
 
 
 def plain_spawn_pool(workers: int) -> ProcessPoolExecutor:
@@ -53,23 +35,12 @@ def plain_spawn_pool(workers: int) -> ProcessPoolExecutor:
 
 def _cuda_gpus() -> list[int]:
     """This machine's GPUs, if PyTorch is here and sees any; else none."""
-    if _missing("torch"):
+    try:
+        import torch
+    except ImportError:
         return []
-    import torch
 
     return list(range(torch.cuda.device_count())) if torch.cuda.is_available() else []
-
-
-def _population(tmp_path, toy, **settings):
-    from autonmi.demo.store import forget_store, open_store
-    from autonmi.population import PopulationConfig, run_population
-
-    cfg = PopulationConfig(stagger_interval_s=0.0, **settings)
-    spec = f"memory:recovery-{tmp_path.name}"
-    try:
-        return asyncio.run(run_population(toy, 0, list(toy.agents()), tmp_path, cfg, open_store(spec), spec))
-    finally:
-        forget_store(spec)
 
 
 # --- lost workers ------------------------------------------------------------------------------------
@@ -180,14 +151,14 @@ def test_gpu_pools_do_not_deadlock_when_a_worker_dies_while_tasks_are_submitted(
     assert proc.stdout.split()[-1] == "BrokenProcessPool"
 
 
-def test_locally_a_dead_worker_fails_every_task_in_its_pool(tmp_path):
+def test_locally_a_dead_worker_fails_every_task_in_its_pool(population):
     """A process pool breaks as a whole: the dead worker's tasks fail, and so do the others running
     or queued in it then; later tasks go to its replacement. The population goes on."""
     from recovery_toy import Toy, total
 
     from autonmi.pools import lost
 
-    result = _population(tmp_path, Toy(12, killer=2), workers=2, executor="autonmi.pools:spawn_pool", retries=0)
+    result = population(Toy(12, killer=2), workers=2, executor="autonmi.pools:spawn_pool", retries=0)
     rows = {r["agent_id"]: r for r in result.rows}
     failed = sorted(a for a, r in rows.items() if r["status"] == "failed")
     assert "a2" in failed and len(failed) > 1, failed  # more than the killer: its pool's other tasks
@@ -198,15 +169,13 @@ def test_locally_a_dead_worker_fails_every_task_in_its_pool(tmp_path):
     assert result.stats["lost_tasks"] >= len(failed), result.stats  # a pool is replaced at the next task, if any
 
 
-def test_one_agent_at_a_time_a_dead_worker_fails_only_its_agent(tmp_path):
+def test_one_agent_at_a_time_a_dead_worker_fails_only_its_agent(population):
     """One agent at a time, so the broken pool held only the killer's tasks."""
     from recovery_toy import Toy, total
 
     from autonmi.pools import lost
 
-    result = _population(
-        tmp_path, Toy(6, killer=2), workers=2, max_live=1, executor="autonmi.pools:spawn_pool", retries=0
-    )
+    result = population(Toy(6, killer=2), workers=2, max_live=1, executor="autonmi.pools:spawn_pool", retries=0)
     rows = {r["agent_id"]: r for r in result.rows}
     assert rows["a2"]["status"] == "failed" and lost(rows["a2"]["error"]), rows["a2"]
     for i in (0, 1, 3, 4, 5):
@@ -216,15 +185,13 @@ def test_one_agent_at_a_time_a_dead_worker_fails_only_its_agent(tmp_path):
     assert stats["pool_replaced"] == 1
 
 
-def test_a_plain_process_pool_fails_every_task_after_a_death(tmp_path):
+def test_a_plain_process_pool_fails_every_task_after_a_death(population):
     """Why the framework's pools replace themselves."""
     from recovery_toy import Toy
 
     from autonmi.pools import lost
 
-    result = _population(
-        tmp_path, Toy(6, killer=2), workers=2, max_live=1, executor=f"{__name__}:plain_spawn_pool", retries=0
-    )
+    result = population(Toy(6, killer=2), workers=2, max_live=1, executor=f"{__name__}:plain_spawn_pool", retries=0)
     rows = {r["agent_id"]: r for r in result.rows}
     assert [rows[f"a{i}"]["status"] for i in range(6)] == ["done", "done"] + ["failed"] * 4
     assert all(lost(rows[f"a{i}"]["error"]) for i in range(2, 6))
@@ -235,13 +202,13 @@ def test_a_plain_process_pool_fails_every_task_after_a_death(tmp_path):
 
 
 @pytest.mark.parametrize("suspend", [True, False])
-def test_a_lost_simulation_runs_again_and_its_agent_finishes(tmp_path, suspend):
+def test_a_lost_simulation_runs_again_and_its_agent_finishes(population, tmp_path, suspend):
     """Its first run kills its worker; the second, with the same arguments, gives the same result as a
     run where nothing died."""
     from recovery_toy import Toy, total
 
     toy = Toy(6, killer=2, marker=str(tmp_path / "died-once"), suspend=suspend)
-    result = _population(tmp_path, toy, workers=2, max_live=1, executor="autonmi.pools:spawn_pool")
+    result = population(toy, workers=2, max_live=1, executor="autonmi.pools:spawn_pool")
     rows = {r["agent_id"]: r for r in result.rows}
     for i in range(6):
         assert rows[f"a{i}"]["status"] == "done" and rows[f"a{i}"]["result"]["total"] == total(i), rows[f"a{i}"]
@@ -253,13 +220,13 @@ def test_a_lost_simulation_runs_again_and_its_agent_finishes(tmp_path, suspend):
     assert rows["a2"]["suspensions"] == (2 if suspend else 0)
 
 
-def test_with_many_agents_live_every_lost_simulation_runs_again(tmp_path):
+def test_with_many_agents_live_every_lost_simulation_runs_again(population, tmp_path):
     """One death fails every task in its pool, the others' too: each runs again, and every agent
     finishes with the result of a run where nothing died."""
     from recovery_toy import Toy, total
 
     toy = Toy(12, killer=2, marker=str(tmp_path / "died-once"))
-    result = _population(tmp_path, toy, workers=2, executor="autonmi.pools:spawn_pool")
+    result = population(toy, workers=2, executor="autonmi.pools:spawn_pool")
     rows = {r["agent_id"]: r for r in result.rows}
     for i in range(12):
         assert rows[f"a{i}"]["status"] == "done" and rows[f"a{i}"]["result"]["total"] == total(i), rows[f"a{i}"]
@@ -267,13 +234,13 @@ def test_with_many_agents_live_every_lost_simulation_runs_again(tmp_path):
     assert runner["lost"] == stats["lost_tasks"] == runner["rerun"] >= 1 and runner["lost_for_good"] == 0, stats
 
 
-def test_on_gpu_pools_with_many_agents_live_every_lost_simulation_runs_again(tmp_path, monkeypatch):
+def test_on_gpu_pools_with_many_agents_live_every_lost_simulation_runs_again(population, tmp_path, monkeypatch):
     """The same on a GPU's pool of two workers, where a death used to hang the population."""
     from recovery_toy import Toy, total
 
     _no_gpu_variables(monkeypatch)
     toy = Toy(40, killer=0, marker=str(tmp_path / "died-once"))
-    result = _population(tmp_path, toy, gpus=[0], gpu_slots=2)
+    result = population(toy, gpus=[0], gpu_slots=2)
     rows = {r["agent_id"]: r for r in result.rows}
     for i in range(40):
         assert rows[f"a{i}"]["status"] == "done" and rows[f"a{i}"]["result"]["total"] == total(i), rows[f"a{i}"]
@@ -283,60 +250,58 @@ def test_on_gpu_pools_with_many_agents_live_every_lost_simulation_runs_again(tmp
 
 @pytest.mark.parametrize("suspend", [True, False])
 @pytest.mark.parametrize("max_retries", [None, 1])
-def test_each_lost_task_is_counted_once(tmp_path, suspend, max_retries):
+def test_each_lost_task_is_counted_once(population, tmp_path, suspend, max_retries):
     """A task left to fail is counted once, however many rounds its fan-out's other calls run again."""
     from recovery_toy import Toy
 
     toy = Toy(3, killer=1, suspend=suspend)  # a1's second simulation kills its worker every time
-    result = _population(
-        tmp_path, toy, workers=2, max_live=1, executor="autonmi.pools:spawn_pool", max_retries=max_retries
-    )
+    result = population(toy, workers=2, max_live=1, executor="autonmi.pools:spawn_pool", max_retries=max_retries)
     runner, stats = result.stats["runner"], result.stats
     assert runner["lost"] == stats["lost_tasks"], stats
     assert runner["lost"] == runner["rerun"] + runner["lost_for_good"], runner
     assert 1 <= runner["lost_for_good"] <= 2, runner  # a1's two calls at most
 
 
-def test_max_retries_is_spent_only_when_it_stops_a_run_again(tmp_path):
+def test_max_retries_is_spent_only_when_it_stops_a_run_again(population, tmp_path):
     from recovery_toy import Toy
 
     settings = {"workers": 2, "max_live": 1, "executor": "autonmi.pools:spawn_pool"}
-    result = _population(tmp_path, Toy(3), max_retries=0, **settings)
+    result = population(Toy(3), max_retries=0, **settings)
     assert result.stats["runner"]["lost"] == 0 and not result.stats["runner"]["max_retries_spent"], result.stats
 
 
-def test_a_simulation_whose_worker_always_dies_fails_its_agent_after_retries_plus_one_runs(tmp_path):
+def test_a_simulation_whose_worker_always_dies_fails_its_agent_after_retries_plus_one_runs(population, tmp_path):
     from recovery_toy import Toy
 
     from autonmi.pools import lost
 
-    result = _population(tmp_path, Toy(3, killer=1), workers=2, max_live=1, executor="autonmi.pools:spawn_pool")
+    result = population(Toy(3, killer=1), workers=2, max_live=1, executor="autonmi.pools:spawn_pool")
     rows = {r["agent_id"]: r for r in result.rows}
     assert [rows[f"a{i}"]["status"] for i in range(3)] == ["done", "failed", "done"]
     assert "its worker died in each of its 3 runs" in rows["a1"]["error"] and lost(rows["a1"]["error"])
     assert result.stats["runner"]["lost_for_good"] >= 1
 
 
-def test_a_simulations_own_error_is_not_run_again(tmp_path):
+def test_a_simulations_own_error_is_not_run_again(population, tmp_path):
     from recovery_toy import Toy
 
-    result = _population(tmp_path, Toy(3, failer=1), workers=2, executor="autonmi.pools:spawn_pool")
+    result = population(Toy(3, failer=1), workers=2, executor="autonmi.pools:spawn_pool")
     rows = {r["agent_id"]: r for r in result.rows}
     assert rows["a1"]["status"] == "failed" and "diverged" in rows["a1"]["error"]
     assert result.stats["runner"]["rerun"] == 0 and result.stats["lost_tasks"] == 0
 
 
-def test_max_retries_caps_the_runs_again_of_the_whole_population(tmp_path):
+def test_max_retries_caps_the_runs_again_of_the_whole_population(population, tmp_path):
     from recovery_toy import Toy
 
     from autonmi.pools import lost
 
     settings = {"workers": 2, "max_live": 1, "executor": "autonmi.pools:spawn_pool"}
-    result = _population(tmp_path / "zero", Toy(3, killer=1, marker=str(tmp_path / "once")), max_retries=0, **settings)
+    result = population(Toy(3, killer=1, marker=str(tmp_path / "once")), tmp_path / "zero", max_retries=0, **settings)
     a1 = {r["agent_id"]: r for r in result.rows}["a1"]
     assert a1["status"] == "failed" and "has run max_retries=0 again" in a1["error"] and lost(a1["error"]), a1
     assert result.stats["runner"]["rerun"] == 0 and result.stats["runner"]["max_retries_spent"]
-    result = _population(tmp_path / "one", Toy(3, killer=1), max_retries=1, **settings)  # always dies
+    result = population(Toy(3, killer=1), tmp_path / "one", max_retries=1, **settings)  # always dies
     rows = {r["agent_id"]: r for r in result.rows}
     assert [rows[f"a{i}"]["status"] for i in range(3)] == ["done", "failed", "done"]
     assert "max_retries=1" in rows["a1"]["error"], rows["a1"]  # the cap stopped it, not its own retries
@@ -413,7 +378,7 @@ def test_gpu_pools_give_each_task_one_gpu_and_spread_them(monkeypatch):
         hidden.shutdown()
 
 
-def test_a_population_on_gpus_runs_each_simulation_on_one_of_them(tmp_path):
+def test_a_population_on_gpus_runs_each_simulation_on_one_of_them(population, tmp_path):
     """With this machine's GPUs if CUDA sees any (and then CUDA sees one per simulation), or with
     made-up ids, which only the variable carries."""
     from recovery_toy import Toy, total
@@ -421,7 +386,7 @@ def test_a_population_on_gpus_runs_each_simulation_on_one_of_them(tmp_path):
     gpus = _cuda_gpus()
     cuda = bool(gpus)
     gpus = gpus or [0, 1]
-    result = _population(tmp_path, Toy(8, cuda=cuda), gpus=gpus, gpu_slots=2)
+    result = population(Toy(8, cuda=cuda), gpus=gpus, gpu_slots=2)
     sims = []
     for r in result.rows:
         i = int(r["agent_id"][1:])
@@ -476,63 +441,28 @@ def test_gpus_are_cudas_when_it_names_one_else_rocrs(monkeypatch):
     assert gpu_env(1) == {"CUDA_VISIBLE_DEVICES": "6", "HIP_VISIBLE_DEVICES": "6"}
 
 
-def test_cpu_simulations_in_worker_processes_see_no_gpu(tmp_path, monkeypatch):
+def test_cpu_simulations_in_worker_processes_see_no_gpu(population, tmp_path, monkeypatch):
     """Even when this process sees GPUs, as a job shared with model servers does."""
     from recovery_toy import Toy
 
     monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "0,1")
     for executor in ("autonmi.pools:spawn_pool", f"{__name__}:plain_spawn_pool"):
-        result = _population(tmp_path / executor.split(":")[1], Toy(3), workers=2, executor=executor)
+        result = population(Toy(3), tmp_path / executor.split(":")[1], workers=2, executor=executor)
         assert {s["gpu"] for r in result.rows for s in r["result"]["sims"]} == {""}, executor
-
-
-def _campaign(tmp_path, toy, **settings):
-    """The toy as a campaign in this process, with the campaign's settings."""
-    from concurrent.futures import ThreadPoolExecutor
-
-    from radical.asyncflow import WorkflowEngine
-    from rhapsody.backends import ConcurrentExecutionBackend
-
-    from autonmi import Campaign, CampaignConfig
-    from autonmi.population import PopulationConfig
-
-    async def run():
-        flow = await WorkflowEngine.create(
-            backend=await ConcurrentExecutionBackend(ThreadPoolExecutor(2)), work_dir=str(tmp_path)
-        )
-        cfg = CampaignConfig(
-            run_dir=str(tmp_path / "run"),
-            telemetry=None,
-            population=PopulationConfig(workers=2, stagger_interval_s=0.0),
-            **settings,
-        )
-        campaign = Campaign(flow, toy, cfg)
-        try:
-            await campaign.start_services()
-            try:
-                await campaign.run()
-            finally:
-                await campaign.stop_services()
-                await campaign.close()
-        finally:
-            await flow.shutdown()
-        return campaign
-
-    return asyncio.run(run())
 
 
 def _gpus_by_population(campaign) -> list[set]:
     return [{s["gpu"] for r in p.rows for s in r["result"]["sims"]} for p in campaign.results]
 
 
-def test_a_campaign_shares_its_simulation_gpus_among_its_populations(tmp_path, monkeypatch):
+def test_a_campaign_shares_its_simulation_gpus_among_its_populations(tmp_path, monkeypatch, local_campaign):
     from recovery_toy import Toy
 
     _no_gpu_variables(monkeypatch)
-    campaign = _campaign(tmp_path / "list", Toy(8), populations=2, simulation_gpus=[0, 1, 2])
+    campaign = local_campaign(Toy(8), tmp_path / "list", populations=2, simulation_gpus=[0, 1, 2])
     assert _gpus_by_population(campaign) == [{"0", "2"}, {"1"}]
     monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "5,7")  # "all": the job's GPUs, numbered from 0
-    campaign = _campaign(tmp_path / "all", Toy(8), populations=3, simulation_gpus="all")
+    campaign = local_campaign(Toy(8), tmp_path / "all", populations=3, simulation_gpus="all")
     assert _gpus_by_population(campaign) == [{"5"}, {"7"}, {"5"}]
 
 
@@ -572,62 +502,38 @@ def test_gpu_slots_must_be_at_least_one():
         PopulationConfig(gpus=[0], gpu_slots=0)
 
 
-def test_an_executor_whose_simulations_lose_the_gpus_says_so(tmp_path, caplog):
+def test_an_executor_whose_simulations_lose_the_gpus_says_so(population, tmp_path, caplog):
     """An application's own process pool: its simulations are made to see no GPU, and the population
     warns, since they may have used the job's GPUs before (`gpus` runs them on GPUs)."""
     from recovery_toy import Toy
 
     with caplog.at_level(logging.WARNING, logger="autonmi.population"):
-        _population(tmp_path, Toy(2), workers=1, executor=f"{__name__}:plain_spawn_pool")
+        population(Toy(2), workers=1, executor=f"{__name__}:plain_spawn_pool")
     assert any("see no GPU" in r.getMessage() for r in caplog.records), caplog.text
     caplog.clear()
     with caplog.at_level(logging.WARNING, logger="autonmi.population"):
-        _population(tmp_path / "own", Toy(2), workers=1, executor="autonmi.pools:spawn_pool")
+        population(Toy(2), tmp_path / "own", workers=1, executor="autonmi.pools:spawn_pool")
     assert not any("see no GPU" in r.getMessage() for r in caplog.records), caplog.text
 
 
-def test_a_population_with_gpus_and_an_executor_is_refused(tmp_path):
+def test_a_population_with_gpus_and_an_executor_is_refused(population, tmp_path):
     from recovery_toy import Toy
 
     with pytest.raises(ValueError, match="give no executor"):
-        _population(tmp_path, Toy(1), gpus=[0], executor="autonmi.pools:spawn_pool")
+        population(Toy(1), gpus=[0], executor="autonmi.pools:spawn_pool")
 
 
 # --- under Dragon, by hand ----------------------------------------------------------------------------
 
 
-def _under_dragon(tmp_path, mode: str, *args: str) -> dict:
-    """`dragon_recovery.py` under `dragon -s`; its report. `dragon` can exit 0 when its head process
-    failed, so the report decides."""
-    out = tmp_path / "report.json"
-    env = {**os.environ, "PYTHONPATH": os.pathsep.join([str(HERE), os.environ.get("PYTHONPATH", "")])}
-    subprocess.run(
-        [sys.executable, "-m", "dragon", "-s", str(HERE / "dragon_recovery.py"), mode, str(out), *args],
-        env=env,
-        timeout=600,
-        check=False,
-    )
-    assert out.exists(), "the Dragon run wrote no report"
-    report = json.loads(out.read_text())
-    assert "error" not in report, report["error"]
-    return report
-
-
-dragon = pytest.mark.skipif(
-    not os.environ.get("AUTONMI_DRAGON_TEST"),
-    reason="needs Dragon on a node: set AUTONMI_DRAGON_TEST=1 (outside `dragon`: the test starts its own runtime)",
-)
-
-
 @pytest.mark.dragon
-@dragon
-def test_under_dragon_a_dead_worker_fails_only_its_task(tmp_path):
+def test_under_dragon_a_dead_worker_fails_only_its_task(dragon_report):
     """RHAPSODY's native backend fails the dead worker's task only, and replaces the worker."""
     from recovery_toy import total
 
     from autonmi.pools import lost
 
-    report = _under_dragon(tmp_path, "death")  # with retries=0
+    report = dragon_report("dragon_recovery.py", "death")  # with retries=0
     rows = {r["agent_id"]: r for r in report["rows"]}
     assert rows["a2"]["status"] == "failed" and lost(rows["a2"]["error"]), rows["a2"]
     for i in (0, 1, 3, 4, 5):
@@ -638,12 +544,11 @@ def test_under_dragon_a_dead_worker_fails_only_its_task(tmp_path):
 
 
 @pytest.mark.dragon
-@dragon
-def test_under_dragon_a_population_without_rhapsody_telemetry(tmp_path):
+def test_under_dragon_a_population_without_rhapsody_telemetry(tmp_path, dragon_report):
     """`rhapsody_telemetry=False` on the native backend: the agents run, and no checkpoint is written."""
     from recovery_toy import total
 
-    report = _under_dragon(tmp_path, "quiet")
+    report = dragon_report("dragon_recovery.py", "quiet")
     for r in report["rows"]:
         assert r["status"] == "done" and r["result"]["total"] == total(int(r["agent_id"][1:])), r
     assert report["stats"]["telemetry"] == {"checked": False, "rhapsody_telemetry": False}
@@ -651,29 +556,28 @@ def test_under_dragon_a_population_without_rhapsody_telemetry(tmp_path):
 
 
 @pytest.mark.dragon
-@dragon
-def test_under_dragon_a_lost_simulation_runs_again(tmp_path):
+def test_under_dragon_a_lost_simulation_runs_again(dragon_report):
     """Its first run kills its worker; RHAPSODY replaces the worker, and the population runs it again."""
     from recovery_toy import total
 
-    report = _under_dragon(tmp_path, "retry")
+    report = dragon_report("dragon_recovery.py", "retry")
     for r in report["rows"]:
         assert r["status"] == "done" and r["result"]["total"] == total(int(r["agent_id"][1:])), r
     assert report["stats"]["lost_tasks"] == 1 and report["stats"]["runner"]["rerun"] == 1
 
 
 @pytest.mark.dragon
-@dragon
+@pytest.mark.gpu
 @pytest.mark.skipif(
     not os.environ.get("AUTONMI_DRAGON_GPU"),
     reason="needs a GPU Dragon lists: set AUTONMI_DRAGON_GPU to its id (and AUTONMI_DRAGON_TEST=1)",
 )
-def test_under_dragon_simulations_run_on_the_population_gpu(tmp_path):
+def test_under_dragon_simulations_run_on_the_population_gpu(dragon_report):
     """Pool workers that Dragon starts for the population's GPU, seeing only it, and no CPU workers."""
     from recovery_toy import total
 
     gpu = os.environ["AUTONMI_DRAGON_GPU"]
-    report = _under_dragon(tmp_path, "gpu", gpu)
+    report = dragon_report("dragon_recovery.py", "gpu", gpu)
     sims = []
     for r in report["rows"]:
         assert r["status"] == "done" and r["result"]["total"] == total(int(r["agent_id"][1:])), r
@@ -684,16 +588,16 @@ def test_under_dragon_simulations_run_on_the_population_gpu(tmp_path):
 
 
 @pytest.mark.dragon
-@dragon
+@pytest.mark.gpu
 @pytest.mark.skipif(
     not os.environ.get("AUTONMI_DRAGON_GPUS"),
     reason="needs two GPUs Dragon lists: set AUTONMI_DRAGON_GPUS to their ids, as '0,1' (and AUTONMI_DRAGON_TEST=1)",
 )
-def test_under_dragon_a_scripted_population_spreads_its_simulations_over_its_gpus(tmp_path):
+def test_under_dragon_a_scripted_population_spreads_its_simulations_over_its_gpus(dragon_report):
     from recovery_toy import total
 
     gpus = os.environ["AUTONMI_DRAGON_GPUS"]
-    report = _under_dragon(tmp_path, "gpu", gpus)
+    report = dragon_report("dragon_recovery.py", "gpu", gpus)
     sims = []
     for r in report["rows"]:
         assert r["status"] == "done" and r["result"]["total"] == total(int(r["agent_id"][1:])), r

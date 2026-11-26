@@ -14,8 +14,7 @@ application's records and, when it samples them, the model servers' counters.
 Experimental, version 0.1.0; the API will change. Tested locally, and under Dragon on one node and
 across nodes, on CPUs and GPUs. It needs unreleased commits of Flowgentic, AsyncFlow, RHAPSODY and
 workflow-mini-apps, pinned below and in `requirements-framework.txt`. The repository also holds the demo
-(`autonmi.demo`), the screening benchmark with LangGraph agents, which the framework is checked
-against.
+(`autonmi.demo`), the screening benchmark with LangGraph agents.
 
 ## Install
 
@@ -49,7 +48,8 @@ from autonmi.conformance.toy import Toy
 
 async def main() -> bool:
     """Run the campaign, and return whether every check passes."""
-    flow = await WorkflowEngine.create(backend=await ConcurrentExecutionBackend(ThreadPoolExecutor(4)))
+    backend = await ConcurrentExecutionBackend(ThreadPoolExecutor(4))
+    flow = await WorkflowEngine.create(backend=backend, work_dir="runs/toy")  # AsyncFlow's files, in the run
     campaign = Campaign(flow, Toy(agents=100), CampaignConfig(run_dir="runs/toy", populations=2))
     try:
         await campaign.start_services()

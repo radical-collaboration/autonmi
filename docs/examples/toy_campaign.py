@@ -12,7 +12,8 @@ from autonmi.conformance.toy import Toy
 
 async def main() -> bool:
     """Run the campaign, and return whether every check passes."""
-    flow = await WorkflowEngine.create(backend=await ConcurrentExecutionBackend(ThreadPoolExecutor(4)))
+    backend = await ConcurrentExecutionBackend(ThreadPoolExecutor(4))
+    flow = await WorkflowEngine.create(backend=backend, work_dir="runs/toy")  # AsyncFlow's files, in the run
     campaign = Campaign(flow, Toy(agents=100), CampaignConfig(run_dir="runs/toy", populations=2))
     try:
         await campaign.start_services()

@@ -1,13 +1,8 @@
-"""AUTONMI's framework: the screening mini-app end to end, locally, with stub models.
-
-They need Flowgentic 0.6.0 (its loop, task tools on an AsyncFlow engine, and its telemetry reader),
-AsyncFlow with the joinable shutdown, and workflow-mini-apps' MiniApp; they are skipped where those
-are missing, as in the `unit` CI job on Flowgentic 0.5.1.
-"""
+"""AUTONMI's framework end to end: the example mini-app (`examples/miniapp.py`) with the tool-calling
+toy, locally with its stub model or fake model servers, and under Dragon."""
 
 from __future__ import annotations
 
-import importlib.util
 import json
 import os
 import socket
@@ -17,46 +12,35 @@ from pathlib import Path
 
 import pytest
 
-
-def _missing(*modules: str) -> list[str]:
-    out = []
-    for m in modules:
-        try:
-            if importlib.util.find_spec(m) is None:
-                out.append(m)
-        except ModuleNotFoundError:
-            out.append(m)
-    return out
+EXAMPLE = Path(__file__).resolve().parents[1] / "examples" / "miniapp.py"
+TOY = "autonmi.conformance.toy:tool_definition"
+WITHOUT_LOOKUPS = "autonmi.conformance.toy:tool_definition_without_lookups"
+SMALL = ("--agents", "30", "--populations", "2", "--workers", "4", "--stagger-interval", "0.01")
 
 
-NEEDS = _missing("flowgentic.loop", "flowgentic.telemetry", "wfMiniAPI.api", "radical.asyncflow")
-pytestmark = pytest.mark.skipif(bool(NEEDS), reason=f"needs {NEEDS}")
-
-EXAMPLES = Path(__file__).resolve().parents[1] / "examples"
-
-
-def _run(example: str, *args: str) -> int:
-    """One mini-app run in a process of its own, as in production: OpenTelemetry's providers are set
-    once per process."""
-    return subprocess.run(
-        [sys.executable, str(EXAMPLES / example / "miniapp.py"), *args], check=False, timeout=600
-    ).returncode
+def _run(run_dir: Path, definition: str, *args: str) -> dict:
+    """One mini-app run in a process of its own, as in production (OpenTelemetry's providers are set
+    once per process): its exit status and summary."""
+    command = [sys.executable, str(EXAMPLE), "--definition", definition, *SMALL, "--run-dir", str(run_dir), *args]
+    rc = subprocess.run(command, check=False, timeout=600).returncode
+    return {"rc": rc, **json.loads((run_dir / "summary.json").read_text())}
 
 
-def test_screening_two_populations_verify_and_assemble(tmp_path):
-    rc = _run(
-        "screening", "--agents", "30", "--populations", "2", "--workers", "4", "--lookup-calls", "0",
-        "--sim-median", "0.01", "--no-burn", "--stagger-interval", "0.01", "--run-dir", str(tmp_path),
-    )  # fmt: skip
-    summary = json.loads((tmp_path / "summary.json").read_text())
-    assert rc == 0, summary["checks"]
+def _checks(summary: dict) -> dict:
+    return {c["name"]: c for c in summary["checks"]}
+
+
+def test_two_populations_verify_and_assemble(tmp_path):
+    summary = _run(tmp_path, WITHOUT_LOOKUPS)
+    assert summary["rc"] == 0, summary["checks"]
     assert summary["agents"] == 30 and summary["populations"] == 2
     assert summary["exit_hint"] == 0 and all(c["ok"] for c in summary["checks"]), summary["checks"]
-    assert {c["name"] for c in summary["checks"]} >= {
+    assert set(_checks(summary)) >= {
         "telemetry_complete",  # the run's engine, both populations' parts, the export and the rows
         "simulation_tasks_match_the_application",
         "fleet_calls_match_the_rows",
         "every_agent_has_a_row",
+        "every_sum_is_right",  # the application's own
     }
     # the run's MiniApp collected both populations as parts of the run
     (report,) = (tmp_path / "launcher").glob("*.wfminiapi.report.json")
@@ -68,6 +52,8 @@ def test_screening_two_populations_verify_and_assemble(tmp_path):
     assert summary["nodes"] == [here]
     assert [(p["population"], p["node"]) for p in summary["per_population"]] == [("p000", here), ("p001", here)]
     assert all("backend_nodes" in p for p in summary["per_population"])
+    # AsyncFlow's session directory is in the run directory
+    assert list(tmp_path.glob("asyncflow.session.*"))
     # and workflow-mini-apps' offline verifier finds the same, from the files alone
     again = subprocess.run(
         [sys.executable, "-m", "wfMiniAPI.verify", str(tmp_path / "launcher")],
@@ -78,19 +64,13 @@ def test_screening_two_populations_verify_and_assemble(tmp_path):
     assert again.returncode == 0, again.stdout[-2000:] + again.stderr[-2000:]
 
 
-def test_screening_without_rhapsody_telemetry_passes_its_checks(tmp_path):
+def test_without_rhapsody_telemetry_a_run_passes_its_checks(tmp_path):
     """`PopulationConfig.rhapsody_telemetry=False`: the populations start no RHAPSODY telemetry and
     no MiniApp part, and the run's checks leave their checkpoints out instead of failing."""
-    rc = _run(
-        "screening", "--agents", "30", "--populations", "2", "--workers", "4", "--lookup-calls", "0",
-        "--sim-median", "0.01", "--no-burn", "--stagger-interval", "0.01", "--no-rhapsody-telemetry",
-        "--run-dir", str(tmp_path),
-    )  # fmt: skip
-    summary = json.loads((tmp_path / "summary.json").read_text())
-    assert rc == 0 and summary["exit_hint"] == 0, summary["checks"]
+    summary = _run(tmp_path, WITHOUT_LOOKUPS, "--no-rhapsody-telemetry")
+    assert summary["rc"] == 0 and summary["exit_hint"] == 0, summary["checks"]
     assert all(c["ok"] for c in summary["checks"]), summary["checks"]
-    checks = _checks(summary)
-    assert checks["simulation_tasks_match_the_application"]["detail"]["left_out"] == ["p000", "p001"]
+    assert _checks(summary)["simulation_tasks_match_the_application"]["detail"]["left_out"] == ["p000", "p001"]
     assert not list(tmp_path.glob("populations/p*/rhapsody"))  # no checkpoint
     (report,) = (tmp_path / "launcher").glob("*.wfminiapi.report.json")
     assert json.loads(report.read_text())["parts"] == {}  # no part: the run expects none
@@ -102,25 +82,12 @@ def test_screening_without_rhapsody_telemetry_passes_its_checks(tmp_path):
         assert json.loads(p.read_text())["telemetry"] == {"checked": False, "rhapsody_telemetry": False}
 
 
-def _summary(run_dir) -> dict:
-    return json.loads((run_dir / "summary.json").read_text())
-
-
-def _checks(summary: dict) -> dict:
-    return {c["name"]: c for c in summary["checks"]}
-
-
 @pytest.mark.live
-def test_screening_with_lookups_through_the_demos_services(tmp_path):
-    """The demo's tool path: 4 MCP servers on 127.0.0.1 and one tool service per population; every
-    span kept, as in a parity run, so the export's check compares each fleet's spans with its calls."""
-    rc = _run(
-        "screening", "--agents", "30", "--populations", "2", "--workers", "4", "--sim-median", "0.01",
-        "--no-burn", "--stagger-interval", "0.01", "--span-ratio", "1", "--metrics-interval", "1",
-        "--run-dir", str(tmp_path),
-    )  # fmt: skip
-    summary = _summary(tmp_path)
-    assert rc == 0 and summary["exit_hint"] == 0, summary["checks"]
+def test_lookups_go_through_the_mcp_servers_and_the_tool_services(tmp_path):
+    """4 MCP servers on 127.0.0.1 and one tool service per population; every span kept, so the
+    export's check compares each fleet's spans with its calls."""
+    summary = _run(tmp_path, TOY, "--span-ratio", "1", "--metrics-interval", "1")
+    assert summary["rc"] == 0 and summary["exit_hint"] == 0, summary["checks"]
     assert len(list((tmp_path / "services").glob("mcp-server-*.log"))) == 4
     done = sorted((tmp_path / "services").glob("toolservice-?.json"))
     assert [p.name for p in done] == ["toolservice-0.json", "toolservice-1.json"]
@@ -130,7 +97,7 @@ def test_screening_with_lookups_through_the_demos_services(tmp_path):
 
 
 def _fleet(tmp_path, servers) -> tuple:
-    """The files the demo's model job writes for its servers: `endpoints` and `api-key`."""
+    """The files a model job writes for its servers: `endpoints` and `api-key`."""
     (tmp_path / "fleet").mkdir()
     endpoints, key = tmp_path / "fleet" / "endpoints", tmp_path / "fleet" / "api-key"
     endpoints.write_text("".join(s.url + "\n" for s in servers))
@@ -138,30 +105,26 @@ def _fleet(tmp_path, servers) -> tuple:
     return endpoints, key
 
 
+def _against(endpoints: Path, key: Path, *args: str) -> tuple[str, ...]:
+    return ("--model", "openai", "--endpoints-file", str(endpoints), "--api-key-file", str(key), *args)
+
+
 @pytest.mark.live
-def test_screening_against_model_servers(tmp_path):
-    """The vLLM path, with two fake servers: Flowgentic's transports with the demo's settings, the
+def test_against_model_servers(tmp_path):
+    """The vLLM path, with two fake servers: Flowgentic's transports with AUTONMI's settings, the
     servers' counters sampled over the campaign, and the tokens checked against them."""
     from fake_vllm import FakeVllm
 
-    from autonmi.apps.screening.stub import ScreeningStub
-    from autonmi.demo.config import Benchmark
+    from autonmi.conformance.toy import ToolStub
 
-    bench = Benchmark(agents=30, lookup_calls=0)
-    with FakeVllm(ScreeningStub(bench), key="secret") as a, FakeVllm(ScreeningStub(bench), key="secret") as b:
+    with FakeVllm(ToolStub(), key="secret") as a, FakeVllm(ToolStub(), key="secret") as b:
         endpoints, key = _fleet(tmp_path, (a, b))
-        rc = _run(
-            "screening", "--agents", "30", "--populations", "2", "--workers", "4", "--lookup-calls", "0",
-            "--sim-median", "0.01", "--no-burn", "--stagger-interval", "0.01", "--model", "openai",
-            "--endpoints-file", str(endpoints), "--api-key-file", str(key), "--vllm-interval", "0.2",
-            "--run-dir", str(tmp_path / "run"),
-        )  # fmt: skip
+        summary = _run(tmp_path / "run", WITHOUT_LOOKUPS, *_against(endpoints, key, "--vllm-interval", "0.2"))
         served = a.counts["request_success_total"] + b.counts["request_success_total"]
         sent = a.requests[0] if a.requests else {}
         both = bool(a.requests) and bool(b.requests)
-    summary = _summary(tmp_path / "run")
     checks = _checks(summary)
-    assert rc == 0 and summary["exit_hint"] == 0, summary["checks"]
+    assert summary["rc"] == 0 and summary["exit_hint"] == 0, summary["checks"]
     assert checks["tokens_match_the_servers"]["ok"], checks["tokens_match_the_servers"]
     assert summary["model_servers"]["requests"] == served == summary["model_calls"]
     assert both  # both replicas served
@@ -177,27 +140,17 @@ def test_a_model_outage_the_fleet_waits_out_passes(tmp_path):
     and the run passes."""
     from fake_vllm import FakeVllm
 
-    from autonmi.apps.screening.stub import ScreeningStub
-    from autonmi.demo.config import Benchmark
+    from autonmi.conformance.toy import ToolStub
 
-    bench = Benchmark(agents=30, lookup_calls=0)
-    with (
-        FakeVllm(ScreeningStub(bench), key="secret", refuse=3) as a,
-        FakeVllm(ScreeningStub(bench), key="secret") as b,
-    ):
+    with FakeVllm(ToolStub(), key="secret", refuse=3) as a, FakeVllm(ToolStub(), key="secret") as b:
         endpoints, key = _fleet(tmp_path, (a, b))
-        rc = _run(
-            "screening", "--agents", "30", "--populations", "2", "--workers", "4", "--lookup-calls", "0",
-            "--sim-median", "0.01", "--no-burn", "--stagger-interval", "0.01", "--model", "openai",
-            "--endpoints-file", str(endpoints), "--api-key-file", str(key), "--vllm-interval", "0.2",
-            "--span-ratio", "1", "--run-dir", str(tmp_path / "run"),
-        )  # fmt: skip
+        args = _against(endpoints, key, "--vllm-interval", "0.2", "--span-ratio", "1")
+        summary = _run(tmp_path / "run", WITHOUT_LOOKUPS, *args)
         served = a.counts["request_success_total"] + b.counts["request_success_total"]
         refused = a.refused
-    summary = _summary(tmp_path / "run")
     checks = _checks(summary)
     assert refused == 3
-    assert rc == 0 and summary["exit_hint"] == 0, summary["checks"]
+    assert summary["rc"] == 0 and summary["exit_hint"] == 0, summary["checks"]
     assert checks["fleet_calls_match_the_rows"]["ok"] and checks["tokens_match_the_servers"]["ok"]
     export = summary["flowgentic_export"]
     assert export["retries"] == 3 and export["requests"] == export["fleet_calls"] + 3
@@ -206,59 +159,44 @@ def test_a_model_outage_the_fleet_waits_out_passes(tmp_path):
 
 
 @pytest.mark.dragon
-@pytest.mark.skipif(
-    not os.environ.get("AUTONMI_DRAGON_TEST"),
-    reason="needs Dragon on a node: set AUTONMI_DRAGON_TEST=1 (outside `dragon`: the test starts its own runtime)",
-)
-def test_screening_under_dragon(tmp_path):
-    """Under Dragon, as the demo runs: RaDEX, the tool services as Dragon processes, and each
-    population a Dragon process of its own, started by AsyncFlow on RHAPSODY's native backend; the
-    model calls to two fake servers, from the populations' processes."""
+def test_under_dragon(tmp_path):
+    """RaDEX, the tool services as Dragon processes, and each population a Dragon process of its
+    own, started by AsyncFlow on RHAPSODY's native backend; the lookups through the tool services,
+    and the model calls to two fake servers, from the populations' processes."""
     from fake_vllm import FakeVllm
 
-    from autonmi.apps.screening.stub import ScreeningStub
-    from autonmi.demo.config import Benchmark
+    from autonmi.conformance.toy import ToolStub
 
-    agents = int(os.environ.get("AUTONMI_DRAGON_AGENTS", "100"))
-    bench = Benchmark(agents=agents)
-    with FakeVllm(ScreeningStub(bench), key="secret") as a, FakeVllm(ScreeningStub(bench), key="secret") as b:
+    agents = os.environ.get("AUTONMI_DRAGON_AGENTS", "100")
+    with FakeVllm(ToolStub(), key="secret") as a, FakeVllm(ToolStub(), key="secret") as b:
         endpoints, key = _fleet(tmp_path, (a, b))
         run = tmp_path / "run"
-        cmd = [
-            sys.executable, "-m", "dragon", "-s", str(EXAMPLES / "screening" / "miniapp.py"),
-            "--runtime", "dragon", "--agents", str(agents), "--populations", "2", "--workers", "4",
-            "--sim-median", "0.05", "--no-burn", "--stagger-interval", "0.01", "--model", "openai",
-            "--endpoints-file", str(endpoints), "--api-key-file", str(key), "--vllm-interval", "0.5",
-            "--run-dir", str(run),
+        command = [
+            sys.executable, "-m", "dragon", "-s", str(EXAMPLE), "--definition", TOY, "--runtime", "dragon",
+            "--agents", agents, "--populations", "2", "--workers", "4", "--stagger-interval", "0.01",
+            "--run-dir", str(run), *_against(endpoints, key, "--vllm-interval", "0.5"),
         ]  # fmt: skip
-        proc = subprocess.run(cmd, check=False, timeout=900)
-    summary = _summary(run)  # `dragon` can exit 0 when its head process failed: the summary decides
+        proc = subprocess.run(command, check=False, timeout=900)
+    summary = json.loads((run / "summary.json").read_text())  # `dragon` can exit 0 when its head failed
     checks = _checks(summary)
     assert proc.returncode == 0 and summary["exit_hint"] == 0, summary["checks"]
+    assert summary["agents"] == int(agents)
     assert checks["tokens_match_the_servers"]["ok"] and checks["fleet_calls_match_the_rows"]["ok"]
     assert sorted(p.parent.name for p in (run / "otel").glob("p*/metrics.jsonl")) == ["p000", "p001"]
     assert len({json.loads(p.read_text())["index"] for p in run.glob("populations/p*/population.json")}) == 2
-
-
-def _contract_check():
-    """workflow-mini-apps' own contract check, from the clone wfMiniAPI is installed from."""
-    spec = importlib.util.find_spec("wfMiniAPI")
-    script = Path(spec.origin).resolve().parents[2] / "tests" / "equivalence" / "contract_check.py"
-    if not script.exists():
-        pytest.skip(f"needs workflow-mini-apps' tests: {script}")
-    sys.path.insert(0, str(script.parent))
-    try:
-        mod_spec = importlib.util.spec_from_file_location("contract_check", script)
-        module = importlib.util.module_from_spec(mod_spec)
-        mod_spec.loader.exec_module(module)
-    finally:
-        sys.path.remove(str(script.parent))
-    return module
+    assert sum(json.loads(p.read_text())["received"] for p in (run / "services").glob("toolservice-?.json")) == int(
+        agents
+    )
 
 
 def test_the_example_has_the_mini_app_shape():
     """The example passes the script-shape check that workflow-mini-apps applies to its own."""
-    assert _contract_check().check_example(EXAMPLES / "screening" / "miniapp.py") == []
+    from autonmi.conformance import _shape
+
+    finding = _shape(EXAMPLE)
+    if finding.skipped:
+        pytest.skip(finding.detail)
+    assert finding.ok, finding.detail
 
 
 def _rhapsody_reuses_event_loops() -> bool:
@@ -273,12 +211,6 @@ def _rhapsody_reuses_event_loops() -> bool:
 
 
 @pytest.mark.skipif(not _rhapsody_reuses_event_loops(), reason="needs RHAPSODY with reuse_event_loop (rhapsody#163)")
-def test_screening_with_one_event_loop_per_worker_thread(tmp_path):
-    rc = _run(
-        "screening", "--agents", "30", "--populations", "2", "--workers", "4", "--lookup-calls", "0",
-        "--sim-median", "0.01", "--no-burn", "--stagger-interval", "0.01", "--reuse-event-loop",
-        "--run-dir", str(tmp_path),
-    )  # fmt: skip
-    summary = json.loads((tmp_path / "summary.json").read_text())
-    assert rc == 0, summary["checks"]
-    assert summary["exit_hint"] == 0
+def test_one_event_loop_per_worker_thread(tmp_path):
+    summary = _run(tmp_path, WITHOUT_LOOKUPS, "--reuse-event-loop")
+    assert summary["rc"] == 0 and summary["exit_hint"] == 0, summary["checks"]

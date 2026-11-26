@@ -2,11 +2,14 @@
 
 An application is an [agent definition](../concepts/agents.md) and a [mini-app](../concepts/miniapp.md)
 that runs it. This guide writes the definition, checks it with the conformance kit, and runs it. Its
-worked example is the kit's toy, `autonmi.conformance.toy`: a scripted application that conforms.
+worked examples are the kit's two toys, in `autonmi.conformance.toy`: a scripted application and a
+tool-calling one, both conforming.
 
 ## 1. The definition
 
-The toy's agents ask the model how many simulations to run, run them at once, and report their sum:
+Both toys' agents double a few numbers as simulations and report their sum. The scripted toy, `Toy`,
+asks the model how many simulations to run and runs them at once; the tool-calling toy, `ToolToy`,
+lets the model call an MCP tool, a task tool and an inline tool:
 
 <!-- fmt: off -->
 ```python
@@ -29,8 +32,15 @@ What to copy from it:
   `finished`, and here `simulations`, counted from the task records as each task ends.
 - **`verify`** returns checks; it does not raise.
 
-A tool-calling application returns a `ToolAgent` from `build` instead: the screening application,
-`autonmi.apps.screening`, is one, with an MCP tool and its servers.
+A tool-calling application returns a `ToolAgent` from `build` instead, as `ToolToy` does:
+
+- **Its tools** are a list: an MCP tool (`flowgentic.tools.mcp_tool`), answered by the MCP servers that
+  `services(run_dir, servers)` starts; task tools, run on the population's engine; and inline
+  functions, run in the agent's process.
+- **A task reaches the population's store** by its spec: `prepare` adds `pop.store_spec` and a key to
+  the task's arguments, and the task opens the store with `autonmi.store.open_store`. Under Dragon the
+  task runs in another process, and the store is RaDEX.
+- **Its stub** answers from the messages alone, so that a fake model server can serve it too.
 
 ## 2. A factory for the kit
 
@@ -104,8 +114,12 @@ A mini-app script that runs the toy is in [The mini-app](../concepts/miniapp.md)
 application, replace `Toy(agents=100)` with your definition, and add your own tasks to the workflow
 after `campaign.run()`.
 
-Screening's factory checks a tool-calling application the same way:
+The tool-calling toy's factory starts its MCP servers, and the kit's runs then use the tool services:
 
 ```bash
-python -m autonmi.conformance autonmi.apps.screening.conformance:definition --stable sims --stable analyses
+python -m autonmi.conformance autonmi.conformance.toy:tool_definition --stable result
 ```
+
+To run any application with the runtime, model-server and telemetry options, give its factory to the
+example mini-app: `python examples/miniapp.py --definition my_app.autonmi:conformance_definition`
+(see [the command line](../reference/cli.md)).

@@ -1,9 +1,10 @@
 """A stand-in for `vllm serve` in tests: an application's stub model behind OpenAI's chat API.
 
-It answers what the framework and the demo's sampler ask a vLLM server: `GET /health`,
+It answers what the framework and its sampler ask a vLLM server: `GET /health`,
 `POST /v1/chat/completions` (with the bearer key, when it has one) and `GET /metrics`, whose
-`vllm:*` counters count what it served, as vLLM's do. The stub is a Flowgentic transport, such as
-`autonmi.apps.screening.stub.ScreeningStub`; its replies go back as OpenAI chat completions.
+`vllm:*` counters count what it served, as vLLM's do. The stub is a Flowgentic transport that
+answers from the messages alone, such as `autonmi.conformance.toy.ToolStub`; its replies go back as
+OpenAI chat completions.
 
     with FakeVllm(stub, key="secret") as server:
         server.url    # http://127.0.0.1:<port>

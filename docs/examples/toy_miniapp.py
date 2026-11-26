@@ -36,7 +36,8 @@ async def workflow(flow, app, run_dir: str) -> bool:
 
 async def main(run_dir: str) -> int:
     """Run the mini-app into `run_dir`, and return its exit status."""
-    flow = await WorkflowEngine.create(backend=await ConcurrentExecutionBackend(ThreadPoolExecutor(4)))
+    backend = await ConcurrentExecutionBackend(ThreadPoolExecutor(4))
+    flow = await WorkflowEngine.create(backend=backend, work_dir=run_dir)
     telemetry = await flow.start_telemetry(checkpoint_path=f"{run_dir}/launcher")
     app = MiniApp(flow, telemetry)
     ok = False
