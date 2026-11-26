@@ -84,4 +84,5 @@ populations, each gets every P-th GPU; with fewer, each gets one GPU that others
 Across nodes, with Dragon 0.15 and RHAPSODY with `hosts=`: 3,000 agents in 6 populations on one, two
 and three nodes, with the same agents' results on each. GPUs: on one node, and on two nodes with one
 GPU each, `"all"` with 2 populations and `[0]` with 4: every simulation ran on its population's node
-and GPU. More GPUs per node across nodes, and AMD GPUs, are not tested yet.
+and GPU. More GPUs per node across nodes, and AMD GPUs, are covered only by the Dragon GPU tests, without
+PyTorch.

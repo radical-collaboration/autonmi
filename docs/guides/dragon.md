@@ -65,7 +65,7 @@ AUTONMI_DRAGON_TEST=1 python -m pytest -m dragon tests/test_autonmi.py tests/tes
 | `AUTONMI_DRAGON_POPULATIONS` | the populations of that run: 4 on CPUs, 2 on GPUs |
 | `AUTONMI_DRAGON_NODE_GPUS=1` | its test on GPU nodes |
 | `AUTONMI_DRAGON_AGENTS` | agents in the Dragon run of `tests/test_autonmi.py` (100) |
-| `AUTONMI_DRAGON_CUDA` | `1` (the default): the GPU tests' simulations ask PyTorch what CUDA sees; `tests/test_nodes.py`'s then need PyTorch, `tests/test_recovery.py`'s use it where it is installed. `0`: no PyTorch |
+| `AUTONMI_DRAGON_CUDA` | `1` (the default): the GPU tests' simulations also ask PyTorch what CUDA sees, where PyTorch is installed. `0`: no PyTorch |
 | `AUTONMI_KILL_GRACE` | the `kill_grace` of the mini-app's backend in `tests/test_nodes.py`'s runs |
 
 ### On Slurm
