@@ -10,11 +10,12 @@ Dragon's Agent Batch Generator, reached through RHAPSODY. A session keeps the ag
 and runs its turns in order. A turn takes one message and makes the agent's model calls and tool
 calls on Dragon's side, until the model answers.
 
-The path is AUTONMI, Flowgentic, RHAPSODY, Dragon: AUTONMI never calls Dragon. Flowgentic keeps the
-agent host, which starts the agents, caps the live ones and reports each one's end. A session runner
-takes the loop's place. The population's fleet has no model call to admit, since the sessions make
-them on Dragon's side. The design note's proposal puts Flowgentic there too: a fleet as the
-sessions' model client, and the population's tool runtime as an MCP server for its task tools.
+The stack is AUTONMI, Flowgentic, AsyncFlow, RHAPSODY, Dragon: AUTONMI never calls Dragon.
+Flowgentic keeps the agent host, which starts the agents, caps the live ones and reports each one's
+end. A session runner takes the loop's place. The population's fleet has no model call to admit,
+since the sessions make them on Dragon's side. The design note's proposal puts Flowgentic there
+too: a fleet as the sessions' model client, and the population's tool runtime as an MCP server for
+its task tools.
 
 Until they are wired, `start_service` and `runner` raise `NotImplementedError`. A campaign given
 `remote` raises it from `start_services`, before it starts anything.

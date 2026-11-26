@@ -9,16 +9,18 @@ not released.
 
 ## Local-side and remote-side
 
-**Local-side agents** are what AUTONMI runs today. A population runs its agents in its own process,
-on Flowgentic:
+**Local-side agents** are what AUTONMI runs today. The campaign is an AsyncFlow graph, and each
+population is a node of it, with an AsyncFlow engine of its own. A population runs its agents in its
+own process, on Flowgentic:
 
 - the agent host (`AgentHost`) starts them, caps how many are live, and reports each one's end;
 - the loop (`LoopRunner`, for a `ToolAgent`) runs each one;
 - every model call goes through the population's fleet (Flowgentic's `Fleet`), to a vLLM server over
   HTTP or to the application's stub, with the agent's whole conversation; the fleet admits, routes
   and counts each call;
-- the tools run on AUTONMI's side: task tools as tasks on the population's engine, MCP tools through
-  the tool service.
+- the tools run on AUTONMI's side: task tools as AsyncFlow tasks on the population's AsyncFlow
+  engine, which submits them through RHAPSODY's execution backend (under Dragon, its native Dragon
+  backend) to Dragon's worker processes; MCP tools through the tool service.
 
 **Remote-side agents:** each agent is a long-lived session of Dragon's Agent Batch Generator, reached
 through RHAPSODY.
@@ -34,13 +36,14 @@ through RHAPSODY.
   pipeline and one connection per MCP server, with caps on the turns, model requests and MCP calls in
   flight.
 
-AUTONMI never calls Dragon: it reaches Dragon only through RHAPSODY's API. The path is AUTONMI,
-Flowgentic, RHAPSODY, Dragon.
+AUTONMI never calls Dragon: it reaches Dragon only through RHAPSODY's API. The stack is AUTONMI,
+Flowgentic, AsyncFlow, RHAPSODY, Dragon.
 
 ## Proposal
 
-Two pieces, so that every model call and every simulation of a remote-side agent goes AUTONMI,
-Flowgentic, RHAPSODY, Dragon. The other options stay below as alternatives.
+Two pieces, so that every model call and every simulation of a remote-side agent goes through
+Flowgentic on its way down the stack (AUTONMI, Flowgentic, AsyncFlow, RHAPSODY, Dragon). The other
+options stay below as alternatives.
 
 **1. Model calls: a Flowgentic fleet as the sessions' model client.** Dragon's agent runtime builds its
 model client through a factory, which its process can replace. RHAPSODY's backend installs, through
@@ -59,9 +62,10 @@ reply's text, and has the model request tools through guided decoding (a JSON sc
 OpenAI tool calls.
 
 **2. Tools: Flowgentic's `ToolRuntime` as an MCP server.** The population's tool runtime serves its
-task tools over MCP, and each session calls it by URL, as any MCP server. Each call is a task on the
-population's engine, so simulations stay RHAPSODY tasks, with Flowgentic's placement and retries (in
-review for Flowgentic 0.7):
+task tools over MCP, and each session calls it by URL, as any MCP server. Each call is an AsyncFlow
+task on the population's AsyncFlow engine, which submits it through RHAPSODY's execution backend to
+Dragon's worker processes, as for local-side agents. So simulations stay tasks, with Flowgentic's
+placement and retries (in review for Flowgentic 0.7):
 
 - placement: `ToolRuntime(place=...)`;
 - retries: `TaskTool(retries=..., retry_on=...)`, and `TaskOrder.again`, which lets a population-wide
@@ -91,19 +95,24 @@ documents it for tests (question 2 below).
   its MCP clients, so a client installed there could add the agent's id to each call.
 
 ```text
+             agents                       model calls             task tools (the simulations)
 AUTONMI      population
                |
-Flowgentic   AgentHost > session runner             fleet client      ToolRuntime, as an MCP server
-               |                                        ^    |             ^    |
-RHAPSODY     agent sessions                             |    |             |    population engine
-               |                                        |    |             |    (simulations as tasks)
-Dragon       Batch generator sessions, each turn:       |    |             |
-               model calls  ------------------------> through the factory  |
-                                                             |             |
-                                                        the node's pipeline|
-               task tool calls, MCP by URL -----------------------------------
-               other MCP tools > the application's MCP servers
+Flowgentic   AgentHost > session runner   fleet client <------+   ToolRuntime, as an MCP server <-+
+               |                            |                 |     |                             |
+AsyncFlow      |  campaign graph            |                 |   population engine               |
+               |                            |                 |     |                             |
+RHAPSODY     agent sessions                 |                 |   execution backend               |
+               |                            v                 |     v                             |
+Dragon       generator sessions           the node's pipeline |   worker processes                |
+               a turn's model calls --------------------------+                                   |
+               a turn's task tool calls, MCP by URL ----------------------------------------------+
+               a turn's other MCP tool calls > the application's MCP servers
 ```
+
+The campaign graph runs each population as one of its nodes. The population's engine is its own
+AsyncFlow engine: it submits each task tool through RHAPSODY's execution backend (under Dragon, the
+native Dragon backend) to Dragon's worker processes, for local-side and remote-side agents alike.
 
 ## Where Flowgentic sits
 
@@ -172,7 +181,8 @@ generator's sessions. Messages are OpenAI Chat Completions JSON.
 
 ## Simulations
 
-They stay RHAPSODY tasks with the proposal's second piece. The alternative is that RHAPSODY gives the
+They stay AsyncFlow tasks on the population's AsyncFlow engine, submitted through RHAPSODY's execution
+backend, with the proposal's second piece. The alternative is that RHAPSODY gives the
 sessions the task tools another way.
 
 **No suspension on AUTONMI's side.** An agent does not suspend there: its session waits inside its
@@ -188,15 +198,15 @@ Without either, remote-side agents have MCP tools only.
   `model_wait_s` and `model_service_s` have no source in the population's process. With the proposal,
   the fleet in Dragon's processes measures them.
 - **Tasks:** `tasks_ok` and the other task counts come from the simulations' tasks, once they reach
-  the population's engine and name their agent.
+  the population's AsyncFlow engine and name their agent.
 - **The application's side:** `definition.rows(pop)` and `definition.verify(rows, store)` run as
   before. Its tools must write their results where `rows` reads them, such as the store, by its spec.
 
 The run's checks (`autonmi.assemble`):
 
 - `every_agent_has_a_row` and `every_done_agent_has_its_result` are unchanged.
-- `simulation_tasks_match_the_application` holds once the simulations are tasks on the population's
-  engine, counted per agent.
+- `simulation_tasks_match_the_application` holds once the simulations are AsyncFlow tasks on the
+  population's engine, counted per agent.
 - `fleet_calls_match_the_rows` compares the fleets' calls, in Flowgentic's export, with the rows'.
   - Without the proposal, no fleet makes a call, so the campaign must not register this check for
     remote-side populations.
@@ -209,7 +219,7 @@ The run's checks (`autonmi.assemble`):
 | | Stays | Changes |
 |---|---|---|
 | Checkpointing and suspension | | No suspension on AUTONMI's side: a session waits on Dragon's side. The conversation lives only in the session's memory and is not durable. The runner can keep each turn's messages in the store, but a lost session cannot be opened again with them (open question 1) |
-| Telemetry | The host's states and spans; the rows; each population engine's RHAPSODY checkpoint, with the simulations' tasks | With the proposal, the fleets' `chat` spans and tokens come from Dragon's processes. Dragon's runtime counts turns, model calls and their time, tool calls and MCP calls, per process, not per agent, and no tokens |
+| Telemetry | The host's states and spans; the rows; the RHAPSODY checkpoint of each population's AsyncFlow engine, with the simulations' tasks | With the proposal, the fleets' `chat` spans and tokens come from Dragon's processes. Dragon's runtime counts turns, model calls and their time, tool calls and MCP calls, per process, not per agent, and no tokens |
 | Recovery | One agent's failure never stops another; a failed population stops the run, as before. With the proposal, a lost simulation runs again under `TaskTool(retries=...)` | A failed turn is reported, and the session goes on. A lost session or node fails its agent. The fleet's waiting out of a model server does not apply: the pipeline's own handling does |
 | Admission | With the proposal: the fleet, per agent, with each process's share | Without it: Dragon's caps per process, on turns and on model requests per pipeline |
 | GPU placement | The simulations' GPUs: `simulation_gpus`, pinned per node; with the proposal, `ToolRuntime(place=...)` | The model's GPUs are the pipelines', one pipeline per node, and a session uses its own node's. So where Batch places a session decides which pipeline serves its agent. On a node that both use, `simulation_gpus` lists only the GPUs the pipelines leave |
