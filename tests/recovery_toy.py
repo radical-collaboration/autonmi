@@ -15,6 +15,16 @@ import socket
 import time
 
 
+def visible_gpus() -> str | None:
+    """Return the GPUs this process is pinned to: `CUDA_VISIBLE_DEVICES` when it is set and not
+    empty, else `ROCR_VISIBLE_DEVICES`, which Dragon sets on AMD GPUs; `""` when the pools hide the
+    GPUs, None when neither is set.
+
+    CUDA's comes first because Slurm can export both variables on NVIDIA nodes, where Dragon pins
+    only CUDA's."""
+    return os.environ.get("CUDA_VISIBLE_DEVICES") or os.environ.get("ROCR_VISIBLE_DEVICES")
+
+
 def simulate(x: float, die: bool = False, marker: str = "", cuda: bool = False, fail: bool = False) -> dict:
     time.sleep(0.05)
     if fail:
@@ -27,7 +37,7 @@ def simulate(x: float, die: bool = False, marker: str = "", cuda: bool = False, 
         "x": x,
         "y": 2 * x,
         "pid": os.getpid(),
-        "gpu": os.environ.get("CUDA_VISIBLE_DEVICES"),
+        "gpu": visible_gpus(),
         "host": socket.gethostname(),
     }
     if cuda:  # what CUDA itself sees: one device, the one the variable names
