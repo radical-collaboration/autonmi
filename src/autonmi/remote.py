@@ -12,7 +12,9 @@ calls on Dragon's side, until the model answers.
 
 The path is AUTONMI, Flowgentic, RHAPSODY, Dragon: AUTONMI never calls Dragon. Flowgentic keeps the
 agent host, which starts the agents, caps the live ones and reports each one's end. A session runner
-takes the loop's place. The fleet has no model call to admit, since the sessions make them.
+takes the loop's place. The population's fleet has no model call to admit, since the sessions make
+them on Dragon's side. The design note's proposal puts Flowgentic there too: a fleet as the
+sessions' model client, and the population's tool runtime as an MCP server for its task tools.
 
 Until they are wired, `start_service` and `runner` raise `NotImplementedError`. A campaign given
 `remote` raises it from `start_services`, before it starts anything.
@@ -106,7 +108,9 @@ async def start_service(settings: RemoteAgents, runtime: Any) -> Any:
     TODO(Aymen): RHAPSODY's agent sessions on Dragon's Agent Batch Generator. A RHAPSODY backend with
     `initialize()` and `shutdown()`, as RHAPSODY's vLLM inference backend has. It starts the
     inference pipelines, one per node, and offers `AgentSessions` through a handle that pickles into
-    a population's process.
+    a population's process. With the design note's proposal, it also installs a Flowgentic fleet
+    client as the sessions' model client, through Dragon's factory hook, in every Batch process before
+    its first session.
 
     TODO(Andrew): start it here through RHAPSODY's API, and stop it in `Campaign.close`.
 
@@ -120,8 +124,9 @@ def runner(settings: RemoteAgents, agent: ToolAgent) -> Any:
     """Return the population's runner for remote-side agents, whose agents are sessions.
 
     The agent host drives it as it drives the loop: it starts the agents, caps the live ones and
-    reports each one's end. The population's fleet makes no call: the sessions make the model calls.
-    Tool-calling agents only: a scripted agent's code picks its steps on AUTONMI's side.
+    reports each one's end. The population's fleet makes no call: the sessions make the model calls,
+    on Dragon's side. Tool-calling agents only: a scripted agent's code picks its steps on AUTONMI's
+    side.
 
     TODO(Andrew): a Flowgentic runner (`flowgentic.host.Runner`) over `settings.service`. Its
     `start(agent)`:
@@ -132,9 +137,9 @@ def runner(settings: RemoteAgents, agent: ToolAgent) -> Any:
       the agent with the turn's error;
     - closes the session, however the agent ends.
 
-    It counts each agent's model calls and tool calls from the turn's messages, for the rows. Task
-    tools and inline tools have no place on the remote side yet: the design note's "Tools" and
-    "Simulations" say what they would need.
+    It counts each agent's model calls and tool calls from the turn's messages, for the rows. With
+    the design note's proposal, the URL of the population's tool runtime, serving its task tools over
+    MCP, is among each session's MCP servers. Inline tools have no place on the remote side.
 
     Raises:
         NotImplementedError: Always, until it is wired.
