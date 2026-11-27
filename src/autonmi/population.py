@@ -1,22 +1,12 @@
-"""One population: a share of the campaign's agents, with an AsyncFlow engine of its own.
+"""One population: a share of a campaign's agents, run together on an AsyncFlow engine of its own.
 
-The population's engine runs its agents' task tools (Flowgentic's `ToolRuntime(engine=...)`), so
-every simulation is an AsyncFlow task, and its RHAPSODY telemetry checkpoint lands in
-`<run>/populations/p<index>/rhapsody/`. The agents run on Flowgentic's agent host and loop, their
-model calls go through a fleet (the application's stub, or model servers), and their MCP calls
-through the tool service.
+`run_population` runs a population's agents to their end with a `PopulationConfig`'s settings, and
+returns a `PopulationResult`. The campaign calls it once per population.
 
-Locally a population runs in the mini-app's process, as an AsyncFlow block of the mini-app's
-engine, on RHAPSODY's Concurrent backend: what a laptop needs. Under Dragon (`backend="dragon"`) it
-is an AsyncFlow task that RHAPSODY's native backend starts as a Dragon process of its own; there it
-runs its engine on a native backend of its own, opens the store by its spec, starts its tool-service
-client on the Dragon queues it was given, and writes its own OpenTelemetry export
-(`<run>/otel/p<index>/`).
-On a runtime of several nodes the campaign places it on a node (`host`): its backend's workers and
-its GPUs are that node's.
-
-The fleet is the application's stub, or (`model`) one Flowgentic `HTTPTransport` per vLLM server of
-the model job (`PopulationConfig.model`, `autonmi.models.ModelSettings`).
+Every task tool of the agents runs as a task of the population's engine, every model call goes
+through the population's fleet (the application's stub, or model servers), and every MCP call
+through a tool service. Locally a population runs in the mini-app's process, on RHAPSODY's Concurrent
+backend. Under Dragon it runs in a Dragon process of its own, on RHAPSODY's native backend.
 """
 
 from __future__ import annotations
@@ -27,15 +17,16 @@ import logging
 import socket
 import time
 from collections import Counter, defaultdict
-from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
+from collections.abc import Callable, Iterable
+from concurrent.futures import Executor, ProcessPoolExecutor, ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
-from flowgentic.fleet import Fleet, RequestAdmission, TokenAdmission
-from flowgentic.host import Agent, AgentHost, Collector, Finished, Stagger
+from flowgentic.fleet import CallRecord, Fleet, Reply, RequestAdmission, TokenAdmission
+from flowgentic.host import Agent, AgentHost, AgentResult, Collector, Finished, Stagger, Step
 from flowgentic.loop import LoopRunner
-from flowgentic.tools import ToolRuntime
+from flowgentic.tools import TaskRecord, ToolRuntime
 
 from autonmi import _placement, pools
 from autonmi.agent import TASK_COUNTS, AgentDefinition, AgentSpec, PopulationContext
@@ -50,7 +41,74 @@ log = logging.getLogger(__name__)
 
 @dataclass
 class PopulationConfig:
-    """How a population runs; the campaign's `execution` and `model` settings."""
+    """How each population of a campaign runs (`CampaignConfig.population`).
+
+    The campaign gives each population a copy with `share`, `host` and `gpus` set for it, and under
+    Dragon `backend` and `otel`. A setting applies to both backends and to both kinds of agent unless
+    it says otherwise. "Locally" is the Concurrent backend, in the mini-app's process; "under Dragon"
+    is RHAPSODY's native backend, in a Dragon process of the population's own.
+
+    Attributes:
+        workers: Simulation workers. Locally, the threads of the default pool, or the argument of
+            `executor`'s factory; not used with `gpus`. Under Dragon, the native backend's CPU workers
+            on each of its nodes; 0 starts none, for a population whose simulations all run on GPUs.
+        stagger_batch: Agents the host starts at once in its first wave, which is up to `max_live`
+            agents. Later agents start as places free up.
+        stagger_interval_s: Seconds between the first wave's batches.
+        gc_threshold: The cyclic garbage collector's first threshold while the agents run
+            (Flowgentic's `Collector`).
+        cap_requests: Requests in flight per model replica, across every population.
+        cap_tokens: Tokens of live context in flight per model replica, across every population.
+            0: the fleet admits by `cap_requests` only.
+        reply_reserve: Tokens the fleet adds to each call's estimate for its reply, when it admits by
+            tokens.
+        stub_replicas: Replicas of the application's stub, `definition.stub(r)` for each `r`; without
+            `model` only.
+        share: This population's share of each replica's caps, in (0, 1]. The campaign sets it to
+            1/n for n populations.
+        resource_poll_interval: Seconds between the resource samples of RHAPSODY's telemetry.
+        reuse_event_loop: Locally, one event loop per worker thread for the simulations, instead of
+            one `asyncio.run` per task. It needs a RHAPSODY whose `ConcurrentExecutionBackend` takes
+            `reuse_event_loop`; with another, the population raises `TypeError` as it starts. Not
+            used under Dragon.
+        backend: `"concurrent"`, RHAPSODY's Concurrent backend in this process, or `"dragon"`,
+            RHAPSODY's native backend, for a population in a Dragon process of its own.
+        executor: Locally, `"module:function"`: a function of `workers` that returns the simulations'
+            executor, such as `"autonmi.pools:spawn_pool"` for spawned processes that see no GPU.
+            None: a thread pool. Not with `gpus`; not used under Dragon.
+        gpus: The population's GPUs, as the job numbers them on its node; each simulation's task runs
+            on one of them. Locally, any number: one pool of `gpu_slots` spawned workers per GPU
+            (`autonmi.pools.GpuPools`). Under Dragon, GPUs that Dragon lists on the population's
+            node; a population of tool-calling agents takes one. None: no GPU; where the simulations
+            run in processes of their own (under Dragon, or locally on a process pool), each task
+            hides the GPUs from its worker. The campaign's `simulation_gpus` splits GPUs among the
+            populations instead.
+        gpu_slots: Simulations at once on each GPU; at least 1.
+        host: Under Dragon on several nodes, the node the population runs on, set by the campaign:
+            its process, its backend's workers and its GPUs are that node's. None: nothing is placed.
+        retries: Scripted agents only. Runs again, at most, of a simulation whose worker died
+            (`autonmi.pools.lost`), with the same call and arguments. A simulation's own errors
+            never run again.
+        max_retries: Scripted agents only. Runs again, at most, over all the population's agents;
+            past it, a lost simulation fails its agent. None: no cap. A population of tool-calling
+            agents warns and does not use it.
+        rhapsody_telemetry: RHAPSODY's telemetry for the population's engine, its checkpoint
+            (`populations/p<index>/rhapsody/`) and the population's part of the run's `MiniApp`.
+            False: none of them, and the run's checks leave the population's checkpoint out.
+        node_samplers: Under Dragon, with `rhapsody_telemetry`: whether RHAPSODY's telemetry samples
+            the nodes' resources, with one sampler process per node of the runtime. False: the
+            checkpoint keeps its tasks' events and no node resources. None: yes without a `host`,
+            no with one, where the mini-app's own engine samples every node.
+        max_live: Agents live at once, suspended ones included. None: all of them.
+        model: The model servers (`autonmi.models.wait_for_servers`). None: the application's stub.
+        otel: OpenTelemetry settings: the population configures an export with them in its process,
+            into `otel/p<index>/`. The campaign sets them under Dragon, where that process is the
+            population's own. None: the population configures none; locally the campaign configures
+            one for its process.
+
+    Raises:
+        ValueError: `gpu_slots` is below 1.
+    """
 
     workers: int = 8
     stagger_batch: int = 100
@@ -60,52 +118,20 @@ class PopulationConfig:
     cap_tokens: int = 235_000
     reply_reserve: int = 64
     stub_replicas: int = 1
-    share: float = 1.0  # this population's share of each replica's admission caps
+    share: float = 1.0
     resource_poll_interval: float = 1.0
-    # one event loop per worker thread for the simulation tasks, instead of asyncio.run per task
-    # (RHAPSODY's ConcurrentExecutionBackend(reuse_event_loop=True), rhapsody#163; not released)
     reuse_event_loop: bool = False
-    # "concurrent": a pool in this process (threads, or `executor`'s); "dragon": RHAPSODY's native
-    # Dragon backend, with `workers` pool workers, in a population that runs as its own Dragon process
-    backend: str = "concurrent"
-    # with "concurrent": "module:function", a function of `workers` that returns the executor the
-    # simulations run on, such as a pool of spawned processes for simulations that must not share
-    # the agents' process (fusion's real evaluation); None: a thread pool
+    backend: Literal["concurrent", "dragon"] = "concurrent"
     executor: str | None = None
-    # the GPUs this population's simulations run on, one GPU per task, as the job numbers them; None:
-    # none. Locally any number: one pool of `gpu_slots` spawned workers per GPU. Under Dragon one GPU
-    # of the population's node, for now, with RHAPSODY's `gpu_workers_per_set=gpu_slots`; set
-    # `workers=0` when every simulation is on a GPU, so that no CPU workers start
     gpus: list[int] | None = None
-    # simulations at once on each of the population's GPUs
     gpu_slots: int = 1
-    # the Dragon node the population runs on, filled by the campaign when the runtime has several:
-    # its process is placed there, its engine's native backend keeps its workers there (RHAPSODY's
-    # hosts=), and its GPUs are that node's. None: one node, where nothing is placed
     host: str | None = None
-    # a scripted agent's simulation whose worker died runs again, with the same call, at most so
-    # many times (every simulation must be safe to run again); its own errors are not retried. Locally
-    # a death fails every task in its pool, and each of those runs again too. Scripted agents only: a
-    # tool-calling agent's model reads the failure, and may call again
     retries: int = 2
-    # the runs again of the whole population, at most; past it a lost simulation fails its agent. None:
-    # no cap. Scripted agents only
     max_retries: int | None = None
-    # RHAPSODY's telemetry for the population's engine, its checkpoint, and its part of the run's
-    # MiniApp; False: none of them, and the run's checks leave the population's checkpoint out
     rhapsody_telemetry: bool = True
-    # with RHAPSODY's telemetry under Dragon: its node samplers (RHAPSODY's Dragon resource adapter,
-    # a Dragon process group of one sampler per node of the runtime). False: the population's
-    # checkpoint keeps its tasks' events but no node resources, which the mini-app's own engine
-    # samples on every node. None: on one node yes; across nodes (a `host`) no: every population
-    # would sample every node, P x N processes that duplicate the mini-app's samples
     node_samplers: bool | None = None
-    # agents live at once, suspended ones included (Flowgentic's max_live_agents); None: all of them
     max_live: int | None = None
-    # None: the application's stub. Otherwise an OpenAI-compatible fleet (`autonmi.models.wait_for_servers`)
     model: ModelSettings | None = None
-    # configure OpenTelemetry in this process with these settings, into <run>/otel/p<index>/ (a
-    # population in a process of its own; locally the campaign configures it once, in its process)
     otel: Telemetry | None = None
 
     def __post_init__(self) -> None:
@@ -115,6 +141,21 @@ class PopulationConfig:
 
 @dataclass
 class PopulationResult:
+    """One population's rows and stats, as `run_population` wrote them.
+
+    Attributes:
+        index: The population's index.
+        agents: How many agents it ran.
+        rows: One row per agent, the application's fields and AUTONMI's (`autonmi.agent.ROW_FIELDS`),
+            as in `app/agents-p<index>.jsonl`.
+        stats: What `populations/p<index>/population.json` holds: the agents by how they ended, the
+            host's states and loop lag, the runner's counts, the tasks, the fleet's calls, model
+            outages, tasks lost to dead workers, and the node the population ran on.
+        telemetry: The check of the population's RHAPSODY telemetry, as in `stats["telemetry"]`:
+            `checked`, and the report of its `MiniApp` part or of its checkpoint, or why it was not
+            checked.
+    """
+
     index: int
     agents: int
     rows: list[dict]
@@ -135,13 +176,45 @@ async def run_population(
 ) -> PopulationResult:
     """Run one population's agents to their end; write its rows and stats; return them.
 
-    With `part` (the `PartRef` the run's `MiniApp` handed out), the population's engine gets a
-    `MiniApp` of its own that reports into the run's, as workflow-mini-apps' runs of many engines
-    do; without it, the population verifies its checkpoint alone.
+    It builds the population's engine, its agent (`definition.build`, once), its fleet and its runner
+    (Flowgentic's `LoopRunner` for a `ToolAgent`, AUTONMI's own for a `ScriptedAgent`), and runs
+    every agent on Flowgentic's agent host. An agent's failure ends that agent only: its row says so,
+    and nothing raises. Once every agent has ended, it writes `app/agents-p<index>.jsonl` (the rows)
+    and `populations/p<index>/population.json` (the stats) under `run_dir`, where `<index>` has three
+    digits. With RHAPSODY's telemetry its engine's checkpoint is in `populations/p<index>/rhapsody/`.
 
-    Whatever fails, the population shuts down what it started, in order: the fleet's transports, the
-    engine (with its telemetry and its `MiniApp`), the OpenTelemetry export, the tool-service client,
-    and last the Dragon queues it was handed, so that its process can exit.
+    Whatever fails, it shuts down what it started, in order: the fleet's transports, the engine (with
+    its telemetry and its `MiniApp`), the OpenTelemetry export, the tool-service client, and last the
+    Dragon queues it was handed, so that its process can exit.
+
+    Args:
+        definition: The application's agent definition.
+        index: The population's index, which names its files and its agents' keys in the store.
+        specs: The population's agents, started in this order.
+        run_dir: The run's directory.
+        cfg: How the population runs.
+        store: The campaign's store. None: the population opens it from `store_spec`, as one in a
+            process of its own does.
+        store_spec: The store's spec (`autonmi.store.open_store`), which the agents' context carries.
+        service: The tool-service client for the agents' MCP calls: a
+            `flowgentic.tools.service.ToolServiceClient`, or the Dragon queues of one as
+            `(requests, replies, index)`, which the population starts and stops itself. None: no
+            tool service.
+        part: The `PartRef` the run's `MiniApp` handed this population: the engine's own `MiniApp`
+            reports into the run's. None: the population checks its checkpoint alone, with
+            workflow-mini-apps' `verify_checkpoint` when it is installed.
+
+    Returns:
+        The population's rows and stats, as written.
+
+    Raises:
+        ValueError: A setting the population cannot run with: an unknown `backend`; an `executor`
+            with `gpus`, or one that is not `"module:function"`; a `part` without
+            `rhapsody_telemetry`; for scripted agents, a negative `retries` or `max_retries`, or an
+            unknown `task_errors`; under Dragon, a GPU that is not on the population's node, or
+            several GPUs for tool-calling agents.
+        RuntimeError: Under Dragon, the population runs on another node than its `host`, or with
+            CPU workers on a RHAPSODY whose native backend cannot keep them to one node.
     """
     run_dir = Path(run_dir)
     pdir = run_dir / "populations" / f"p{index:03d}"
@@ -193,7 +266,7 @@ async def run_population(
             runtime.add_listener(lambda record: tasks[record.info.agent_id].update((record.outcome,)))
             lost_tasks: dict[str, int] = {}  # agent -> its tasks whose worker died
 
-            def on_task(record) -> None:
+            def on_task(record: TaskRecord) -> None:
                 if record.outcome == "error" and pools.lost(record.error):
                     lost_tasks[record.info.agent_id] = lost_tasks.get(record.info.agent_id, 0) + 1
 
@@ -218,7 +291,7 @@ async def run_population(
             )
             calls: dict[str, list] = {}  # agent -> [calls, admission wait s, service s]
 
-            def on_call(rec, reply) -> None:
+            def on_call(rec: CallRecord, reply: Reply) -> None:
                 c = calls.setdefault(rec.agent_id, [0, 0.0, 0.0])
                 c[0] += 1
                 c[1] += rec.wait_s
@@ -260,7 +333,7 @@ async def run_population(
                     runner = _Nudged(runner, agent.nudge)
             outcomes: dict[str, dict] = {}
 
-            def on_done(result, output) -> None:
+            def on_done(result: AgentResult, output: Any) -> None:
                 fleet.agent_done(result.id)
                 outcomes[result.id] = {
                     "status": result.status,
@@ -333,8 +406,10 @@ class _Engine:
     executor: Any = None  # the Concurrent backend's
 
     async def stop(self) -> None:
-        """Shut the engine down (or its backend, if the engine never started), then stop its
-        telemetry, then verify its `MiniApp` part: each step runs whatever failed before it."""
+        """Shut the engine down, then stop its telemetry, then verify its `MiniApp` part.
+
+        Without an engine, it shuts the backend down instead. Each step runs whatever failed before it.
+        """
         try:
             if self.flow is not None:
                 await self.flow.shutdown()
@@ -350,8 +425,11 @@ class _Engine:
 
 
 async def _start_engine(stack: contextlib.AsyncExitStack, cfg: PopulationConfig, pdir: Path, part: Any) -> _Engine:
-    """The population's engine on its backend, with its telemetry and its `MiniApp`; the stack stops
-    whatever of it started. Its working files (AsyncFlow's session directory) go under `pdir`."""
+    """Start the population's engine on its backend, with its telemetry and its `MiniApp`.
+
+    `stack` stops whatever of it started. Its working files (AsyncFlow's session directory) go under
+    `pdir`.
+    """
     from radical.asyncflow import WorkflowEngine
 
     engine = _Engine()
@@ -386,8 +464,10 @@ async def _start_engine(stack: contextlib.AsyncExitStack, cfg: PopulationConfig,
 
 
 async def _close_transports(replicas: list, recovery: Any) -> None:
-    """Close the fleet's transports (an `HTTPTransport` holds an httpx client), those a recovery
-    rebuilt included."""
+    """Close the fleet's transports, those a recovery rebuilt included.
+
+    An `HTTPTransport` holds an httpx client.
+    """
     rebuilt = getattr(getattr(getattr(recovery, "check", None), "__self__", None), "transports", [])
     seen: set[int] = set()
     for t in [*replicas, *rebuilt]:
@@ -400,29 +480,30 @@ async def _close_transports(replicas: list, recovery: Any) -> None:
 
 
 class _Nudged:
-    """A loop runner whose agents are nudged once: when an agent ends, `nudge(agent id)` may give a
-    message, and the agent goes on with its conversation and that message. Everything else is the
-    runner's.
+    """A loop runner whose agents are nudged once.
 
-    The agent goes on where it ended, as the runner resumes a suspended agent: from its state in the
-    store (its messages and its model calls so far), so that its model-call limit counts over its
-    whole run, and its later tool calls are keyed after its earlier ones, never as one of them."""
+    When an agent ends, `nudge(agent id)` may give a message, and the agent goes on with its
+    conversation and that message. Everything else is the runner's. The agent goes on where it ended,
+    as the runner resumes a suspended agent: from its state in the store (its messages and its model
+    calls so far), so that its model-call limit counts over its whole run, and its later tool calls
+    are keyed after its earlier ones, never as one of them.
+    """
 
-    def __init__(self, runner, nudge) -> None:
+    def __init__(self, runner: LoopRunner, nudge: Callable[[str], str | None]) -> None:
         self._runner = runner
         self._nudge = nudge
         self._nudged: set[str] = set()
 
-    def __getattr__(self, name: str):
+    def __getattr__(self, name: str) -> Any:
         return getattr(self._runner, name)
 
-    async def start(self, agent):
+    async def start(self, agent: Agent) -> Step:
         return await self._after(agent, await self._runner.start(agent))
 
-    async def resume(self, agent, done):
+    async def resume(self, agent: Agent, done: dict) -> Step:
         return await self._after(agent, await self._runner.resume(agent, done))
 
-    async def _after(self, agent, step):
+    async def _after(self, agent: Agent, step: Step) -> Step:
         if not isinstance(step, Finished) or agent.id in self._nudged:
             return step
         text = self._nudge(agent.id)
@@ -437,9 +518,11 @@ class _Nudged:
         return await self.resume(agent, {})
 
 
-def _executor(cfg: PopulationConfig):
-    """The simulations' executor on the concurrent backend: `cfg.executor`'s, the GPU pools with
-    `cfg.gpus`, or a thread pool."""
+def _executor(cfg: PopulationConfig) -> Executor:
+    """Return the simulations' executor on the Concurrent backend.
+
+    It is the GPU pools with `cfg.gpus`, else `cfg.executor`'s, else a thread pool.
+    """
     if cfg.gpus:
         if cfg.executor is not None:
             raise ValueError("a population with gpus runs its simulations on autonmi.pools.GpuPools: give no executor")
@@ -455,23 +538,23 @@ def _executor(cfg: PopulationConfig):
 
 
 def _backend_nodes(backend: Any) -> list | None:
-    """The nodes the population's backend uses, as it lists them (`topology()`), when it can."""
+    """Return the nodes the population's backend uses, as it lists them (`topology()`), or None."""
     try:
         return [t.get("id") for t in backend.topology()]
     except Exception:  # noqa: BLE001 - a backend without nodes to list
         return None
 
 
-def _close_queues(queues, timeout: float = 30.0) -> None:
+def _close_queues(queues: Iterable[Any], timeout: float = 30.0) -> None:
     """Close the Dragon queues this process was handed, now, while the process runs.
 
     A Dragon queue unpickled in a process holds a reference to its channels, and releases it (a
-    Global Services request) when closed, or else in `__del__` at the process's exit. That request
-    at interpreter exit can wait for good, and RHAPSODY's native backend before rhapsody#121's
-    `41da6a8` reported a function task that runs as its own process only once the process exited,
-    so the population's task would never end. `close()` marks the queue closed before its request, so `__del__` at exit
-    does nothing. Each close runs in a daemon thread, bounded by `timeout`: one that hangs does not
-    hold the process, which has already used the queue for the last time."""
+    Global Services request) when closed, or else in `__del__` at the process's exit. That request at
+    interpreter exit can wait for good, and so can a task that waits for the process to exit.
+    `close()` marks the queue closed before its request, so `__del__` at exit does nothing. Each close
+    runs in a daemon thread, bounded by `timeout`: one that hangs does not hold the process, which
+    has already used the queue for the last time.
+    """
     import threading
 
     for q in queues:
@@ -484,8 +567,11 @@ def _close_queues(queues, timeout: float = 30.0) -> None:
 
 
 def _stacks_if_stuck(path: Path) -> None:
-    """With AUTONMI_STACKS=<s> set: every thread's stack into `path` every s seconds from now, while
-    this process lives. A population in a process of its own should exit right after it returns."""
+    """Write every thread's stack into `path` every `AUTONMI_STACKS` seconds, while this process lives.
+
+    Nothing happens without `AUTONMI_STACKS`. A population in a process of its own should exit right
+    after it returns: the stacks show where one that does not is stuck.
+    """
     import os
 
     seconds = float(os.environ.get("AUTONMI_STACKS") or 0)
@@ -496,7 +582,7 @@ def _stacks_if_stuck(path: Path) -> None:
 
 
 def _verify(checkpoint_dir: Path, session_id: str) -> dict:
-    """The population checkpoint's completeness, with workflow-mini-apps' own check."""
+    """Return the population checkpoint's completeness, by workflow-mini-apps' own check."""
     try:
         from wfMiniAPI.telemetry.verify import verify_checkpoint
     except ImportError:

@@ -245,6 +245,148 @@ def test_a_lookup_with_no_lookup_given_says_so():
         asyncio.run(runner._run("a0", {}, None, {"calls": 0, "sims": 0, "ids": []}))
 
 
+# --- each action's event, and what fails an agent -------------------------------------------------
+
+
+class Steps:
+    """A definition of one agent, a0, that runs `step` with the `ScriptedAgent` settings given; its
+    simulation is `double`, whose value goes through `output`."""
+
+    name = "steps"
+
+    def __init__(self, step, output=None, **agent) -> None:
+        self.step, self.output, self.agent = step, output, agent
+        self.knobs: dict = {}
+        self.stubs: list[int] = []  # the stub replicas asked for
+
+    def agents(self):
+        from autonmi.agent import AgentSpec
+
+        yield AgentSpec("a0", {"i": 0})
+
+    def services(self, run_dir, servers=1):
+        return [], []
+
+    def stub(self, replica):
+        from autonmi.conformance.toy import ToyStub
+
+        self.stubs.append(replica)
+        return ToyStub()
+
+    def build(self, pop):
+        from flowgentic.tools import task_tool
+        from pydantic import BaseModel
+
+        from autonmi.scripted import ScriptedAgent
+
+        class DoubleArgs(BaseModel):
+            x: float
+
+        tool = task_tool(double, name="double", args_schema=DoubleArgs, output=self.output)
+        return ScriptedAgent(start=lambda agent_id, spec: {}, step=self.step, simulate=tool, **self.agent)
+
+    def rows(self, pop):
+        return [{"agent_id": a, "finished": True} for a in pop.agent_ids]
+
+    def verify(self, rows, store):
+        return []
+
+
+def _script(*actions):
+    """A step that returns `actions` one by one, and the events it was given."""
+    events, rest = [], iter(actions)
+
+    def step(state, event):
+        events.append(event)
+        return state, next(rest)
+
+    return step, events
+
+
+def test_lookup_remember_and_report_give_their_events(population):
+    """The first event is None. `Lookup`'s event is what the agent's `lookup` returns; `Remember` and
+    `Report` give their value to their callbacks, and their event is None. `Done`'s output goes to
+    `on_done`."""
+    from autonmi.scripted import Done, Lookup, Remember, Report
+
+    calls, ended = [], []
+
+    async def lookup(agent_id, what):
+        calls.append(("lookup", agent_id, what))
+        return f"found {what}"
+
+    step, events = _script(Lookup("x"), Remember({"m": 1}), Report({"r": 2}), Done("out"))
+    result = population(
+        Steps(
+            step,
+            lookup=lookup,
+            remember=lambda agent_id, value: calls.append(("remember", agent_id, value)),
+            report=lambda agent_id, result: calls.append(("report", agent_id, result)),
+            on_done=lambda result, output: ended.append((result.status, output)),
+        )
+    )
+    assert events == [None, "found x", None, None]
+    assert calls == [("lookup", "a0", "x"), ("remember", "a0", {"m": 1}), ("report", "a0", {"r": 2})]
+    assert ended == [("done", "out")]
+    assert result.rows[0]["status"] == "done" and result.stats["runner"]["lookups"] == 1
+
+
+def test_remember_and_report_with_no_callback_do_nothing(population):
+    from autonmi.scripted import Done, Remember, Report
+
+    step, events = _script(Remember(1), Report(2), Done())
+    result = population(Steps(step))
+    assert events == [None, None, None] and result.rows[0]["status"] == "done"
+
+
+def test_model_and_ask_count_together_toward_the_limit(population):
+    """A step's `ask` and the `Model` action are both model calls: the third, past a limit of two,
+    fails the agent before it reaches the fleet. `on_call` hears each call that was made."""
+    from autonmi.scripted import Model
+
+    question = [{"role": "user", "content": "How many simulations?"}]
+    replies = []
+
+    async def step(state, event, ask):
+        if not state:
+            return {"asked": 1}, Model(question)
+        await ask(question)
+        return state, Model(question)
+
+    result = population(Steps(step, model_calls_limit=2, on_call=lambda record, reply: replies.append(reply.content)))
+    row = result.rows[0]
+    assert row["status"] == "failed" and "reached its limit of 2 model calls" in row["error"], row
+    assert row["model_calls"] == 2 and replies == ["3", "3"]
+
+
+@pytest.mark.parametrize(
+    ("step", "error"),
+    [
+        (lambda state, event: (state, "jump"), "TypeError: unknown action 'jump'"),
+        (lambda state, event: asyncio.sleep(0), "TypeError: the agent's step returned an awaitable"),
+    ],
+    ids=["unknown action", "plain step returning an awaitable"],
+)
+def test_a_step_that_returns_no_action_fails_its_agent(population, step, error):
+    result = population(Steps(step))
+    assert result.rows[0]["status"] == "failed" and result.rows[0]["error"].startswith(error)
+
+
+def test_a_simulation_without_a_call_id_is_named_by_its_count(population):
+    """Simulations without a `call_id` are `sim<n>`, n counting the agent's earlier ones, across
+    actions; each value goes through the tool's `output`."""
+    from autonmi.scripted import Done, Simulate, SimulateAll
+
+    ids = []
+    step, events = _script(Simulate({"x": 1}), SimulateAll((Simulate({"x": 2}), Simulate({"x": 3}))), Done())
+    result = population(
+        Steps(step, output=lambda value: value["y"], on_task=lambda record: ids.append(record.info.call_id))
+    )
+    assert result.rows[0]["status"] == "done"
+    assert events == [None, 2.0, [4.0, 6.0]]
+    assert sorted(ids) == ["sim0", "sim1", "sim2"]
+
+
 # --- a campaign whose populations fail or run out of time ----------------------------------------
 
 

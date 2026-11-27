@@ -12,9 +12,14 @@ run, through the campaign's check `every_done_agent_has_its_result`. Whether fai
 agents fail the run is for the application's own checks to say.
 
 - A tool-calling agent's model reads a failed task's error, and may call again.
-- A scripted agent fails when one of its simulations fails or is cancelled, unless it reads failures
-  as values (`ScriptedAgent(task_errors="value")`): the step then gets a `TaskFailed` in the task's
-  place.
+- A scripted agent fails (`SimulationFailed`) when one of its simulations fails or is cancelled,
+  unless it reads failures as values (`ScriptedAgent(task_errors="value")`): the step then gets a
+  `TaskFailed` in the task's place, with the call's id and why.
+- A scripted agent also fails when its step does what its runner refuses: a model call past
+  `model_calls_limit` (`RuntimeError`); a `Lookup` with no `lookup` callback, a step that returns no
+  action, or a plain step that returns an awaitable (`TypeError`); a `call_id` used again since the
+  agent's last model call (`ValueError`). Its row's `error` says which. A `Remember` or `Report`
+  with no callback does nothing.
 - A model call that the fleet cannot complete fails its agent.
 
 ## A worker that dies
@@ -33,9 +38,10 @@ failure from one in the simulation's own code.
 A scripted agent's simulation whose worker died runs again, with the same call and arguments, up to
 `PopulationConfig.retries` times (2), and the agent waits for that run. After the last, the agent
 fails with "its worker died in each of its 3 runs" (with `retries=2`). `max_retries` caps how many
-lost simulations the population runs again, over all its agents (no cap by default). A simulation's own errors never run again. Locally one death fails every task in
-its pool, so the other agents' tasks lost with it run again too, and count toward their own `retries`
-and the population's `max_retries`.
+lost simulations the population runs again, over all its agents (no cap by default). A simulation's
+own errors never run again. Locally one death fails every task in its pool, so the other agents'
+tasks lost with it run again too, and count toward their own `retries` and the population's
+`max_retries`.
 
 The runner's stats in `population.json` count the lost tasks (`lost`), the runs again (`rerun`), those
 out of runs (`lost_for_good`), and whether `max_retries` left one to fail (`max_retries_spent`). The
