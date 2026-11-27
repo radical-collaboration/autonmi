@@ -37,11 +37,12 @@ failure from one in the simulation's own code.
 
 A scripted agent's simulation whose worker died runs again, with the same call and arguments, up to
 `PopulationConfig.retries` times (2), and the agent waits for that run. After the last, the agent
-fails with "its worker died in each of its 3 runs" (with `retries=2`). `max_retries` caps how many
-lost simulations the population runs again, over all its agents (no cap by default). A simulation's
-own errors never run again. Locally one death fails every task in its pool, so the other agents'
-tasks lost with it run again too, and count toward their own `retries` and the population's
-`max_retries`.
+fails with "its worker died in each of its 3 runs" (with `retries=2`), or with `task_errors="value"`
+its step gets a `TaskFailed` that says so. `max_retries` caps how many lost simulations the
+population runs again, over all its agents (no cap by default); past it, a lost simulation gives no
+value at once. A simulation's own errors never run again. Locally one death fails every task in its
+pool, so the other agents' tasks lost with it run again too, and count toward their own `retries`
+and the population's `max_retries`.
 
 The runner's stats in `population.json` count the lost tasks (`lost`), the runs again (`rerun`), those
 out of runs (`lost_for_good`), and whether `max_retries` left one to fail (`max_retries_spent`). The

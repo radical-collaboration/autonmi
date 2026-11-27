@@ -15,18 +15,20 @@ AUTONMI's own runner, beside Flowgentic's `LoopRunner` for tool-calling agents.
 
 from __future__ import annotations
 
-import asyncio
 import inspect
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal
 
-from flowgentic.host import Agent, AgentState, Finished, Step, Suspended, activity, wait
+from flowgentic.host import AgentState, Finished, Suspended, activity, wait
 
 from autonmi.pools import lost
 
 if TYPE_CHECKING:
+    import asyncio
+
     from flowgentic.fleet import Fleet
+    from flowgentic.host import Agent, Step
     from flowgentic.tools import ToolRuntime
 
 __all__ = [
@@ -81,9 +83,10 @@ class Simulate:
 
     Attributes:
         args: The tool's arguments.
-        call_id: The task's name within its agent. None: `sim<n>`, where n counts the agent's
-            earlier simulations. One that the agent used since its last model call fails the agent
-            (`ValueError`): the tool runtime would give back the earlier task's value.
+        call_id: The task's name within its agent, which the agent must not use again. None:
+            `sim<n>`, where n counts the agent's earlier simulations. The runner refuses one used
+            since the agent's last model call, which fails the agent (`ValueError`): the tool runtime
+            would give back the earlier task's value.
     """
 
     args: dict
@@ -147,7 +150,7 @@ class Report:
 
 @dataclass(frozen=True)
 class Done:
-    """End the agent, done.
+    """End the agent as done.
 
     Attributes:
         output: The agent's output, which `ScriptedAgent.on_done` gets.
@@ -172,7 +175,7 @@ class TaskFailed:
     """A simulation that gave no value, as a step reads it with `task_errors="value"`.
 
     Attributes:
-        call_id: The task's call.
+        call_id: The call's id.
         error: Why: the task's error, as `"<type>: <message>"` and at most 2,000 characters, or that
             it was cancelled. For a task whose worker died, it can also say how many runs the call
             had, and that `max_retries` stopped another.
@@ -229,8 +232,8 @@ class ScriptedAgent:
             `TaskRecord`), as each ends.
         on_done: `(result, output)`: called as each agent ends, with Flowgentic's `AgentResult`
             and `Done`'s output (None for an agent not done).
-        on_call: `(record, reply)`: called after each model call, with Flowgentic's `CallRecord`
-            and `Reply`.
+        on_call: `(record, reply)`: called after each model call that completes, with Flowgentic's
+            `CallRecord` and `Reply`.
     """
 
     start: Callable[[str, Any], dict]
@@ -251,10 +254,10 @@ class _ScriptRunner:
     """Run scripted agents in Flowgentic's agent host (its `Runner` protocol).
 
     A suspended agent's state goes to the store, under `key(agent_id)`, with the tasks it waits on. A
-    repeat of a task is safe: the tool runtime keys it by agent, call and step (the agent's model
-    calls so far), and the runner refuses a call id the agent used in the same step. With `variants`
-    (a copy of the simulation's tool per GPU of the population's node, under Dragon), each new run
-    goes to the copy with the fewest of this runner's tasks in flight.
+    repeat of a task is safe: the tool runtime keys it by agent, call and scope (the agent's model
+    calls so far), and the runner refuses a call id the agent used since its last model call. With
+    `variants` (a copy of the simulation's tool per GPU of the population's node, under Dragon),
+    each new run goes to the copy with the fewest of this runner's tasks in flight.
     """
 
     def __init__(
@@ -346,12 +349,12 @@ class _ScriptRunner:
         return job
 
     def _run_lost_again(self, agent_id: str, calls: list, jobs: list, runs: dict, decided: dict) -> bool:
-        """Submit again each ended task whose worker died, while its call has runs left; say if any.
+        """Submit again each lost task while its call has runs left; return whether any was.
 
-        A run again has a new scope (`<scope>~r<n>`), so it is a new task, with the same call id and
-        arguments. `calls`, `jobs`, `runs` (runs so far, by call) and `decided` (each run left to
-        fail, and why: "retries" or "max_retries") change in place, and a run decided is never
-        counted again.
+        A lost task is an ended one whose worker died. A run again has a new scope (`<scope>~r<n>`),
+        so it is a new task, with the same call id and arguments. `calls`, `jobs`, `runs` (runs so
+        far, by call) and `decided` (each run left to fail, and why: "retries" or "max_retries")
+        change in place, and a run decided is never counted again.
         """
         again = False
         for i, job in enumerate(jobs):

@@ -17,22 +17,29 @@ import logging
 import socket
 import time
 from collections import Counter, defaultdict
-from collections.abc import Callable, Iterable
-from concurrent.futures import Executor, ProcessPoolExecutor, ThreadPoolExecutor
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
-from flowgentic.fleet import CallRecord, Fleet, Reply, RequestAdmission, TokenAdmission
-from flowgentic.host import Agent, AgentHost, AgentResult, Collector, Finished, Stagger, Step
+from flowgentic.fleet import Fleet, RequestAdmission, TokenAdmission
+from flowgentic.host import Agent, AgentHost, Collector, Finished, Stagger
 from flowgentic.loop import LoopRunner
-from flowgentic.tools import TaskRecord, ToolRuntime
+from flowgentic.tools import ToolRuntime
 
 from autonmi import _placement, pools
 from autonmi.agent import TASK_COUNTS, AgentDefinition, AgentSpec, PopulationContext
 from autonmi.models import ModelSettings, _model_recovery, _model_transports
 from autonmi.scripted import ScriptedAgent, _ScriptRunner
 from autonmi.telemetry import Telemetry
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Iterable
+    from concurrent.futures import Executor
+
+    from flowgentic.fleet import CallRecord, Reply
+    from flowgentic.host import AgentResult, Step
+    from flowgentic.tools import TaskRecord
 
 __all__ = ["PopulationConfig", "PopulationResult", "run_population"]
 
@@ -57,9 +64,9 @@ class PopulationConfig:
         stagger_interval_s: Seconds between the first wave's batches.
         gc_threshold: The cyclic garbage collector's first threshold while the agents run
             (Flowgentic's `Collector`).
-        cap_requests: Requests in flight per model replica, across every population.
-        cap_tokens: Tokens of live context in flight per model replica, across every population.
-            0: the fleet admits by `cap_requests` only.
+        cap_requests: Requests in flight per model replica, split among the populations by `share`.
+        cap_tokens: Tokens of live context in flight per model replica, split among the populations
+            by `share`. 0: the fleet admits by `cap_requests` only.
         reply_reserve: Tokens the fleet adds to each call's estimate for its reply, when it admits by
             tokens.
         stub_replicas: Replicas of the application's stub, `definition.stub(r)` for each `r`; without
@@ -90,8 +97,9 @@ class PopulationConfig:
             (`autonmi.pools.lost`), with the same call and arguments. A simulation's own errors
             never run again.
         max_retries: Scripted agents only. Runs again, at most, over all the population's agents;
-            past it, a lost simulation fails its agent. None: no cap. A population of tool-calling
-            agents warns and does not use it.
+            past it, a lost simulation gives no value: it fails its agent, or with
+            `task_errors="value"` its step gets a `TaskFailed`. None: no cap. A population of
+            tool-calling agents warns and does not use it.
         rhapsody_telemetry: RHAPSODY's telemetry for the population's engine, its checkpoint
             (`populations/p<index>/rhapsody/`) and the population's part of the run's `MiniApp`.
             False: none of them, and the run's checks leave the population's checkpoint out.
@@ -144,8 +152,8 @@ class PopulationResult:
     """One population's rows and stats, as `run_population` wrote them.
 
     Attributes:
-        index: The population's index.
-        agents: How many agents it ran.
+        index: The population's index, as its files' names carry it.
+        agents: How many agents it ran, whatever their end.
         rows: One row per agent, the application's fields and AUTONMI's (`autonmi.agent.ROW_FIELDS`),
             as in `app/agents-p<index>.jsonl`.
         stats: What `populations/p<index>/population.json` holds: the agents by how they ended, the
@@ -178,8 +186,8 @@ async def run_population(
 
     It builds the population's engine, its agent (`definition.build`, once), its fleet and its runner
     (Flowgentic's `LoopRunner` for a `ToolAgent`, AUTONMI's own for a `ScriptedAgent`), and runs
-    every agent on Flowgentic's agent host. An agent's failure ends that agent only: its row says so,
-    and nothing raises. Once every agent has ended, it writes `app/agents-p<index>.jsonl` (the rows)
+    every agent on Flowgentic's agent host. An agent's own failure ends that agent only: its row says
+    so, and nothing raises. Once every agent has ended, it writes `app/agents-p<index>.jsonl` (the rows)
     and `populations/p<index>/population.json` (the stats) under `run_dir`, where `<index>` has three
     digits. With RHAPSODY's telemetry its engine's checkpoint is in `populations/p<index>/rhapsody/`.
 
@@ -188,11 +196,12 @@ async def run_population(
     Dragon queues it was handed, so that its process can exit.
 
     Args:
-        definition: The application's agent definition.
+        definition: The application's agent definition: its `build` runs once, its `stub` once per
+            stub replica, and its `rows` once every agent has ended, in this process.
         index: The population's index, which names its files and its agents' keys in the store.
         specs: The population's agents, started in this order.
-        run_dir: The run's directory.
-        cfg: How the population runs.
+        run_dir: The run's directory, under which the population writes.
+        cfg: How the population runs: the campaign's copy for this population.
         store: The campaign's store. None: the population opens it from `store_spec`, as one in a
             process of its own does.
         store_spec: The store's spec (`autonmi.store.open_store`), which the agents' context carries.
@@ -204,15 +213,15 @@ async def run_population(
             reports into the run's. None: the population checks its checkpoint alone, with
             workflow-mini-apps' `verify_checkpoint` when it is installed.
 
-    Returns:
-        The population's rows and stats, as written.
-
     Raises:
-        ValueError: A setting the population cannot run with: an unknown `backend`; an `executor`
-            with `gpus`, or one that is not `"module:function"`; a `part` without
-            `rhapsody_telemetry`; for scripted agents, a negative `retries` or `max_retries`, or an
-            unknown `task_errors`; under Dragon, a GPU that is not on the population's node, or
-            several GPUs for tool-calling agents.
+        ValueError: A setting the population cannot run with, among them: an unknown `backend`;
+            locally, an `executor` with `gpus`, or one that is not `"module:function"`; a `part`
+            without `rhapsody_telemetry`; for scripted agents, a negative `retries` or
+            `max_retries`, or an unknown `task_errors`; under Dragon, a GPU that is not on the
+            population's node, or several GPUs for tool-calling agents. Flowgentic's fleet and host
+            check `share`, the caps, `stub_replicas`, `reply_reserve`, `stagger_batch` and
+            `gc_threshold` too.
+        TypeError: `reuse_event_loop` on a RHAPSODY whose Concurrent backend does not take it.
         RuntimeError: Under Dragon, the population runs on another node than its `host`, or with
             CPU workers on a RHAPSODY whose native backend cannot keep them to one node.
     """

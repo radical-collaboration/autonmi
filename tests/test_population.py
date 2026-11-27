@@ -7,6 +7,7 @@ import asyncio
 import inspect
 import json
 import logging
+import uuid
 
 import pytest
 
@@ -47,7 +48,9 @@ def test_without_cap_tokens_the_fleet_admits_by_requests(population, monkeypatch
     from flowgentic.fleet import RequestAdmission, TokenAdmission
 
     from autonmi import population as module
+    from autonmi.population import PopulationConfig
 
+    defaults = PopulationConfig()
     admissions = []
 
     class Recorded(module.Fleet):
@@ -58,7 +61,7 @@ def test_without_cap_tokens_the_fleet_admits_by_requests(population, monkeypatch
     monkeypatch.setattr(module, "Fleet", Recorded)
     population(Toy(2), cap_tokens=0, cap_requests=5)
     population(Toy(2))
-    assert admissions == [RequestAdmission(5), TokenAdmission(235_000, 96)]
+    assert admissions == [RequestAdmission(5), TokenAdmission(defaults.cap_tokens, defaults.cap_requests)]
 
 
 def test_max_retries_is_for_scripted_agents_only(population, caplog):
@@ -87,7 +90,7 @@ def test_a_part_of_the_run_s_miniapp_needs_rhapsody_telemetry(tmp_path):
     from autonmi.population import PopulationConfig, run_population
     from autonmi.store import forget_store, open_store
 
-    spec = "memory:test-part-without-telemetry"
+    spec = f"memory:test-{uuid.uuid4().hex}"
     cfg = PopulationConfig(rhapsody_telemetry=False)
     try:
         run = run_population(Toy(1), 0, list(Toy(1).agents()), tmp_path, cfg, open_store(spec), spec, part=object())

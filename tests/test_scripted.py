@@ -257,7 +257,6 @@ class Steps:
     def __init__(self, step, output=None, **agent) -> None:
         self.step, self.output, self.agent = step, output, agent
         self.knobs: dict = {}
-        self.stubs: list[int] = []  # the stub replicas asked for
 
     def agents(self):
         from autonmi.agent import AgentSpec
@@ -270,7 +269,6 @@ class Steps:
     def stub(self, replica):
         from autonmi.conformance.toy import ToyStub
 
-        self.stubs.append(replica)
         return ToyStub()
 
     def build(self, pop):
