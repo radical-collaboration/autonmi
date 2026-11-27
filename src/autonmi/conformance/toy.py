@@ -57,8 +57,7 @@ __all__ = [
 ]
 
 
-# no docstring: it would join the tool's schema, which the model reads
-class DoubleArgs(BaseModel):
+class DoubleArgs(BaseModel):  # noqa: D101 - a docstring would join the tool's schema, which the model reads
     x: float
 
 
@@ -186,8 +185,7 @@ class Toy:
 # --- the tool-calling toy ---------------------------------------------------------------------------
 
 
-# no docstring: it would join the tool's schema, which the model reads
-class LookupArgs(BaseModel):
+class LookupArgs(BaseModel):  # noqa: D101 - a docstring would join the tool's schema, which the model reads
     agent: str = Field(description="the agent's id, such as a7")
 
 
