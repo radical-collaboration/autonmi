@@ -65,22 +65,29 @@ its notes. Nothing goes to PyPI while the repository is private.
 
 1. A pull request from `release/vX.Y.Z`, or `release/vX.Y.ZrcN` for a release candidate:
    - `version` in `pyproject.toml`: `X.Y.Z`, or `X.Y.ZrcN`.
-   - `CHANGELOG.md`: the open section becomes `## X.Y.Z - YYYY-MM-DD`; a release candidate's may stay
-     `## X.Y.Z - Unreleased`.
+   - `CHANGELOG.md`: the open section (`## Unreleased`) becomes `## X.Y.Z - YYYY-MM-DD`, with a new, empty
+     `## Unreleased` above it; for a release candidate it becomes `## X.Y.Z - Unreleased`.
    - `requirements.txt`: released versions, matching the ranges in `pyproject.toml`. A dependency still
      at a commit is named in the changelog's section.
 2. CI passes on it, the release rehearsal included: it builds what the release attaches, checks the
    version against the branch's name and the changelog, and keeps the files as an artifact.
-3. The gate, on a Slurm cluster with Dragon, with the rehearsal's files. A fresh environment installs
-   them, with Dragon and RaDEX:
+3. The gate, on a Slurm cluster with Dragon, with the rehearsal's files and a copy of the branch without
+   `src/`: the job scripts put `src/` on `PYTHONPATH`, so without it the installed wheel is what runs. In
+   a fresh environment with Dragon and RaDEX:
 
    ```bash
    pip install -r requirements.txt 'autonmi-X.Y.Z-py3-none-any.whl[test]'
+   git clone https://github.com/radical-cybertools/workflow-mini-apps ../workflow-mini-apps
+   git -C ../workflow-mini-apps checkout <the version requirements.txt installs>
+   pip install --no-deps -e ../workflow-mini-apps   # the conformance kit's shape check needs the clone
+   python -m pytest -q -rs
+   jobs/submit framework-dragon
    ```
 
-   Then, from a copy of the branch without `src/`, so that the installed wheel is what runs (the job
-   scripts put `src/` on `PYTHONPATH`), the suite passes (`python -m pytest -q -rs`), and so does
-   `jobs/submit framework-dragon`: the tests under Dragon and the conformance kit's Dragon run.
+   `jobs/local.env` names that environment as `AUTONMI_VENV`, with `AUTONMI_OVERLAY` empty, so that
+   nothing shadows the requirements. Every test passes or skips for a stated reason (hardware the node
+   lacks, an upstream change not released yet), and the job's three steps pass: the tests under Dragon,
+   and the conformance kit's Dragon runs on the two toys.
 4. Merge with a merge commit, then tag the merge commit and push the tag:
 
    ```bash

@@ -19,7 +19,7 @@ them, the model servers' counters.
 
 ## Status
 
-Experimental, version 0.1.0. The API will change.
+Experimental: the API will change.
 
 - **Tested:** locally on Linux (CI) and macOS; under Dragon 0.15 on one node; across three nodes with
   simulations on CPUs (3,000 agents in 6 populations); with simulations on GPUs on one node, and on two
