@@ -6,6 +6,7 @@ AUTONMI's notable changes, newest first, in the format of [Keep a Changelog](htt
 
 ### Added
 
+- Releases: a `v*` tag builds the wheel, the sdist and the documentation (zipped, to open without a server) and attaches them, with `requirements.txt`, to the tag's GitHub release. CONTRIBUTING.md has the checklist.
 - Lint rules for ruff, with a ratchet for the files written before them, and a blocking `lint` job in CI.
 - pre-commit hooks: ruff, ruff-format, and checks for private keys, large files, trailing whitespace and final newlines.
 - A `pyright` job in CI, in basic mode, that fails when its error count rises above 53.
@@ -18,14 +19,13 @@ AUTONMI's notable changes, newest first, in the format of [Keep a Changelog](htt
 - `autonmi` exports what a mini-app script and an application need: `Campaign`, `CampaignConfig`, `PopulationConfig`, `PopulationResult`, `Telemetry`, `AgentDefinition`, `AgentSpec`, `PopulationContext`, `ToolAgent`, `Check`, `ScriptedAgent`, and `__version__`. Every module declares its public names in `__all__`.
 - `autonmi.models.ModelSettings`, a frozen dataclass of the model servers' settings, each default held once.
 - `autonmi.agent.TASK_COUNTS` and `ROW_FIELDS`: the fields AUTONMI adds to every row, defined once.
-- Releases: a `v*` tag builds the wheel, the sdist and the documentation (zipped, to open without a server) and attaches them, with `requirements.txt`, to the tag's GitHub release. CONTRIBUTING.md has the checklist.
 
 ### Changed
 
+- The dependencies have upper bounds: RHAPSODY and AsyncFlow below 0.9, Flowgentic below 0.7, wfMiniAPI below 0.4. Flowgentic 0.6.0 installs from its release's wheel, without its `rhapsody` extra, which caps RHAPSODY below 0.8.
 - One environment. The framework's dependencies are the base ones; `requirements.txt` replaces `requirements-ci.txt`, `requirements-framework.txt` and `requirements-live.txt`, and installs wfMiniAPI from its commit, without a clone. The `framework` and `demo` extras are gone; `pytest-cov` is in the `test` extra.
 - `import autonmi` imports the names it exports at once.
 - CI: one `tests` job replaces `unit`, `framework` and `live`.
-- The dependencies have upper bounds: RHAPSODY and AsyncFlow below 0.9, Flowgentic below 0.7, wfMiniAPI below 0.4. Flowgentic 0.6.0 installs from its release's wheel, without its `rhapsody` extra, which caps RHAPSODY below 0.8.
 - **Breaking:** `autonmi.models.wait_for_servers` returns a `ModelSettings`, not a dict, and takes its fields after the two files as keywords; `PopulationConfig.model` and `api_key` take one. Read `model.endpoints`, not `model["endpoints"]`. `poll_s` is a field: the interval while waiting for the servers and during an outage.
 - **Breaking:** `autonmi.store.open_store` returns Flowgentic's stores (`flowgentic.store.MemoryStore`, `RadexStore`). AUTONMI's `Store`, `MemoryStore`, `RadexStore` and `LogHistogram` are gone, with the stores' timing (`metrics()`) and `delete_if_present`: import `MemoryStore` from `flowgentic.store`.
 - **Breaking:** the MCP server helpers `free_ports`, `wait_port` and `stop_servers` move from `autonmi.toolservice` to `autonmi.mcp`. The tool service itself is internal (`autonmi._toolservice`), as are the runtimes (`autonmi.runtime` becomes `autonmi._runtime`) and placement (`autonmi._placement`: `assign_hosts`, `on_node`, `native_backend_kwargs`, `node_samplers`, and the Dragon functions of `autonmi.pools`).
