@@ -77,11 +77,12 @@ The populations run as one. When one fails, or the populations together outlast
    also which were still running after the grace;
 3. records the check `every_population_ran` as failed in the run's report;
 4. raises. The script stops the services after that, in a `finally` (`close()` stops them if it
-   does not), so no population is still using them.
+   does not), so only an abandoned population (below) may still be using them.
 
 Locally a cancelled population still waits for the simulations it has running, which a thread cannot
-stop, so `timeout_s` bounds the run only up to the longest of them. Under Dragon, RHAPSODY's native
-backend ends a cancelled population's process. When the run times out with no population failed,
-the campaign writes the stack of every thread of the mini-app's process to `RUN/campaign-stacks.txt`.
+stop. One still running after the grace is listed as `abandoned` in `app/failure.json`. It runs on
+until its simulations end. Under Dragon, RHAPSODY's native backend ends a cancelled population's
+process. When the run times out with no population failed, the campaign writes the stack of every
+thread of the mini-app's process to `RUN/campaign-stacks.txt`.
 
 A population that fails cannot be recovered: its agents are not run elsewhere.
