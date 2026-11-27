@@ -10,7 +10,8 @@ job of their own. AUTONMI finds them through two files, as the repository's mode
 ## In a script
 
 `autonmi.models.wait_for_servers` waits until every server in `endpoints` answers `/health`, and
-returns the fleet's settings, a frozen `autonmi.models.ModelSettings`:
+returns the fleet's settings, a frozen `autonmi.models.ModelSettings`
+([API](../api/autonmi/models.md)):
 
 ```python
 from autonmi import CampaignConfig, PopulationConfig
@@ -22,18 +23,18 @@ config = CampaignConfig(run_dir=..., population=PopulationConfig(model=model))
 
 | `ModelSettings` field | Default | What it is |
 |---|---|---|
-| `endpoints`, `endpoints_file` | | the servers' base URLs, and the file read again after an outage |
+| `endpoints`, `endpoints_file` | `()`, None | the servers' base URLs (a tuple), and the file read again after an outage |
 | `api_key_file` | None | the key's file; never the key itself, since the settings go into the run's records |
 | `name` | `Qwen3-8B` | the served model's name |
 | `max_tokens` | 512 | per reply |
 | `timeout_s` | 600 | per call |
-| `thinking_off` | `{"enable_thinking": False}` | chat-template arguments sent with every call |
+| `thinking_off` | `{"enable_thinking": False}` | chat-template arguments sent with every call; `{}` sends none, so a model whose template thinks by default, as Qwen3's does, thinks |
 | `outage_s` | 1,800 | how long a call waits for its server to come back ([Failures](../concepts/failures.md)) |
 | `poll_s` | 5 | seconds between checks of the servers, while waiting for them and during an outage |
 
-`wait_for_servers` takes the fields after its two files as keywords. It waits at most `wait_s`
-(1,800 s) for every server to answer, and raises `TimeoutError` past it. The example mini-app's
-`--model-wait` sets `wait_s`.
+`wait_for_servers` takes the fields after its two files as keywords, and raises `TypeError` for a
+keyword that is not one. It waits at most `wait_s` (1,800 s) for every server to answer, and raises
+`TimeoutError` past it. The example mini-app's `--model-wait` sets `wait_s`.
 
 Each population gets one Flowgentic `HTTPTransport` per server, with temperature 0. The settings have
 no field for the key itself: they go into the run's records.
@@ -43,6 +44,13 @@ over the campaign with `autonmi.vllm.VllmSampler` and writes them to `RUN/vllm/v
 calls `campaign.check()`, which then adds the check `tokens_match_the_servers` when the campaign has the
 run's `MiniApp` and Flowgentic's export. The example mini-app, `examples/miniapp.py`, does this
 with `--model openai`.
+
+`vllm.json` holds, per server, the samples' times in Unix seconds and ten of vLLM's metrics as the
+server reported them, summed over their labels: running and waiting requests, KV cache use, tokens,
+prefix-cache queries and hits, preemptions and successful requests. Counters count since the
+server started; `kv_cache_usage_perc` is a fraction per engine, 1 for a full cache. A sample a
+server missed is counted in `errors` and leaves no entry. The names are in the
+[API reference](../api/autonmi/vllm.md).
 
 ## Try it on a laptop
 

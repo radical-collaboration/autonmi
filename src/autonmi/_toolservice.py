@@ -1,12 +1,18 @@
 """The tool service process: Flowgentic's tool service, run for a campaign.
 
-Agent processes send MCP calls on one request queue; the service answers each process on its own
-reply queue (Flowgentic's `flowgentic.tools.service`). Under Dragon these are Dragon queues and the
-service is a Dragon process; in local runs they are `queue.Queue`s and the service is a thread.
-`None` (`pack(None)`) on the request queue stops the service.
+Agent processes send MCP calls on one request queue; the service answers process `i` on reply
+queue `i` (Flowgentic's `flowgentic.tools.service`). Under Dragon these are Dragon queues and the
+service is a Dragon process; in local runs they are `queue.Queue`s and the service is a thread. A
+campaign can run several services, each on its own request queue, for a share of the processes.
 
-A campaign can run several services, each on its own request queue, for a share of the agent
-processes. Each service writes every call's times to `times_path`, and the campaign merges them.
+The protocol, beyond Flowgentic's requests and replies:
+
+- `pack(None)` on the request queue stops the service; it then puts `pack(None)` on every reply queue.
+- The service reports on the control queue with tuples `(kind, payload)`, in this order:
+  `("service-ready", {"index": k, "pool": <the MCP pool's stats>})` once it has a client up on
+  every MCP server; then `("service-done", <stats>)` once it has stopped (see `service_main`).
+  A service that fails sends `("service-failed", <its traceback's last 4,000 characters>)` in
+  place of the message still due.
 """
 
 from __future__ import annotations
@@ -38,11 +44,33 @@ def _percentiles(values: Iterable[float], ps: tuple[int, ...] = (50, 90, 99), di
 
 
 def pack(obj: Any) -> bytes:
+    """Pickle `obj` as the service's queues carry it: `pack(None)` stops a service."""
     return pickle.dumps(obj, protocol=5)
 
 
 def service_main(cfg: dict, req_q: Any, reply_qs: list, ctrl_q: Any) -> None:
-    """Run the tool service until `None` arrives on `req_q`; report on `ctrl_q`."""
+    """Run the tool service until `pack(None)` arrives on `req_q`, reporting on `ctrl_q`.
+
+    The stats of `service-done` are Flowgentic's `serve` counters, the MCP pool's stats under
+    `pool`, and: `queue_s` and `call_s`, each call's seconds from its arrival to its call and from
+    its call to its answer, as `{count, mean, p50, p90, p99, max}` (None without calls); `index`;
+    and `cpu_s`, the CPU seconds of the service's process since it was ready (in a local run, the
+    whole process's).
+
+    Args:
+        cfg: `mcp_urls`, the MCP servers' URLs; optional: `index` (0), the service's number;
+            `clients` (8, and at least as many as servers) and `per_client` (16), the MCP pool's
+            clients and the calls in flight on each; `call_timeout` (120 s) and `connect_timeout`
+            (60 s); `times_path`, a `.npy` file
+            for every call's times, one row each of received, called and answered (Unix seconds)
+            and 1.0 or 0.0 for success.
+        req_q: The request queue, shared by the agent processes this service serves.
+        reply_qs: The reply queues, one per agent process, by the process's index.
+        ctrl_q: The control queue (see the module's docstring).
+
+    Raises:
+        BaseException: What stopped the service, re-raised once reported as `service-failed`.
+    """
     try:
         asyncio.run(_serve(cfg, req_q, reply_qs, ctrl_q))
     except BaseException:
@@ -65,8 +93,7 @@ async def _serve(cfg: dict, req_q: Any, reply_qs: list, ctrl_q: Any) -> None:
     def listener(uid: str, tool: str, t_recv: float, t_call: float, t_done: float, ok: bool) -> None:
         times.extend((t_recv, t_call, t_done, 1.0 if ok else 0.0))
 
-    urls = cfg.get("mcp_urls") or [cfg["mcp_url"]]
-    pool = SupervisedMcpPool(urls, clients=cfg.get("clients", 8), per_client=cfg.get("per_client", 16))
+    pool = SupervisedMcpPool(cfg["mcp_urls"], clients=cfg.get("clients", 8), per_client=cfg.get("per_client", 16))
     m = await serve(
         req_q,
         reply_qs,

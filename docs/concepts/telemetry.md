@@ -14,12 +14,19 @@ report. The same report can be rebuilt offline from the run's files.
 | The application's rows, with AUTONMI's fields | each population, once its agents have ended | `app/agents-p<index>.jsonl` |
 | The model servers' own counters | the script's `autonmi.vllm.VllmSampler`, with model servers | `vllm/vllm.json` |
 
-Flowgentic's export uses `CampaignConfig.telemetry`, an `autonmi.telemetry.Telemetry`. Its defaults
-suit scale: a tenth of the agents' spans, no exemplars, metrics every 10 s. A run that compares spans
-with calls keeps every span: `Telemetry.every_span()`, or the example mini-app's `--span-ratio 1`.
-With `telemetry=None` the campaign configures nothing: locally the script may configure OpenTelemetry
-itself; under Dragon the populations export nothing, and the run checks neither the export nor what
-reads it.
+Flowgentic's export uses `CampaignConfig.telemetry`, an `autonmi.telemetry.Telemetry`
+([API](../api/autonmi/telemetry.md)). Its defaults suit scale: a tenth of the agents' spans, no
+exemplars, metrics every 10 s. A run that compares spans with calls keeps every span:
+`Telemetry.every_span()`, or the example mini-app's `--span-ratio 1`. With `telemetry=None` the
+campaign configures nothing: locally the script may configure OpenTelemetry itself; under Dragon the
+populations export nothing, and the run checks neither the export nor what reads it.
+
+OpenTelemetry's meter and tracer providers belong to the process, and are set once per process.
+Locally the campaign sets them when it is made (`autonmi.telemetry.configure`); under Dragon each
+population's process sets its own. A process whose meter provider is already set keeps its
+providers: `configure` warns and changes nothing. So a second local campaign in the same script writes no
+export of its own, and its run checks neither the export nor what reads it. Run one campaign per
+process, as the example mini-app does, for each run to have its export.
 
 ## The run's checks
 
