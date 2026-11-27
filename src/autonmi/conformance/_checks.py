@@ -2,8 +2,9 @@
 
 Every check is a `Finding`: the run it is about, what it checks, whether it holds, what was found,
 the clause of the agent contract it checks, and who fixes a failure (the application, the
-framework, or either). The clauses are those of the contract's proposal: `CLAUSES` gives each one's
-meaning, which the report prints under a failure.
+framework, or either). `CLAUSES` is the contract, clause by clause, under the numbers the docs
+publish (Agent definitions, "The contract"); the report prints a broken clause's text under its
+failure.
 """
 
 from __future__ import annotations
@@ -21,40 +22,54 @@ from autonmi.conformance._instrument import KIT_DIR
 
 __all__ = ["CAMPAIGN_CHECKS", "CLAUSES", "Finding", "RunResult", "check_run", "compare"]
 
+# The published contract: docs/concepts/agents.md holds the same clauses, word for word (a test
+# compares them). A clause keeps its number when its text changes, a new clause takes the next
+# number, and a number is never reused.
 CLAUSES = {
-    "A1": "The definition, its factory and its task functions live at a module's top level, and the "
-    "definition pickles: under Dragon it is pickled into each population's process.",
-    "A2": "agents() gives the same agents, with unique string ids, in the same order, every time it is called.",
-    "A4": "A scripted agent's state is plain data that survives pickling, and an agent's result does not "
-    "depend on whether it suspended.",
-    "A6": "The stub answers from the agent and its messages only, never from timing or from the agent's population.",
-    "A7": "rows(pop) returns one row per id in pop.agent_ids, whatever the agent's end.",
-    "A8": "verify(rows, store) returns the application's checks; under the stub they pass.",
-    "F5.0": "An agent definition has name, knobs, agents(), build(pop), rows(pop), verify(rows, store) and "
-    "stub(replica).",
-    "F5.1": "build(pop) returns a ToolAgent (the model picks each step) or a ScriptedAgent (the "
+    # the definition
+    "C1": "The definition has `name`, `knobs`, `agents()`, `build(pop)`, `rows(pop)`, `verify(rows, store)`, "
+    "`stub(replica)` and `services(run_dir, servers)`.",
+    "C2": "`build(pop)` returns a `ToolAgent` (the model picks each step) or a `ScriptedAgent` (the "
     "application's code does).",
-    "R1": "Every row has agent_id (a string) and finished (a bool, true only when the agent's status is "
+    "C3": "The definition, its factory, its task functions and what it hands to a task live at a module's top "
+    "level and pickle: under Dragon each population's process receives the definition pickled.",
+    "C4": "`agents()` gives the same agents, with unique string ids, in the same order, every time it is "
+    "called, and their inputs pickle.",
+    "C5": "`build(pop)` only sets up; per-population state goes in `pop.state`.",
+    "C6": "`stub(replica)` returns a Flowgentic transport that answers from the agent and its messages only, "
+    "never from timing or from the agent's population.",
+    # agents, tasks and the store
+    "C7": "A task's function is safe to run again for the same call: AUTONMI may run it again, as after a worker dies.",
+    "C8": "A scripted agent's state is plain data that pickles and changes only through what `step` returns, "
+    "and an agent's end and result do not depend on whether it suspended.",
+    "C9": "A scripted agent uses each `call_id` once.",
+    "C10": "Callbacks (`on_call`, `on_task`, `on_done`, and a scripted agent's `lookup`, `remember` and "
+    "`report`) are quick and never block the event loop, and no code catches `asyncio.CancelledError`.",
+    "C11": "The store's keys under `script/` and `loop/` are AUTONMI's: they hold suspended agents' state.",
+    "C12": "An agent should keep what it needs to go on in its saved state and the store, so that it can "
+    "resume in another process; not required until a population's agents can resume elsewhere.",
+    # rows and checks
+    "C13": "`rows(pop)` returns one row per id in `pop.agent_ids`, whatever the agent's end.",
+    "C14": "Every row has `agent_id` (a string) and `finished` (a bool, true only when the agent's status is "
     "done), and rows serialise to JSON.",
-    "R2": "A row's simulations counts its agent's tasks that completed, a failed agent's included.",
-    "R3": "The fields AUTONMI adds to a row (status, error, t_start, t_end, suspensions, model_calls, "
-    "model_wait_s, model_service_s, and the task counts tasks_ok, tasks_failed, tasks_cancelled, "
-    "tasks_refused) are AUTONMI's.",
-    "F5.2": "AUTONMI counts each agent's tasks, by how they ended, from the tool runtime's records, and "
-    "adds the counts to its row.",
-    "F5.4": "A task's function is safe to run again for the same call: AUTONMI may run it again, as after a "
-    "worker dies.",
-    "F5.5": "An agent should keep what it needs to go on in its saved state and the store, so that it can "
-    "resume in another process; not required until populations are recovered elsewhere.",
-    "F5.6": "The run's report counts the agents by how they ended (finished, done without a result, failed, "
-    "cancelled); the campaign's check every_done_agent_has_its_result fails a run in which an agent ended "
-    "done without its result.",
-    "G1": "Every agent runs to an end; under the stub, every agent ends done and finished.",
-    "G3": "An agent that suspends is saved to the store and resumed when its tasks end; nothing of it "
-    "is left in the store.",
-    "G4": "Every task an agent asks for is a task of its population's engine.",
-    "G5": "Every model call goes through the population's fleet, and is counted once.",
-    "G7": "Each component's telemetry is complete, and the run's MiniApp report says so.",
+    "C15": "A row's `simulations`, if it has one, counts its agent's tasks that completed, a failed agent's included.",
+    "C16": "No row sets a field AUTONMI adds: " + ", ".join(f"`{f}`" for f in ROW_FIELDS) + ".",
+    "C17": "`verify(rows, store)` returns the application's checks and does not raise; under the stub they pass.",
+    "C18": "Under the stub, every agent ends done and finished.",
+    # what AUTONMI guarantees
+    "C19": "Every agent runs once, to an end: done, failed, cancelled or interrupted. One agent's failure never "
+    "stops another.",
+    "C20": "Agents start in `agents()` order, at most `max_live` live at once, suspended ones included.",
+    "C21": "An agent that suspends is saved to the store and resumed in the same process once every task it "
+    "named has ended; no task is submitted again, and nothing of the agent is left in the store once it ends.",
+    "C22": "Every task an agent asks for is a task of its population's engine.",
+    "C23": "Every model call goes through the population's fleet, and is counted once, in its agent's row.",
+    "C24": "AUTONMI counts each agent's tasks by how they ended, from the tool runtime's records, and adds the "
+    "counts to its row.",
+    "C25": "AUTONMI writes each population's rows to `<run>/app/agents-p<index>.jsonl`, with its fields added.",
+    "C26": "The run's report counts the agents by how they ended, and the campaign's check "
+    "`every_done_agent_has_its_result` fails a run in which an agent ended done without its result.",
+    "C27": "Each component's telemetry is complete, and the run's `MiniApp` report says so.",
 }
 
 # the campaign's own checks, which it writes beside the application's (app/checks.json, the run's report)
@@ -65,20 +80,48 @@ CAMPAIGN_CHECKS = (
     "population_telemetry_complete",
 )
 
+# the clauses that AUTONMI's checks of a run check: the campaign's own, and those it adds to the run's
+# MiniApp report (`autonmi.assemble`'s)
+_RUN_CHECKS = {
+    "every_agent_has_a_row": ("C13",),
+    "every_done_agent_has_its_result": ("C26",),
+    "every_population_ran": ("C19",),
+    "population_telemetry_complete": ("C27",),
+    "simulation_tasks_match_the_application": ("C15", "C22"),
+    "fleet_calls_match_the_rows": ("C23",),
+    "tokens_match_the_servers": ("C23",),
+}
+
 
 @dataclass
 class Finding:
-    """One check of one run (or of two runs, or of the definition)."""
+    """One check of the definition, of one run, or of two runs against each other.
+
+    Attributes:
+        run: What the check is about: `static` (the definition), a run's name, `<run> vs one` (a
+            comparison), `dragon` (a skipped Dragon run), `script` (the mini-app script's shape) or
+            `contract` (a clause the kit cannot check yet).
+        name: What it checks, as a sentence.
+        ok: Whether it holds. A skipped check holds.
+        detail: What was found; for a skipped check, why it was skipped.
+        clause: The clause or clauses of the contract it checks, comma-separated (`C13`,
+            `C15, C22`), as the docs' Agent definitions page numbers them; empty for a check of the
+            run itself, such as its exit status.
+        fix: Who fixes a failure: `application`, `framework`, or `either`, when the cause may lie
+            on either side, as when the run itself failed and the failure may follow from it.
+        skipped: Whether the check was not made here (no Dragon, no clone of workflow-mini-apps).
+    """
 
     run: str
     name: str
     ok: bool
     detail: str = ""
     clause: str = ""
-    fix: str = "application"  # application, framework or either
+    fix: str = "application"
     skipped: bool = False
 
     def to_dict(self) -> dict:
+        """Return the finding's fields, as `conformance.json` holds them."""
         return asdict(self)
 
 
@@ -181,7 +224,7 @@ def check_run(
         "one row per agent, in its population's file",
         bool(expected) and not problems,
         ("; ".join(problems) + (after if problems else "")) if expected else "no agents' ids: the static checks failed",
-        "A7",
+        "C13",
         blame,
     )
     raw_rows = [r for f in raw.values() for r in f.get("rows", [])]
@@ -197,16 +240,16 @@ def check_run(
             detail.append(f"{len(bad)} rows lack a string agent_id or a bool finished: {_some(bad, 3)}")
         if unserialisable:
             detail.append(f"rows that do not serialise to JSON: {_some(unserialisable, 2)}")
-        found("every row has agent_id and finished, and serialises", not detail, "; ".join(detail), "R1")
+        found("every row has agent_id and finished, and serialises", not detail, "; ".join(detail), "C14")
         reserved = sorted({k for r in raw_rows for k in r if k in ROW_FIELDS})
         found(
             "no row sets a field AUTONMI adds",
             not reserved,
             f"the application sets {', '.join(reserved)}, which AUTONMI overwrites" if reserved else "",
-            "R3",
+            "C16",
         )
     else:
-        found("every row has agent_id and finished, and serialises", False, "no rows reached the kit", "R1", "either")
+        found("every row has agent_id and finished, and serialises", False, "no rows reached the kit", "C14", "either")
 
     for a, r in rows.items():
         r["kit_tasks_ok"] = (tasks.get(a) or {}).get("ok", 0)
@@ -216,7 +259,7 @@ def check_run(
                 "AUTONMI's task counts in each row equal the kit's records",
                 False,
                 "the rows carry none",
-                "F5.2",
+                "C24",
                 "framework",
             )
         else:
@@ -229,7 +272,7 @@ def check_run(
                 "AUTONMI's task counts in each row equal the kit's records",
                 not wrong,
                 f"{len(wrong)} agents differ (row vs kit): {_some(wrong, 3)}" if wrong else "",
-                "F5.2",
+                "C24",
                 "framework",
             )
 
@@ -246,13 +289,13 @@ def check_run(
                 f"statuses {dict(statuses)}; errors by type {dict(errors)}"
                 + (f"; first: {first_error[:400]}" if first_error else "")
             )
-        found("under the stub, every agent ends done and finished", not unfinished, detail + after, "G1", blame)
+        found("under the stub, every agent ends done and finished", not unfinished, detail + after, "C18", blame)
         odd = [a for a, r in rows.items() if r.get("finished") and r.get("status") != "done"]
         found(
             "finished only when the agent's status is done",
             not odd,
             f"finished, yet not done: {_some(f'{a} ({rows[a].get("status")})' for a in odd)}" if odd else "",
-            "R1",
+            "C14",
         )
         if any("simulations" in r for r in raw_rows):
             wrong = [
@@ -264,7 +307,7 @@ def check_run(
                 "simulations counts the agent's tasks that completed",
                 not wrong,
                 f"{len(wrong)} agents differ: {_some(wrong, 3)}" if wrong else "",
-                "R2",
+                "C15",
             )
 
     # --- the engines' tasks ---
@@ -287,7 +330,7 @@ def check_run(
             "each population's engine ran exactly its agents' tasks",
             not mismatch,
             "; ".join(mismatch),
-            "G4",
+            "C22",
             "framework",
         )
 
@@ -297,7 +340,7 @@ def check_run(
 
         export = read_export(run / "otel")
     except Exception as exc:  # noqa: BLE001
-        found("Flowgentic's export reads", False, f"{type(exc).__name__}: {exc}", "G7", "framework")
+        found("Flowgentic's export reads", False, f"{type(exc).__name__}: {exc}", "C27", "framework")
         export = None
     if export is not None:
         problems = export.check()
@@ -305,7 +348,7 @@ def check_run(
             "Flowgentic's export is complete, with a chat span per call",
             not problems,
             "; ".join(problems)[:1500],
-            "G7",
+            "C27",
             "framework",
         )
         calls = export.calls - export.failed_calls
@@ -317,7 +360,7 @@ def check_run(
             "the rows' model calls equal the export's successful calls",
             calls == in_rows,
             detail,
-            "G5",
+            "C23",
             "either" if problems_with_rows else "framework",
         )
         if export.agents:
@@ -327,7 +370,7 @@ def check_run(
                 "no agent in flight at the export's end",
                 not live,
                 f"at the last export: {live}" if live else "",
-                "G1",
+                "C19",
                 "framework",
             )
         else:
@@ -335,13 +378,13 @@ def check_run(
                 "no agent in flight at the export's end",
                 False,
                 "the export holds no flowgentic.agents",
-                "G7",
+                "C27",
                 "framework",
             )
 
     # --- the MiniApp report ---
     if not report:
-        found("the run's MiniApp report", False, "no launcher/*.wfminiapi.report.json", "G7", "framework")
+        found("the run's MiniApp report", False, "no launcher/*.wfminiapi.report.json", "C27", "framework")
     else:
         problems = []
         if not report.get("telemetry_complete"):
@@ -361,7 +404,7 @@ def check_run(
             "the run's MiniApp report: telemetry complete, a part per population, both components",
             not problems,
             "; ".join(problems)[:1500],
-            "G7",
+            "C27",
             "framework",
         )
         ends = ((components.get("application") or {}).get("counts") or {}).get("ends")
@@ -372,7 +415,7 @@ def check_run(
             "the report counts no ends"
             if ends is None
             else ("" if Counter(ends) == mine_ends else f"report {ends}, rows {dict(mine_ends)}"),
-            "F5.6",
+            "C26",
             "framework",
         )
         own = {c["name"] for c in (_json(run / "app" / "checks.json") or [])} - set(CAMPAIGN_CHECKS)
@@ -383,13 +426,13 @@ def check_run(
             "the application's own checks pass",
             not mine,
             "; ".join(f"{c['name']}: {json.dumps(c.get('detail'), default=str)[:300]}" for c in mine),
-            "A8",
+            "C17",
         )
         found(
             "AUTONMI's checks of the run pass",
             not theirs,
             "; ".join(f"{c['name']}: {json.dumps(c.get('detail'), default=str)[:300]}" for c in theirs),
-            "G1, G4, G5, G7",
+            _cited(c.get("name") for c in theirs) if theirs else _cited(_RUN_CHECKS),
             "either",
         )
         if (run / "launcher").is_dir():
@@ -407,7 +450,7 @@ def check_run(
                 if again.returncode == report.get("exit_hint")
                 else f"it exits {again.returncode}, the report's exit_hint is {report.get('exit_hint')}: "
                 + (again.stdout + again.stderr).strip()[-600:],
-                "G7",
+                "C27",
                 "framework",
             )
 
@@ -426,7 +469,7 @@ def check_run(
             "a completed task runs again for the same call",
             not failed,
             detail if reruns else "skipped: no completed task to run again",
-            "F5.4",
+            "C7",
             skipped=not reruns,
         )
 
@@ -438,7 +481,7 @@ def check_run(
             "nothing of an ended agent is left in the store",
             not left,
             f"the runners' keys left: {_some(left)}" if left else "",
-            "G3",
+            "C21",
             "framework",
         )
     elif store:
@@ -446,7 +489,7 @@ def check_run(
             "nothing of an ended agent is left in the store",
             True,
             f"skipped: {store.get('why') or 'the store was not listed'}",
-            "G3",
+            "C21",
             "framework",
             skipped=True,
         )
@@ -456,7 +499,7 @@ def check_run(
             "every agent that ran a task suspended",
             not never,
             f"{len(never)} agents ran tasks and never suspended: {_some(never)}" if never else "",
-            "G3",
+            "C21",
             "either",
         )
         diff = []
@@ -466,7 +509,7 @@ def check_run(
             in_rows = sum(rows[a].get("suspensions") or 0 for a in expected[name] if a in rows)
             if runner != in_rows:
                 diff.append(f"{name}: the runner {runner}, the rows {in_rows}")
-        found("the runners' suspensions equal the rows'", not diff, "; ".join(diff), "G3", "framework")
+        found("the runners' suspensions equal the rows'", not diff, "; ".join(diff), "C21", "framework")
     return RunResult(label, rows, out, broke)
 
 
@@ -489,7 +532,7 @@ def compare(base: RunResult, other: RunResult, stable: tuple[str, ...]) -> Findi
         detail = f"{len(diffs)} of {len(base.rows)} agents differ: " + "; ".join(
             f"{a} ({', '.join(d[:2])})"[:300] for a, d in list(diffs.items())[:3]
         )
-    clause = "A4" if other.label == "suspended" else "A6"
+    clause = "C8" if other.label == "suspended" else "C6"
     broke = [r.label for r in (base, other) if r.broke]
     if broke and (diffs or not base.rows):
         detail = (detail or f"no rows in {base.label} to compare with") + f"; {' and '.join(broke)} failed"
@@ -501,6 +544,12 @@ def compare(base: RunResult, other: RunResult, stable: tuple[str, ...]) -> Findi
         clause,
         "either" if broke else "application",
     )
+
+
+def _cited(checks) -> str:
+    """Return the clauses that these of AUTONMI's checks of a run check, in their order."""
+    cited = {c for name in checks for c in _RUN_CHECKS.get(name, ())}
+    return ", ".join(sorted(cited, key=lambda c: int(c[1:])))
 
 
 def _end(row: dict) -> str:

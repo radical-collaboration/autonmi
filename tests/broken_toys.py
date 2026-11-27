@@ -13,28 +13,28 @@ from autonmi.conformance.toy import Toy, ToyStub
 
 
 class MissingRow(Toy):
-    """A7: rows(pop) leaves out an agent of each population."""
+    """C13: rows(pop) leaves out an agent of each population."""
 
     def rows(self, pop):
         return super().rows(pop)[:-1]
 
 
 class ReservedField(Toy):
-    """R3: the rows set a field AUTONMI adds."""
+    """C16: the rows set a field AUTONMI adds."""
 
     def rows(self, pop):
         return [{**r, "model_calls": 0} for r in super().rows(pop)]
 
 
 class WrongSimulations(Toy):
-    """R2: `simulations` is not the agent's tasks that completed."""
+    """C15: `simulations` is not the agent's tasks that completed."""
 
     def rows(self, pop):
         return [{**r, "simulations": r["simulations"] + 1} for r in super().rows(pop)]
 
 
 class ChangingIds(Toy):
-    """A2: agents() gives another order every time it is called."""
+    """C4: agents() gives another order every time it is called."""
 
     calls = 0
 
@@ -46,7 +46,7 @@ class ChangingIds(Toy):
 
 
 class UnpicklableDefinition(Toy):
-    """A1: the definition holds a lock, so it cannot go into a population's process under Dragon."""
+    """C3: the definition holds a lock, so it cannot go into a population's process under Dragon."""
 
     def __init__(self, agents: int) -> None:
         super().__init__(agents)
@@ -54,7 +54,7 @@ class UnpicklableDefinition(Toy):
 
 
 class UnpicklableState(Toy):
-    """A4: the state holds a function, so it cannot be saved when the agent suspends. Its own tool
+    """C8: the state holds a function, so it cannot be saved when the agent suspends. Its own tool
     never suspends, so it runs; the kit's run in which every task suspends finds it."""
 
     def build(self, pop):
@@ -65,7 +65,7 @@ class UnpicklableState(Toy):
 
 
 class LocalTaskFunction(Toy):
-    """A1: the task's function is made inside build, so a worker in another process cannot import it."""
+    """C3: the task's function is made inside build, so a worker in another process cannot import it."""
 
     def build(self, pop):
         agent = super().build(pop)
@@ -92,7 +92,7 @@ class CountingStub(ToyStub):
 
 
 class PopulationStub(Toy):
-    """A6: the stub answers by how many calls it has served, so an agent's result depends on its
+    """C6: the stub answers by how many calls it has served, so an agent's result depends on its
     population."""
 
     def stub(self, replica):
@@ -144,7 +144,7 @@ def double_once(x: float, path: str) -> dict:
 
 
 class NotRerunnable(Toy):
-    """F5.4: a task that cannot run again for the same call."""
+    """C7: a task that cannot run again for the same call."""
 
     def build(self, pop):
         agent = super().build(pop)
@@ -163,7 +163,7 @@ def not_rerunnable(agents, run_dir):
 
 
 class DoneWithoutResult(Toy):
-    """G1: agent a0 ends done without reporting its result."""
+    """C18: agent a0 ends done without reporting its result."""
 
     def build(self, pop):
         agent = super().build(pop)
@@ -174,6 +174,33 @@ class DoneWithoutResult(Toy):
 
 def done_without_result(agents, run_dir):
     return DoneWithoutResult(agents)
+
+
+class NoServices:
+    """C1: the definition has no `services`, which a campaign calls at `start_services()`."""
+
+    def __init__(self, agents: int) -> None:
+        self.toy = Toy(agents)
+        self.name, self.knobs = self.toy.name, self.toy.knobs
+
+    def agents(self):
+        return self.toy.agents()
+
+    def stub(self, replica):
+        return self.toy.stub(replica)
+
+    def build(self, pop):
+        return self.toy.build(pop)
+
+    def rows(self, pop):
+        return self.toy.rows(pop)
+
+    def verify(self, rows, store):
+        return self.toy.verify(rows, store)
+
+
+def no_services(agents, run_dir):
+    return NoServices(agents)
 
 
 class NoSimulations(Toy):

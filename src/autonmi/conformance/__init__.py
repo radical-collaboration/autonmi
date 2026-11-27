@@ -1,11 +1,7 @@
-"""The conformance kit: checks an application's agent definition against AUTONMI's agent contract.
+"""Check an application's agent definition against AUTONMI's agent contract.
 
-An application gives a factory, a top-level function of a number of agents and a run directory that
-returns its definition, configured for its stub model:
-
-    def conformance_definition(agents: int, run_dir: Path) -> MyDefinition: ...
-
-and calls the kit with the factory's name:
+An application gives a factory: a top-level function of a number of agents and a run directory that
+returns its definition, set up for its stub model. The kit imports the factory by its name:
 
     from autonmi.conformance import conform
 
@@ -14,34 +10,9 @@ and calls the kit with the factory's name:
 
 or, from a shell, `python -m autonmi.conformance my_app.autonmi:conformance_definition`.
 
-What it runs, each in a process of its own that imports the factory by its name, as Dragon's
-processes do:
-- **static:** the definition's members; `agents()` twice gives the same unique ids; the definition
-  pickles and unpickles in a spawned process; `build` returns a `ToolAgent` or a `ScriptedAgent`;
-  task functions live at a module's top level; the stub is a Flowgentic transport;
-- **one:** the application as a workflow mini-app, one population, its stub model;
-- **two:** the same, in two populations;
-- **suspended:** one population, every task tool made to suspend its agent, and at most a quarter of
-  the agents live at once;
-- **dragon:** two populations under Dragon, where Dragon is (`dragon="auto"`: `dragon` imports and
-  `AUTONMI_DRAGON_TEST=1`, on a node).
-
-What it checks, from each run's directory: one row per agent, with `agent_id` and `finished`; no row
-field AUTONMI adds set by the application; under the stub, every agent ends `done` and `finished`;
-`simulations`, when given, equals the agent's tasks that completed; each population's engine ran
-exactly its agents' tasks; Flowgentic's export complete (`flowgentic.telemetry`), a `chat` span per
-call, model calls equal to the rows'; no agent in flight at the end; the run's `MiniApp` report
-complete, with a part per population, and workflow-mini-apps' offline verifier agreeing; the
-application's own checks and AUTONMI's; resume after suspension (every agent with a task suspended,
-nothing left in the store); and each agent's end and result the same in every run (the `stable`
-fields too).
-
-It does not check real models, scale, resuming in another process, a worker that dies, or many
-nodes; nor the rows of agents that fail or are cancelled (A7, R1, R2 hold whatever an agent's end),
-since under the stub every agent ends done. Each failure names the clause of the contract it checks
-and who fixes it: the application, the framework, or either (a missing row or an unfinished agent is
-"either" when the run itself failed). A step that outlasts its time is stopped with every process it
-started.
+The kit checks the definition, runs it as a workflow mini-app with its stub (`RUNS`), and checks
+each run's directory. A failure names the clause it breaks, by its number on the docs' Agent
+definitions page (such as `C13`), and who fixes it. The guide "Write an application" lists the checks.
 """
 
 from __future__ import annotations
@@ -55,18 +26,28 @@ import sys
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Literal
 
 from autonmi.conformance._checks import CLAUSES, Finding, RunResult, check_run, compare
 
 __all__ = ["RUNS", "Finding", "Report", "conform"]
 
 RUNS = ("one", "two", "suspended", "dragon")
+"""The runs the kit can make, in its order: one population, two, one whose agents all suspend, and
+two under Dragon."""
 _POPULATIONS = {"one": 1, "two": 2, "suspended": 1, "dragon": 2}
 
 
 @dataclass
 class Report:
-    """The kit's findings, and where each run's files are."""
+    """The kit's findings on one definition, and where each run's files are.
+
+    Attributes:
+        definition: The factory's name, `module:function`.
+        agents: How many agents the factory was asked for, in every run.
+        findings: Every check, in the order the kit made them.
+        runs: Each run's directory (`dir`) and wall time in seconds (`wall_s`), by the run's name.
+    """
 
     definition: str
     agents: int
@@ -75,15 +56,22 @@ class Report:
 
     @property
     def ok(self) -> bool:
+        """Whether every check holds; a skipped check holds."""
         return all(f.ok for f in self.findings)
 
     @property
     def failures(self) -> list[Finding]:
+        """The checks that do not hold, in the order the kit made them."""
         return [f for f in self.findings if not f.ok]
 
     def text(self) -> str:
-        """Failures first (the application's, then the framework's, then those either may cause), each
-        with what was found and the clause it breaks; then a line per check that holds."""
+        """Return the report as `python -m autonmi.conformance` prints it.
+
+        The first line says whether every check holds. The failures follow, the application's first,
+        then the framework's, then those either may cause: each with what was found, its clauses'
+        numbers, and each clause's text. Then a line per check that holds (a skipped one with its
+        clause and why), and each run's directory.
+        """
         n, bad = len(self.findings), self.failures
         head = f"AUTONMI conformance: {self.definition}, {self.agents} agents: "
         lines = [head + ("ok" if not bad else f"FAIL ({len(bad)} of {n} checks)")]
@@ -93,7 +81,8 @@ class Report:
         bad = sorted(bad, key=lambda f: order.get(f.fix, 3))
         for f in bad + [f for f in self.findings if f.ok]:
             mark = "FAIL" if not f.ok else ("skip" if f.skipped else "ok  ")
-            tag = f"[{', '.join(x for x in (f.clause, f.fix) if x)}]" if not f.ok else ""
+            parts = (f.clause, f.fix) if not f.ok else (f.clause,) if f.skipped else ()
+            tag = f"[{', '.join(x for x in parts if x)}]" if any(parts) else ""
             lines.append(f"{mark}  {f.run:<20} {f.name:<{width}}  {tag}".rstrip())
             if not f.ok or f.skipped:
                 if f.detail:
@@ -106,6 +95,7 @@ class Report:
         return "\n".join(lines)
 
     def to_dict(self) -> dict:
+        """Return the report as `conformance.json` holds it, with `ok` beside the fields."""
         return {
             "definition": self.definition,
             "agents": self.agents,
@@ -116,7 +106,7 @@ class Report:
 
 
 def _dragon_available() -> bool:
-    """Dragon imports here, and `AUTONMI_DRAGON_TEST=1` says this is a node where it can run."""
+    """Return whether Dragon imports here and `AUTONMI_DRAGON_TEST=1` says this node can run it."""
     return importlib.util.find_spec("dragon") is not None and os.environ.get("AUTONMI_DRAGON_TEST") == "1"
 
 
@@ -126,20 +116,49 @@ def conform(
     run_dir: str | Path,
     agents: int = 24,
     runs: tuple[str, ...] = RUNS,
-    dragon: str = "auto",
+    dragon: Literal["auto", "on", "off"] = "auto",
     stable: tuple[str, ...] = (),
     workers: int = 4,
     timeout_s: float = 600.0,
     population: dict | None = None,
     script: str | Path | None = None,
 ) -> Report:
-    """Check the definition the factory `definition` ("module:function") makes against the contract.
+    """Check the definition that a factory makes against the agent contract.
 
-    `runs`: which of `RUNS` to make (the static checks always run). `dragon`: "auto", "on" (the run
-    is required) or "off". `stable`: row fields, besides the kit's own, that must be the same in
-    every run. `population`: more `PopulationConfig` fields, such as an `executor`. `script`: the
-    application's own mini-app script, for workflow-mini-apps' shape check. Writes each run under
-    `run_dir`, and the report to `run_dir/conformance.json`."""
+    The static checks run first, then each run of `runs`, each in a process of its own that imports
+    the factory by its name, as Dragon's processes do. A step that outlasts its time is stopped, with
+    every process it started.
+
+    Args:
+        definition: The factory's name, `module:function`: a top-level function of a number of agents
+            and a run directory that returns the definition, set up for its stub model.
+        run_dir: Where the kit writes each step's directory (`static`, and one per run) and the
+            report, `conformance.json`. It must not hold an earlier call's runs.
+        agents: How many agents the factory is asked for, in every run.
+        runs: Which of `RUNS` to make; the static checks always run.
+        dragon: The `dragon` run: `auto` makes it where Dragon imports and `AUTONMI_DRAGON_TEST=1`, and
+            skips it elsewhere; `on` requires it, so its finding fails where Dragon is not available;
+            `off` skips it.
+        stable: Row fields, beside the kit's own, that must be the same in every run.
+        workers: Simulation workers per population.
+        timeout_s: Seconds the static checks may take, and each run's populations; a run's process
+            gets 120 s more to end.
+        population: More `PopulationConfig` fields for every run, such as an `executor`.
+        script: The application's mini-app script, for workflow-mini-apps' check of its shape. The
+            check is skipped where wfMiniAPI is not installed from a clone.
+
+    Returns:
+        The report, also written to `run_dir/conformance.json`.
+
+    Raises:
+        ValueError: `runs` names a run that is not in `RUNS`, `dragon` is not `auto`, `on` or `off`,
+            or `run_dir` already holds the kit's runs.
+    """
+    unknown = [name for name in runs if name not in RUNS]
+    if unknown:
+        raise ValueError(f"unknown run {unknown[0]!r}: the runs are {RUNS}")
+    if dragon not in ("auto", "on", "off"):
+        raise ValueError(f"dragon is {dragon!r}: it is 'auto', 'on' or 'off'")
     root = Path(run_dir).resolve()
     used = [n for n in ("static", *RUNS) if (root / n).exists() and any((root / n).iterdir())]
     if used:
@@ -158,7 +177,7 @@ def conform(
     static = _json(static_dir / "static.json")
     if static is None:
         report.findings.append(
-            Finding("static", "the static checks run", False, out.strip()[-1500:] or "no static.json", "A1", "either")
+            Finding("static", "the static checks run", False, out.strip()[-1500:] or "no static.json", "C3", "either")
         )
         ids: list[str] = []
     else:
@@ -167,8 +186,6 @@ def conform(
 
     results: dict[str, RunResult] = {}
     for name in runs:
-        if name not in RUNS:
-            raise ValueError(f"unknown run {name!r}: the runs are {RUNS}")
         if name == "dragon":
             if dragon == "off" or (dragon == "auto" and not _dragon_available()):
                 report.findings.append(
@@ -222,8 +239,8 @@ def conform(
             "contract",
             "an agent can resume in another process",
             True,
-            "not checked: a should until populations are recovered elsewhere",
-            "F5.5",
+            "not checked: not required until a population's agents can resume elsewhere",
+            "C12",
             skipped=True,
         )
     )
@@ -232,7 +249,7 @@ def conform(
 
 
 def _env() -> dict:
-    """This process's environment, with its import path: what the caller imports, each step imports."""
+    """Return this process's environment, with its import path: each step imports what the caller does."""
     env = dict(os.environ)
     paths = [p for p in sys.path if p and Path(p).exists()]
     env["PYTHONPATH"] = os.pathsep.join(paths)
@@ -256,14 +273,14 @@ def _step(args: list[str], env: dict, cwd: Path, timeout_s: float, dragon: bool 
 def _output_of(
     cmd: list[str], env: dict, cwd: Path, timeout_s: float, grace_s: float = 10.0, own_session: bool = True
 ) -> str:
-    """`cmd`'s output, stdout then stderr; past `timeout_s` it is stopped, and what it wrote until
-    then is kept.
+    """Run `cmd` and return its output, stdout then stderr; past `timeout_s`, stop it and keep what it wrote.
 
     In a session of its own (`own_session`), its whole process group is stopped (SIGTERM, then
     SIGKILL after `grace_s`), so that no process it started keeps running or holds its output open.
     Dragon's launcher started in a session of its own hangs before it runs its script (seen with
     Dragon 0.15), so a Dragon step runs in the caller's session and only its own process is
-    signalled: SIGINT first, on which Dragon stops the processes it started, then SIGTERM and SIGKILL."""
+    signalled: SIGINT first, on which Dragon stops the processes it started, then SIGTERM and SIGKILL.
+    """
     proc = subprocess.Popen(
         cmd, env=env, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=own_session
     )
@@ -297,7 +314,7 @@ def _text(data) -> str:
 
 
 def _shape(script: Path) -> Finding:
-    """workflow-mini-apps' check of a mini-app script's shape, from the clone wfMiniAPI is installed from."""
+    """Check a mini-app script's shape with workflow-mini-apps' check, from the clone wfMiniAPI comes from."""
     spec = importlib.util.find_spec("wfMiniAPI")
     check = Path(spec.origin).resolve().parents[2] / "tests" / "equivalence" / "contract_check.py" if spec else None
     if check is None or not check.exists():
