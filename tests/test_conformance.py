@@ -57,16 +57,17 @@ def test_the_command_line(tmp_path):
 
 # (factory in tests/broken_toys.py, runs, the run where the failure shows, the check, its clause, who fixes it)
 BROKEN = [
-    ("missing_row", ("one",), "one", "one row per agent", "A7", "application"),
-    ("reserved_field", ("one",), "one", "no row sets a field AUTONMI adds", "R3", "application"),
-    ("wrong_simulations", ("one",), "one", "simulations counts the agent's tasks", "R2", "application"),
-    ("changing_ids", (), "static", "agents() gives the same unique ids", "A2", "application"),
-    ("unpicklable_definition", ("one",), "static", "the definition pickles", "A1", "application"),
-    ("local_task_function", ("one",), "static", "task tools' functions live at a module's top level", "A1", "application"),
-    ("unpicklable_state", ("one", "suspended"), "suspended", "every agent ends done and finished", "G1", "application"),
-    ("population_stub", ("one", "two"), "two vs one", "each agent's end and result are the same", "A6", "application"),
-    ("not_rerunnable", ("one",), "one", "a completed task runs again for the same call", "F5.4", "application"),
-    ("done_without_result", ("one",), "one", "every agent ends done and finished", "G1", "application"),
+    ("missing_row", ("one",), "one", "one row per agent", "C13", "application"),
+    ("reserved_field", ("one",), "one", "no row sets a field AUTONMI adds", "C16", "application"),
+    ("wrong_simulations", ("one",), "one", "simulations counts the agent's tasks", "C15", "application"),
+    ("changing_ids", (), "static", "agents() gives the same unique ids", "C4", "application"),
+    ("unpicklable_definition", ("one",), "static", "the definition pickles", "C3", "application"),
+    ("local_task_function", ("one",), "static", "task tools' functions live at a module's top level", "C3", "application"),
+    ("unpicklable_state", ("one", "suspended"), "suspended", "every agent ends done and finished", "C18", "application"),
+    ("population_stub", ("one", "two"), "two vs one", "each agent's end and result are the same", "C6", "application"),
+    ("not_rerunnable", ("one",), "one", "a completed task runs again for the same call", "C7", "application"),
+    ("done_without_result", ("one",), "one", "every agent ends done and finished", "C18", "application"),
+    ("no_services", (), "static", "the definition has every member the kit needs", "C1", "application"),
 ]  # fmt: skip
 
 
@@ -81,7 +82,9 @@ def test_the_kit_catches(tmp_path, factory, runs, where, check, clause, fix):
     assert caught, report.text()
     assert caught[0].clause == clause and caught[0].fix == fix, caught[0]
     text = report.text()
-    assert text.splitlines()[1].startswith("FAIL") and CLAUSES[clause] in text
+    assert text.splitlines()[1].startswith("FAIL") and f"{clause}: {CLAUSES[clause]}" in text
+    cited = {c.strip() for f in report.findings for c in f.clause.split(",") if c.strip()}
+    assert cited <= set(CLAUSES), cited - set(CLAUSES)
 
 
 def test_what_only_the_kit_finds(tmp_path):
@@ -107,7 +110,7 @@ def test_a_run_directory_is_used_once(tmp_path):
 
 def test_the_campaigns_own_checks_are_not_the_applications(tmp_path):
     """every_done_agent_has_its_result is the campaign's check, so its failure is not blamed on the
-    application's checks (A8)."""
+    application's checks (C17)."""
     from autonmi.conformance import conform
 
     report = conform("broken_toys:done_without_result", run_dir=tmp_path, agents=8, runs=("one",))

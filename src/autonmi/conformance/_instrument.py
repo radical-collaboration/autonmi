@@ -41,8 +41,7 @@ class Instrumented:
         return self.inner.stub(replica)
 
     def services(self, run_dir: Path, servers: int = 1):
-        services = getattr(self.inner, "services", None)
-        return services(run_dir, servers) if services is not None else ([], [])
+        return self.inner.services(run_dir, servers)
 
     def verify(self, rows: list[dict], store: Any):
         return self.inner.verify(rows, store)
@@ -100,9 +99,12 @@ class Instrumented:
 
 
 def _again(tool, record) -> dict:
-    """A completed task's function, run again with the same arguments in a thread of this process
-    (where the population's store is open); whether it ran, and whether it gave the same value. A run
-    past 600 s is reported as failed and left to end on its own: the kit does not wait for it."""
+    """Run a completed task's function again, with the same arguments, in a thread of this process.
+
+    This process has the population's store open. Returns the task's tool, agent and call, whether it
+    ran, and whether it gave the same value. A run past 600 s is reported as failed and left to end on
+    its own: the kit does not wait for it.
+    """
     import asyncio
     import inspect
     from concurrent.futures import ThreadPoolExecutor
@@ -131,7 +133,7 @@ def _again(tool, record) -> dict:
 
 
 def load(name: str):
-    """The object `module:attribute` names."""
+    """Import the object that `module:attribute` names."""
     import importlib
 
     module, _, attr = name.partition(":")

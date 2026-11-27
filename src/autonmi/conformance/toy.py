@@ -14,15 +14,7 @@ and reports their sum. Agents with an even index suspend while a simulation runs
     python -m autonmi.conformance autonmi.conformance.toy:tool_definition --stable result
     python -m autonmi.conformance.toy PORT     # the tool-calling toy's MCP server
 
-What makes them conform, clause by clause:
-- the definitions, their factories, the simulation and the stubs live at this module's top level (A1);
-- `agents()` makes the same ids every time (A2);
-- the scripted agent's state is a plain dict, and only `step`'s return changes it (A4);
-- the stubs answer from the agent's id and messages alone (A6);
-- `rows` gives one row per agent of the population, finished or not, with `agent_id`, `finished`
-  and `simulations` (the agent's tasks that completed, counted as each one ends, so that an agent
-  that fails has its count too), and no field AUTONMI adds (A7, R1-R3);
-- `verify` checks every agent's sum (A8): the tool-calling toy's, as `report` put it in the store.
+The guide "Write an application" says, clause by clause, what makes them conform.
 """
 
 from __future__ import annotations
@@ -67,35 +59,40 @@ __all__ = [
 ]
 
 
+# no docstring: it would join the tool's schema, which the model reads
 class DoubleArgs(BaseModel):
     x: float
 
 
 def double(x: float) -> dict:
-    """The toys' simulation, long enough that an agent finds it running and suspends."""
+    """Double `x`: the toys' simulation, slow enough that an agent finds it running and suspends.
+
+    Returns:
+        `x`, its double `y`, and the id of the process that ran it.
+    """
     time.sleep(0.02)
     return {"x": x, "y": 2 * x, "pid": os.getpid()}
 
 
 def double_into_store(x: float, store_spec: str, key: str) -> dict:
-    """The tool-calling toy's simulation: write `double`'s value to the store as a tensor, under `key`."""
+    """Write `double`'s value to the store as a tensor, under `key`: the tool-calling toy's simulation."""
     value = double(x)
     open_store(store_spec).put_tensor(key, [value["x"], value["y"]])
     return {"key": key}
 
 
 def suspends(agent_id: str, args: dict) -> bool:
-    """Whether a simulation suspends its agent: those of agents with an even index do."""
+    """Return whether a simulation suspends its agent: those of agents with an even index do."""
     return int(agent_id[1:]) % 2 == 0
 
 
 def wanted(i: int) -> int:
-    """How many simulations agent `a<i>` runs."""
+    """Return how many simulations agent `a<i>` runs."""
     return 3 + i % 2
 
 
 def expected(i: int) -> dict:
-    """Agent `a<i>`'s result in the scripted toy; the tool-calling toy's is its `total`."""
+    """Return agent `a<i>`'s result in the scripted toy; the tool-calling toy's is its `total`."""
     k = wanted(i)
     return {"k": k, "total": sum(2 * (i + j) for j in range(k)), "order": [i + j for j in range(k)]}
 
@@ -109,6 +106,7 @@ class ToyStub:
     model = "toy-stub"
 
     async def complete(self, messages, tools=None, **kwargs):
+        """Answer how many simulations the calling agent runs, as `wanted` gives it."""
         agent = current_agent()
         if agent is None:
             raise RuntimeError("the stub was called outside an agent")
@@ -124,16 +122,20 @@ class Toy:
         self.knobs = {"agents": agents}
 
     def agents(self):
+        """Yield agent `a<i>`, with the input `{"i": i}`, for each of the knobs' agents."""
         for i in range(self.knobs["agents"]):
             yield AgentSpec(f"a{i}", {"i": i})
 
     def stub(self, replica: int) -> ToyStub:
+        """Return the scripted toy's stub."""
         return ToyStub()
 
     def services(self, run_dir: Path, servers: int = 1):
+        """Start no MCP servers: the scripted toy has none."""
         return [], []
 
     def build(self, pop: PopulationContext):
+        """Return the population's scripted agent; its results and completed tasks go in `pop.state`."""
         results = pop.state.setdefault("results", {})
         completed = pop.state.setdefault("completed", Counter())  # the agents' tasks that completed
 
@@ -164,6 +166,7 @@ class Toy:
         )
 
     def rows(self, pop: PopulationContext) -> list[dict]:
+        """Return a row per agent of the population: `agent_id`, `finished`, `simulations` and `result`."""
         results = pop.state.get("results", {})
         completed = pop.state.get("completed", {})
         return [
@@ -177,6 +180,7 @@ class Toy:
         ]
 
     def verify(self, rows: list[dict], store) -> list[Check]:
+        """Check that every agent's result is the one `expected` gives."""
         wrong = [r["agent_id"] for r in rows if r["result"] != expected(int(r["agent_id"][1:]))]
         return [Check("every_sum_is_right", not wrong, {"wrong": wrong[:10]})]
 
@@ -184,6 +188,7 @@ class Toy:
 # --- the tool-calling toy ---------------------------------------------------------------------------
 
 
+# no docstring: it would join the tool's schema, which the model reads
 class LookupArgs(BaseModel):
     agent: str = Field(description="the agent's id, such as a7")
 
@@ -218,7 +223,7 @@ class ToolStub:
     model = "tool-toy-stub"
 
     def next_call(self, messages: list[dict], tools: list[dict] | None) -> tuple[str, dict] | None:
-        """The next tool call, as its name and arguments; None once the agent has reported."""
+        """Return the next tool call, as its name and arguments; None once the agent has reported."""
         agent = _AGENT.findall(next(m["content"] for m in messages if m.get("role") == "user"))[0]
         results = tool_results(messages)
         called = [name for name, _ in results]
@@ -233,6 +238,7 @@ class ToolStub:
         return "report", {"keys": keys}
 
     async def complete(self, messages, tools=None, **kwargs) -> Reply:
+        """Answer with the next tool call, or with no tool call once the agent has reported."""
         call = self.next_call(list(messages), tools)
         calls = () if call is None else (ToolCall(id=f"call-{len(messages)}", name=call[0], args=call[1]),)
         return Reply(
@@ -256,10 +262,12 @@ class ToolToy(Toy):
         self.knobs = {"agents": agents, "lookups": lookups}
 
     def agents(self):
+        """Yield agent `a<i>`, whose input asks it to double its numbers and report their sum."""
         for i in range(self.knobs["agents"]):
             yield AgentSpec(f"a{i}", f"You are agent a{i}. Double your numbers one by one, then report their sum.")
 
     def stub(self, replica: int) -> ToolStub:
+        """Return the tool-calling toy's stub."""
         return ToolStub()
 
     def services(self, run_dir: Path, servers: int = 1) -> tuple[list, list[str]]:
@@ -285,6 +293,7 @@ class ToolToy(Toy):
         return procs, [f"http://127.0.0.1:{port}/mcp" for port in ports]
 
     def build(self, pop: PopulationContext) -> ToolAgent:
+        """Return the population's tool-calling agent: its tools are `double`, `report`, and `lookup` with lookups."""
         results = pop.state.setdefault("results", {})
         completed = pop.state.setdefault("completed", Counter())
 
@@ -321,6 +330,8 @@ class ToolToy(Toy):
         )
 
     def verify(self, rows: list[dict], store) -> list[Check]:
+        """Check that every agent put in the store the sum that `expected` gives."""
+
         def right(agent_id: str) -> bool:
             return store.get(f"report/{agent_id}", None) == expected(int(agent_id[1:]))["total"]
 
@@ -337,7 +348,7 @@ def serve(port: int) -> None:
 
     @server.tool()
     async def lookup(agent: str) -> dict:
-        """An agent's first number."""
+        """Return an agent's first number."""
         return {"x": int(agent.removeprefix("a"))}
 
     # Stateless, with JSON replies: any client of a tool service's pool can send any call. The
@@ -350,17 +361,17 @@ def serve(port: int) -> None:
 
 
 def definition(agents: int, run_dir: Path) -> Toy:
-    """The scripted toy for `agents` agents."""
+    """Return the scripted toy for `agents` agents."""
     return Toy(agents)
 
 
 def tool_definition(agents: int, run_dir: Path) -> ToolToy:
-    """The tool-calling toy for `agents` agents, with its MCP servers."""
+    """Return the tool-calling toy for `agents` agents, with its MCP servers."""
     return ToolToy(agents)
 
 
 def tool_definition_without_lookups(agents: int, run_dir: Path) -> ToolToy:
-    """The tool-calling toy without lookups: no MCP server, so no tool service."""
+    """Return the tool-calling toy without lookups: no MCP server, so no tool service."""
     return ToolToy(agents, lookups=False)
 
 
