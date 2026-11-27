@@ -10,11 +10,9 @@ returns its definition, set up for its stub model. The kit imports the factory b
 
 or, from a shell, `python -m autonmi.conformance my_app.autonmi:conformance_definition`.
 
-The kit checks the definition without running it, then runs it as a workflow mini-app with its stub
-(`RUNS`), and checks each run's directory. A failure names the clause of the contract it breaks,
-by its number on the docs' Agent definitions page (such as `C13`), and who fixes it: the
-application, the framework, or either. The guide "Write an application" lists the checks, and what
-they leave out.
+The kit checks the definition, runs it as a workflow mini-app with its stub (`RUNS`), and checks
+each run's directory. A failure names the clause it breaks, by its number on the docs' Agent
+definitions page (such as `C13`), and who fixes it. The guide "Write an application" lists the checks.
 """
 
 from __future__ import annotations
@@ -71,8 +69,8 @@ class Report:
 
         The first line says whether every check holds. The failures follow, the application's first,
         then the framework's, then those either may cause: each with what was found, its clauses'
-        numbers, and each clause's text. Then a line per check that holds (a skipped one with why),
-        and each run's directory.
+        numbers, and each clause's text. Then a line per check that holds (a skipped one with its
+        clause and why), and each run's directory.
         """
         n, bad = len(self.findings), self.failures
         head = f"AUTONMI conformance: {self.definition}, {self.agents} agents: "
@@ -83,7 +81,8 @@ class Report:
         bad = sorted(bad, key=lambda f: order.get(f.fix, 3))
         for f in bad + [f for f in self.findings if f.ok]:
             mark = "FAIL" if not f.ok else ("skip" if f.skipped else "ok  ")
-            tag = f"[{', '.join(x for x in (f.clause, f.fix) if x)}]" if not f.ok else ""
+            parts = (f.clause, f.fix) if not f.ok else (f.clause,) if f.skipped else ()
+            tag = f"[{', '.join(x for x in parts if x)}]" if any(parts) else ""
             lines.append(f"{mark}  {f.run:<20} {f.name:<{width}}  {tag}".rstrip())
             if not f.ok or f.skipped:
                 if f.detail:
@@ -240,7 +239,7 @@ def conform(
             "contract",
             "an agent can resume in another process",
             True,
-            "not checked: a should until populations are recovered elsewhere",
+            "not checked: not required until a population's agents can resume elsewhere",
             "C12",
             skipped=True,
         )

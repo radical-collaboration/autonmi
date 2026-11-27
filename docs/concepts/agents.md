@@ -123,5 +123,5 @@ keeps.
   `every_done_agent_has_its_result` fails a run in which an agent ended done without its result.
 - **C27.** Each component's telemetry is complete, and the run's `MiniApp` report says so.
 
-The kit checks every clause but C5, C9, C10, C11 and C20, and reports C12 as not checked until it is
-required.
+The kit checks every clause but C5, C9, C10, C11, C20 and C25, and reports C12 as not checked until it
+is required.

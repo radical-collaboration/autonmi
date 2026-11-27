@@ -108,6 +108,16 @@ def test_a_run_directory_is_used_once(tmp_path):
         conform("autonmi.conformance.toy:definition", run_dir=tmp_path, agents=4, runs=())
 
 
+def test_conform_checks_its_arguments_before_any_step(tmp_path):
+    from autonmi.conformance import conform
+
+    with pytest.raises(ValueError, match="unknown run 'three'"):
+        conform("autonmi.conformance.toy:definition", run_dir=tmp_path, runs=("one", "three"))
+    with pytest.raises(ValueError, match="dragon is 'yes'"):
+        conform("autonmi.conformance.toy:definition", run_dir=tmp_path, dragon="yes")
+    assert not any(tmp_path.iterdir())
+
+
 def test_the_campaigns_own_checks_are_not_the_applications(tmp_path):
     """every_done_agent_has_its_result is the campaign's check, so its failure is not blamed on the
     application's checks (C17)."""

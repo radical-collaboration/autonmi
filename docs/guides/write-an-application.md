@@ -81,8 +81,8 @@ skip  dragon               the run under Dragon
       skipped: no Dragon here
 ok    two vs one           each agent's end and result are the same as in one
 ok    suspended vs one     each agent's end and result are the same as in one
-skip  contract             an agent can resume in another process
-      not checked: a should until populations are recovered elsewhere
+skip  contract             an agent can resume in another process                                                [C12]
+      not checked: not required until a population's agents can resume elsewhere
 ```
 
 Each step runs in a process of its own that imports the factory by its name, as Dragon's processes do:
@@ -105,8 +105,9 @@ ended agent left in the store; and each agent's end and result the same in every
 
 A failure says what was found, the clause of [the contract](../concepts/agents.md#the-contract) it
 checks, by its number and its text, and who fixes it: the application, the framework, or either. A
-definition whose `rows` leaves an agent out (the test suite's `broken_toys:missing_row`) fails first
-with:
+definition whose `rows` leaves an agent out, the test suite's `broken_toys:missing_row`, fails first
+with (`python -m autonmi.conformance broken_toys:missing_row --agents 8 --runs one`, with `tests/` on
+`PYTHONPATH`):
 
 ```text
 AUTONMI conformance: broken_toys:missing_row, 8 agents: FAIL (4 of 28 checks)

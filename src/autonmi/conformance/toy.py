@@ -13,8 +13,6 @@ and reports their sum. Agents with an even index suspend while a simulation runs
     python -m autonmi.conformance autonmi.conformance.toy:definition --stable result
     python -m autonmi.conformance autonmi.conformance.toy:tool_definition --stable result
     python -m autonmi.conformance.toy PORT     # the tool-calling toy's MCP server
-
-The guide "Write an application" says, clause by clause, what makes them conform.
 """
 
 from __future__ import annotations

@@ -80,6 +80,18 @@ CAMPAIGN_CHECKS = (
     "population_telemetry_complete",
 )
 
+# the clauses that AUTONMI's checks of a run check: the campaign's own, and those it adds to the run's
+# MiniApp report (`autonmi.assemble`'s)
+_RUN_CHECKS = {
+    "every_agent_has_a_row": ("C13",),
+    "every_done_agent_has_its_result": ("C26",),
+    "every_population_ran": ("C19",),
+    "population_telemetry_complete": ("C27",),
+    "simulation_tasks_match_the_application": ("C15", "C22"),
+    "fleet_calls_match_the_rows": ("C23",),
+    "tokens_match_the_servers": ("C23",),
+}
+
 
 @dataclass
 class Finding:
@@ -93,10 +105,10 @@ class Finding:
         ok: Whether it holds. A skipped check holds.
         detail: What was found; for a skipped check, why it was skipped.
         clause: The clause or clauses of the contract it checks, comma-separated (`C13`,
-            `C19, C22`), as `CLAUSES` numbers them; empty for a check of the run itself, such as its
-            exit status.
-        fix: Who fixes a failure: `application`, `framework`, or `either` (the run itself failed,
-            so the failure may follow from it).
+            `C15, C22`), as the docs' Agent definitions page numbers them; empty for a check of the
+            run itself, such as its exit status.
+        fix: Who fixes a failure: `application`, `framework`, or `either`, when the cause may lie
+            on either side, as when the run itself failed and the failure may follow from it.
         skipped: Whether the check was not made here (no Dragon, no clone of workflow-mini-apps).
     """
 
@@ -420,7 +432,7 @@ def check_run(
             "AUTONMI's checks of the run pass",
             not theirs,
             "; ".join(f"{c['name']}: {json.dumps(c.get('detail'), default=str)[:300]}" for c in theirs),
-            "C19, C22, C23, C26, C27",
+            _cited(c.get("name") for c in theirs) if theirs else _cited(_RUN_CHECKS),
             "either",
         )
         if (run / "launcher").is_dir():
@@ -532,6 +544,12 @@ def compare(base: RunResult, other: RunResult, stable: tuple[str, ...]) -> Findi
         clause,
         "either" if broke else "application",
     )
+
+
+def _cited(checks) -> str:
+    """Return the clauses that these of AUTONMI's checks of a run check, in their order."""
+    cited = {c for name in checks for c in _RUN_CHECKS.get(name, ())}
+    return ", ".join(sorted(cited, key=lambda c: int(c[1:])))
 
 
 def _end(row: dict) -> str:
