@@ -1,12 +1,14 @@
 """Remote-side agents (experimental): the choice in a population's settings, the session runner, and
 local-side runs as before.
 
-A fake agent-sessions service drives a population end to end through the session runner: its
-sessions open, take one turn and close, and a failed turn, a service error and a turn that outlasts
-its time each fail only their agent.
+A fake agent-sessions service drives a population, and a campaign, end to end through the session
+runner: its sessions open, take one turn and close. A failed turn, an error from the service, and a
+session or turn that outlasts its time each fail only their agent, and a session closes however its
+agent ends, cancellation included.
 """
 
 import asyncio
+import json
 
 import pytest
 from flowgentic.host import Agent
@@ -21,17 +23,21 @@ from autonmi.remote import RemoteAgents, SessionRunner, Turn, start_service
 class FakeSessions:
     """An agent-sessions service in memory. Each turn doubles a number with one tool call, then answers.
 
-    Agents in `fail` get a failed turn, in `broken` an error from the service, in `stuck` no result.
+    Agents in `fail` get a failed turn, in `broken` an error from the service, in `stuck` no result,
+    in `slow` its own timeout, and in `unopened` a session that never opens.
     """
 
-    def __init__(self, fail=(), broken=(), stuck=()):
+    def __init__(self, fail=(), broken=(), stuck=(), slow=(), unopened=()):
         self.fail, self.broken, self.stuck = set(fail), set(broken), set(stuck)
+        self.slow, self.unopened = set(slow), set(unopened)
         self.opened: dict[str, dict] = {}  # session -> how it was opened
         self.sent: dict[str, str] = {}  # session -> its message
         self.closed: list[str] = []
         self.live = self.most_live = 0
 
     async def open(self, agent_id, *, pipeline, system_prompt, mcp_servers, max_rounds, timeout_s):
+        if agent_id in self.unopened:
+            await asyncio.Event().wait()
         session = f"session-{agent_id}"
         self.opened[session] = {
             "agent_id": agent_id,
@@ -53,6 +59,8 @@ class FakeSessions:
             await asyncio.Event().wait()
         if agent_id in self.broken:
             raise ConnectionError("the service went away")
+        if agent_id in self.slow:
+            raise TimeoutError("the service's own read timed out")
         if agent_id in self.fail:
             return Turn(answer=None, error="the model's reply was not valid JSON")
         call = {"id": "c0", "type": "function", "function": {"name": "double", "arguments": '{"x": 1}'}}
@@ -68,8 +76,18 @@ class FakeSessions:
         self.live -= 1
 
 
-def _outcomes(result) -> dict[str, tuple]:
-    return {r["agent_id"]: (r["status"], r["error"]) for r in result.rows}
+class SlowToClose(FakeSessions):
+    async def close(self, session):
+        await asyncio.sleep(0.2)
+        await super().close(session)
+
+
+def _outcomes(rows) -> dict[str, tuple]:
+    return {r["agent_id"]: (r["status"], r["error"]) for r in rows}
+
+
+def _runner(sessions, **settings) -> SessionRunner:
+    return SessionRunner(RemoteAgents(sessions, **settings), ToolAgent(system_prompt="Answer.", tools=[]))
 
 
 def test_a_population_runs_its_agents_on_the_local_side_by_default(tmp_path):
@@ -84,9 +102,13 @@ def test_a_population_calls_model_servers_or_sessions_not_both():
         PopulationConfig(remote=remote, model=ModelSettings(endpoints=("http://127.0.0.1:1",)))
 
 
-def test_a_turn_needs_a_positive_time():
+def test_the_settings_and_a_turn_are_checked():
     with pytest.raises(ValueError, match="positive"):
         RemoteAgents(FakeSessions(), timeout_s=0)
+    with pytest.raises(TypeError, match="not one string"):
+        RemoteAgents(FakeSessions(), mcp_servers="http://node1:8000/mcp")  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="an answer or an error"):
+        Turn(answer=None)
 
 
 def test_rhapsodys_agent_sessions_are_not_wired_yet():
@@ -99,7 +121,7 @@ def test_a_population_runs_each_agent_as_one_turn_of_a_session_of_its_own(popula
     sessions = FakeSessions()
     remote = RemoteAgents(sessions, pipeline="qwen", mcp_servers=("http://node1:8000/mcp",), timeout_s=30)
     result = population(ToolToy(6, lookups=False), remote=remote, max_live=2)
-    assert _outcomes(result) == {f"a{i}": ("done", None) for i in range(6)}
+    assert _outcomes(result.rows) == {f"a{i}": ("done", None) for i in range(6)}
     assert sorted(sessions.closed) == sorted(sessions.opened) and len(sessions.opened) == 6
     assert sessions.most_live <= 2
     opened = sessions.opened["session-a3"]
@@ -119,6 +141,7 @@ def test_a_population_runs_each_agent_as_one_turn_of_a_session_of_its_own(popula
         "turns": 6,
         "turn_errors": 0,
         "timeouts": 0,
+        "service_errors": 0,
         "model_calls": 12,
         "tool_calls": 6,
     }
@@ -126,18 +149,21 @@ def test_a_population_runs_each_agent_as_one_turn_of_a_session_of_its_own(popula
     assert all(r["model_calls"] == 0 and r["tasks_ok"] == 0 for r in result.rows)
 
 
-def test_a_failed_turn_a_service_error_and_a_stuck_turn_fail_only_their_agents(population):
-    sessions = FakeSessions(fail={"a1"}, broken={"a2"}, stuck={"a3"})
-    result = population(ToolToy(5, lookups=False), remote=RemoteAgents(sessions, timeout_s=0.5))
-    outcomes = _outcomes(result)
-    assert outcomes["a0"] == outcomes["a4"] == ("done", None)
+def test_each_failure_fails_only_its_agent_and_every_open_session_closes(population):
+    sessions = FakeSessions(fail={"a1"}, broken={"a2"}, stuck={"a3"}, slow={"a4"}, unopened={"a5"})
+    result = population(ToolToy(7, lookups=False), remote=RemoteAgents(sessions, timeout_s=0.5))
+    outcomes = _outcomes(result.rows)
+    assert outcomes["a0"] == outcomes["a6"] == ("done", None)
     failed = "RuntimeError: the turn of agent 'a1' failed: the model's reply was not valid JSON"
     assert outcomes["a1"] == ("failed", failed)
     assert outcomes["a2"] == ("failed", "ConnectionError: the service went away")
     assert outcomes["a3"] == ("failed", "TimeoutError: the turn of agent 'a3' gave no result in 0.5 s")
-    assert sorted(sessions.closed) == sorted(sessions.opened) and len(sessions.closed) == 5
+    assert outcomes["a4"] == ("failed", "TimeoutError: the service's own read timed out")
+    assert outcomes["a5"] == ("failed", "TimeoutError: the session of agent 'a5' did not open in 0.5 s")
+    assert sorted(sessions.closed) == sorted(sessions.opened) and len(sessions.closed) == 6
     stats = result.stats["runner"]
-    assert (stats["turns"], stats["turn_errors"], stats["timeouts"]) == (3, 1, 1)
+    assert stats["sessions_opened"] == stats["sessions_closed"] == 6
+    assert (stats["turns"], stats["turn_errors"], stats["timeouts"], stats["service_errors"]) == (3, 1, 2, 2)
 
 
 def test_a_session_that_does_not_close_does_not_change_its_agents_end(population):
@@ -146,13 +172,35 @@ def test_a_session_that_does_not_close_does_not_change_its_agents_end(population
             raise ConnectionError("gone")
 
     result = population(ToolToy(2, lookups=False), remote=RemoteAgents(Unclosable()))
-    assert _outcomes(result) == {"a0": ("done", None), "a1": ("done", None)}
-    assert result.stats["runner"]["close_errors"] == 2
+    assert _outcomes(result.rows) == {"a0": ("done", None), "a1": ("done", None)}
+    stats = result.stats["runner"]
+    assert (stats["sessions_closed"], stats["close_errors"], stats["turns"]) == (0, 2, 2)
+
+
+def test_a_cancelled_agent_still_closes_its_session():
+    """Cancelled during its turn, or while its session closes: the session closes all the same."""
+
+    async def cancelled(sessions, after_s):
+        runner = _runner(sessions)
+        task = asyncio.create_task(runner.start(Agent("a0", "hi")))
+        await asyncio.sleep(after_s)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        await asyncio.sleep(0.3)  # longer than a slow close
+        return runner.stats()
+
+    stuck = FakeSessions(stuck={"a0"})
+    stats = asyncio.run(cancelled(stuck, 0.05))
+    assert stuck.closed == ["session-a0"] and (stats["sessions_closed"], stats["turns"]) == (1, 0)
+    slow = SlowToClose()
+    stats = asyncio.run(cancelled(slow, 0.1))  # the turn has returned; its session is closing
+    assert slow.closed == ["session-a0"] and (stats["sessions_closed"], stats["turns"]) == (1, 1)
 
 
 def test_a_remote_side_agent_takes_one_user_message_as_its_input():
     sessions = FakeSessions()
-    runner = SessionRunner(RemoteAgents(sessions), ToolAgent(system_prompt="Answer.", tools=[]))
+    runner = _runner(sessions)
     for given in ("hi", {"role": "user", "content": "hi"}, [{"role": "user", "content": "hi"}]):
         step = asyncio.run(runner.start(Agent("a0", given)))
         assert step.output.answer == "a0: 2" and sessions.sent["session-a0"] == "hi"
@@ -165,6 +213,16 @@ def test_a_remote_side_agent_takes_one_user_message_as_its_input():
 def test_remote_side_agents_are_tool_calling_agents(population):
     with pytest.raises(TypeError, match="tool-calling agents"):
         population(Toy(2), remote=RemoteAgents(FakeSessions()))
+
+
+def test_a_campaign_runs_remote_side_agents_and_records_their_settings(tmp_path, local_campaign):
+    remote = RemoteAgents(FakeSessions(), pipeline="qwen", timeout_s=30)
+    population = PopulationConfig(workers=2, stagger_interval_s=0.0, remote=remote)
+    campaign = local_campaign(ToolToy(4, lookups=False), tmp_path, populations=2, population=population)
+    assert _outcomes(campaign.rows()) == {f"a{i}": ("done", None) for i in range(4)}
+    recorded = json.loads((tmp_path / "run" / "campaign.json").read_text())["config"]["population"]["remote"]
+    assert (recorded["pipeline"], recorded["timeout_s"], recorded["mcp_servers"]) == ("qwen", 30, [])
+    assert "FakeSessions" in recorded["sessions"]
 
 
 def test_a_local_side_run_never_reaches_the_remote_seams(tmp_path, monkeypatch, local_campaign):

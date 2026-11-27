@@ -94,9 +94,9 @@ documents it for tests (question 2 below).
 
 **Questions on the proposal:**
 
-- **For Aymen:** can RHAPSODY's Agent Batch integration install a client through that factory, in
-  every Batch process, before the process's first session?
-- **For Andrew:** is this the path you want to connect down? May the factory be used this way?
+- **For RHAPSODY:** can its Agent Batch integration install a client through that factory, in every
+  Batch process, before the process's first session?
+- **For Dragon's Agent Batch:** is this the path to connect down? May the factory be used this way?
 - **For both:** a process's sessions share one connection per MCP server, so a call to the tool
   runtime does not say which agent made it, and the rows count tasks per agent. How should a call name
   its agent? Dragon's runtime knows the agent whose turn is running, and the same factory hook builds
@@ -170,7 +170,8 @@ population = PopulationConfig(remote=RemoteAgents(sessions, mcp_servers=("http:/
 - A session gets the agent's system prompt, and its `max_model_calls` as the turn's rounds. The
   agent's own tools are not given to the sessions, which call `mcp_servers`, and its `nudge` is not
   used.
-- Under Dragon, `sessions` must pickle into each population's process.
+- `sessions` must pickle: under Dragon each population's process gets a copy, and a campaign copies
+  its settings to record them (`campaign.json` holds the service's `str`).
 
 ## The interface at RHAPSODY's boundary
 
@@ -188,11 +189,12 @@ generator's sessions. Messages are OpenAI Chat Completions JSON.
 - **The agent's input** is one user message: a string, or a single user message. Any other input
   fails the agent before its session opens.
 - **The agent's end:** the runner ends the agent as done, with the `Turn` as its output, or as failed:
-  - with the turn's error (`RuntimeError`);
+  - with the turn's error (`RuntimeError`); a `Turn` has an answer or an error;
   - with the service's own error, when `open` or `send` raises;
-  - with `TimeoutError`, when the turn has not returned after `timeout_s`.
-- **Closing:** the runner closes the session however the turn ends. A close that fails is logged and
-  counted (`close_errors`), and does not change the agent's end.
+  - with `TimeoutError`, when the session has not opened, or the turn has not returned, after
+    `timeout_s`. A session whose `open` timed out or was cancelled is the service's to free.
+- **Closing:** the runner closes the session however the agent ends, cancellation included. A close
+  that fails is logged and counted (`close_errors`), and does not change the agent's end.
 - **Sampling:** a session takes none of its own. The pipeline's settings apply.
 - **Usage:** a turn reports no tokens. With the proposal, the fleet counts them.
 
@@ -224,10 +226,15 @@ Without either, remote-side agents have MCP tools only.
   ends the agent with its turn's result.
 - **Model calls:** a row's `model_calls`, `model_wait_s` and `model_service_s` count the population
   fleet's calls, which remote-side agents do not make: they are 0. The session runner's stats (the
-  population's `runner` stats) count the sessions opened and closed, the turns, their errors and
-  timeouts, and the model calls and tool calls in the turns' messages. An application that keeps them
-  per agent reads them from the `Turn` its `on_done` gets. With the proposal, the fleet in Dragon's
-  processes measures them.
+  population's `runner` stats) count, per population:
+  - the sessions opened and closed, and those that did not close (`close_errors`);
+  - the turns that returned (`turns`), and those of them that failed (`turn_errors`);
+  - the agents whose session did not open or whose turn did not return, in time (`timeouts`) or
+    because the service raised (`service_errors`);
+  - the model calls and tool calls in the turns' messages.
+
+  An application that keeps them per agent reads them from the `Turn` its `on_done` gets. With the
+  proposal, the fleet in Dragon's processes measures them.
 - **Tasks:** `tasks_ok` and the other task counts come from the simulations' tasks, once they reach
   the population's AsyncFlow engine and name their agent.
 - **The application's side:** `definition.rows(pop)` and `definition.verify(rows, store)` run as
@@ -257,15 +264,15 @@ The run's checks (`autonmi.assemble`):
 
 ## The seams
 
-| Where | What it does now | Who wires it |
+| Where | What it does now | Wired in |
 |---|---|---|
 | `PopulationConfig.remote` | chooses; `None` is local-side | |
 | `autonmi.remote.RemoteAgents` | the settings | |
-| `autonmi.remote.AgentSessions`, `autonmi.remote.Turn` | the interface, a `Protocol`, and a turn's result | Aymen: RHAPSODY's agent sessions on Dragon's Agent Batch Generator, a RHAPSODY backend with `initialize()` and `shutdown()` that starts the pipelines and whose handle pickles into a population's process |
-| `autonmi.remote.start_service` | raises `NotImplementedError`; nothing calls it yet | Andrew: start the service through RHAPSODY's API, from the campaign, and stop it when the campaign closes |
+| `autonmi.remote.AgentSessions`, `autonmi.remote.Turn` | the interface, a `Protocol`, and a turn's result | RHAPSODY: its agent sessions on Dragon's Agent Batch Generator, a RHAPSODY backend with `initialize()` and `shutdown()` that starts the pipelines and whose handle pickles into a population's process |
+| `autonmi.remote.start_service` | raises `NotImplementedError`; nothing calls it yet | AUTONMI: start the service through RHAPSODY's API, from the campaign, and stop it when the campaign closes |
 | `autonmi.remote.runner`, called by `run_population` in the loop's place | returns a `SessionRunner`, which runs each agent as one turn of a session | |
-| the sessions' model client (proposal, 1) | none | Andrew: a Flowgentic fleet client with the interface Dragon's tool dispatcher calls. Aymen: RHAPSODY's backend installs it through Dragon's factory, in every Batch process |
-| the population's task tools over MCP (proposal, 2) | none | Andrew: Flowgentic's `ToolRuntime` as an MCP server; its URL among each session's MCP servers |
+| the sessions' model client (proposal, 1) | none | Flowgentic: a fleet client with the interface Dragon's tool dispatcher calls. RHAPSODY: its backend installs it through Dragon's factory, in every Batch process |
+| the population's task tools over MCP (proposal, 2) | none | Flowgentic: its `ToolRuntime` as an MCP server; AUTONMI: its URL among each session's MCP servers |
 | `AgentDefinition.services` | the MCP servers listen on 127.0.0.1 | the servers on an address the sessions' nodes reach |
 
 ## Open questions
