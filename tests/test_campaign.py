@@ -1,4 +1,5 @@
-"""A campaign's life: what construction refuses and configures, and what `close` stops after a failed start."""
+"""A campaign's life: what construction refuses and configures, what the tool services write, and what
+`close` stops after a failed start."""
 
 import asyncio
 import json
@@ -57,7 +58,7 @@ def _service(ready: bool):
     ("settings", "refused"),
     [({"runtime": "slurm"}, "unknown runtime"), ({"runtime": "dragon", "store_manager_gib": 3.0}, "2 GiB or less")],
 )
-def test_a_campaign_refuses_settings_it_cannot_run_and_writes_nothing(tmp_path, settings, refused):
+def test_a_campaign_refuses_settings_it_cannot_run_before_it_writes_campaign_json(tmp_path, settings, refused):
     with pytest.raises(ValueError, match=refused):
         Campaign(None, Toy(4), CampaignConfig(run_dir=str(tmp_path / "run"), **settings))
     assert not (tmp_path / "run" / "campaign.json").exists()
@@ -83,7 +84,7 @@ def test_stopped_tool_services_write_their_stats_into_the_run(tmp_path, monkeypa
 
 
 def test_a_tool_service_that_fails_as_it_starts_fails_start_services(tmp_path, monkeypatch, caplog):
-    """`close` then stops the MCP servers, with a warning for the tool service that never stopped."""
+    """`close` then stops the MCP servers, with a warning for the tool service that never reported done."""
     from autonmi import _toolservice
 
     monkeypatch.setattr(_toolservice, "service_main", _service(ready=False))

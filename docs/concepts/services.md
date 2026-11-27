@@ -46,7 +46,7 @@ An application with MCP tools starts its MCP servers in `definition.services(run
 the agents:
 
 - one tool service per population, at most `toolservices` (8): population `i` uses service
-  `i mod S`;
+  `i mod min(toolservices, populations)`;
 - each service has `max(mcp_clients, servers)` MCP clients (`mcp_clients` is 8), with
   `mcp_per_client` (16) calls in flight on each; its clients take the servers in turn, starting from a
   different server for each service;
@@ -57,8 +57,9 @@ the agents:
 `start_services()` waits for every tool service to report that it is ready, and `stop_services()`
 for every one to report that it is done, each for at most `CampaignConfig.service_timeout_s` (120 s):
 past it they raise `TimeoutError`, and a service that fails makes them raise `RuntimeError`. As it
-stops, each service writes its stats into `RUN/services/toolservice-<k>.json` and its calls' times
-into `toolservice-<k>-times.npy`.
+stops, each service writes its calls' times into `RUN/services/toolservice-<k>-times.npy` and
+reports its stats; once every one has reported, `stop_services()` writes them into
+`toolservice-<k>.json`.
 
 An application without MCP servers returns `([], [])`, and no tool service starts.
 

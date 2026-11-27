@@ -45,8 +45,8 @@ class CampaignConfig:
         run_dir: The run directory. It must not hold a run. Under Dragon across nodes, it must be on a
             filesystem every node shares.
         populations: How many populations the agents are split into.
-        population: How each population runs. The campaign sets `share`, `host` and `gpus` for each
-            population, and under Dragon `backend` and `otel`.
+        population: How each population runs. The campaign sets `share` and `host` for each
+            population, `gpus` when `simulation_gpus` is set, and under Dragon `backend` and `otel`.
         mcp_clients: MCP clients per tool service; a service has at least one per MCP server.
         mcp_per_client: Calls in flight on each MCP client.
         service_timeout_s: Seconds the tool services get to report that they are ready
@@ -59,7 +59,7 @@ class CampaignConfig:
             must then run on RHAPSODY's native backend.
         mcp_servers: How many MCP servers the application starts (`AgentDefinition.services`).
         toolservices: The most tool services: one per population, up to this many. Population `i`
-            uses service `i mod S`.
+            uses service `i mod min(toolservices, populations)`.
         telemetry: Flowgentic's OpenTelemetry export, configured in every process that runs agents.
             The default keeps a tenth of the agents' spans; `Telemetry.every_span()` keeps every
             span, for runs that compare spans with calls. None: the campaign configures none. Locally
@@ -145,9 +145,9 @@ class Campaign:
         app: The run's `MiniApp`, or None.
         definition: The application.
         config: The campaign's settings.
-        run_dir: `config.run_dir`.
-        runtime: Where the store, the tool services and the populations run, as `config.runtime`
-            says.
+        run_dir: `config.run_dir`, as a `Path`.
+        runtime: The runtime `config.runtime` names. Its `nodes` are the runtime's nodes by
+            hostname, the mini-app's first.
         store: The campaign's store in this process, a Flowgentic `KeyValueStore`: in memory, and
             under Dragon on RaDEX once `start_services` has started it.
         results: The populations' results, in order; empty until `run` returns.
@@ -226,7 +226,8 @@ class Campaign:
         the application's MCP servers (`definition.services(run_dir / "services", mcp_servers)`)
         and, when they have URLs, the tool services: one per population, up to `toolservices`. Wait
         for each tool service to report that it is ready. An application without MCP servers gets no
-        tool service. A failure part way leaves what has started running, for `close` to stop.
+        tool service. What `definition.services` raises, this raises. Once it has returned, a failure
+        leaves what has started running, for `close` to stop.
 
         Raises:
             RuntimeError: Under Dragon on several nodes, the populations have CPU workers and
@@ -264,6 +265,7 @@ class Campaign:
         # the services, wedged Dragon's TCP transport on those nodes once their populations ended
         reply_qs = [rt.queue(4096, host=head) for i in range(n)]
         control = _Control(rt.queue(256, host=head))
+        self._services = (req_qs, reply_qs, control, services)  # before any starts: close stops them all
         for k in range(services):
             turn = k % len(urls)
             svc_cfg = {
@@ -274,16 +276,16 @@ class Campaign:
                 "times_path": str(sdir / f"toolservice-{k}-times.npy"),
             }
             rt.start(service_main, (svc_cfg, req_qs[k], reply_qs, control.q), f"toolservice-{k}", host=head)
-        self._services = (req_qs, reply_qs, control, services)
         await control.expect("service-ready", services, self.config.service_timeout_s)
 
     async def stop_services(self) -> None:
         """Stop the tool services, then the application's MCP servers, even when the first fails.
 
-        Call it once `run` has returned or raised. Each tool service reports its stats as it stops:
-        they go into `run_dir/services/toolservice-<k>.json`, beside the call times the service
-        writes itself (`toolservice-<k>-times.npy`). A second call does nothing: what did not stop
-        is left to `close`.
+        Call it once `run` has returned or raised. Each tool service reports its stats as it stops,
+        and writes its calls' times into `run_dir/services/toolservice-<k>-times.npy`. Once every
+        one has reported, write each one's stats into `run_dir/services/toolservice-<k>.json`; on a
+        timeout or a failure, none is written. A second call does nothing: what did not stop is left
+        to `close`.
 
         Raises:
             TimeoutError: The tool services did not all report done within `service_timeout_s`.
@@ -376,9 +378,9 @@ class Campaign:
         wait for them to end for at most `cancel_grace_s`, write why into `app/failure.json` (and
         every thread's stack into `campaign-stacks.txt` on a timeout), fail the run's check
         `every_population_ran` with `app`, and raise. Locally a cancelled population still waits for
-        the simulations it has running, which a thread cannot stop, so `timeout_s` bounds the run
-        only up to the longest of them; under Dragon, RHAPSODY's native backend ends a cancelled
-        population's process.
+        the simulations it has running, which a thread cannot stop: one still running after
+        `cancel_grace_s` is listed as `abandoned` in `app/failure.json`, and runs on until they end.
+        Under Dragon, RHAPSODY's native backend ends a cancelled population's process.
 
         Returns:
             The populations' results, in order; also kept in `results`.
@@ -557,7 +559,8 @@ class Campaign:
 
         return await self._all_or_none(
             [
-                population(  # AsyncFlow types a decorated task as its decorator, so pyright misreads the call
+                # AsyncFlow types a decorated task as its decorator, so pyright misreads the call
+                population(
                     i,
                     parts[i],  # pyright: ignore[reportCallIssue]
                     self._service_of(i),
@@ -569,7 +572,7 @@ class Campaign:
         )
 
     def rows(self) -> list[dict]:
-        """Return every agent's row, population by population, from `run`; none before it returns."""
+        """Return every agent's row, population by population; none unless `run` returned."""
         return [row for r in self.results for row in r.rows]
 
     # --- checks ----------------------------------------------------------------------------------

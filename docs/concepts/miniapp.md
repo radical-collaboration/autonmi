@@ -19,10 +19,11 @@ await campaign.close()  # the store, the runtime's processes, the OpenTelemetry 
 
 - `Campaign(...)` refuses a run directory that already holds a run, and an unknown runtime, with
   `ValueError`. It writes `campaign.json` (the application, its knobs, the configuration), and gives
-  the `MiniApp` the run's parameters. Locally it configures Flowgentic's OpenTelemetry export in this
-  process, into `otel/`. A process configures OpenTelemetry once: a second campaign in the same
-  process, or a script that configured it first, leaves the export as it is, with a warning. Under
-  Dragon each population configures its own, in its own process.
+  the `MiniApp` the run's parameters. Locally, unless `telemetry=None`, it configures Flowgentic's
+  OpenTelemetry export in this process, into `otel/`. A process is configured once: when the script
+  or an earlier campaign configured it, the campaign warns and leaves it, and the run checks an
+  export only if the script wrote one into `otel/`. Under Dragon each population configures its own,
+  in its own process.
 - `start_services()` first refuses most settings that cannot run (nodes and GPUs, see
   [Placement](placement.md)), so nothing has started when it raises. Then it starts the
   [services](services.md), and raises `TimeoutError` if the tool services are not ready within
@@ -34,8 +35,8 @@ await campaign.close()  # the store, the runtime's processes, the OpenTelemetry 
   under Dragon. It returns the populations' results, in order. The populations run as one: when one
   fails, `run()` raises `RuntimeError`, and past `timeout_s` `TimeoutError` (see
   [Failures](failures.md)).
-- `stop_services()` stops the tool services, which write their stats into the run's `services/`, then
-  the application's MCP servers.
+- `stop_services()` stops the tool services, writes their stats into the run's `services/`, then
+  stops the application's MCP servers.
 - `check()` runs the application's `verify` and the campaign's own checks, writes `app/checks.json`,
   registers the run's components and checks with the `MiniApp`, and returns whether every check
   passed.
