@@ -39,15 +39,14 @@ _providers: list = []  # the meter and tracer providers configure() installed, f
 class Telemetry:
     """How a process's OpenTelemetry export is configured (`configure`).
 
-    The defaults keep the spans of a tenth of the agents' traces
-    (`ParentBased(TraceIdRatioBased(0.1))`), no exemplars, and export metrics every 10 s.
-
     Attributes:
-        span_ratio: The share of agents whose traces are kept: 1.0 every span; 0 no tracer
-            provider, so metrics only.
+        span_ratio: The share of agents whose traces are kept, as
+            `ParentBased(TraceIdRatioBased(span_ratio))`. 1.0: the SDK's default sampler, every
+            span unless `OTEL_TRACES_SAMPLER` says otherwise; 0: no tracer provider, metrics only.
         interval_s: Seconds between metric exports.
-        span_queue: The span processor's queue; the SDK's default, 2,048, drops a burst of spans.
-        exemplars: Whether to keep exemplars, one for every value recorded in a sampled span.
+        span_queue: Spans the span processor's queue holds; the SDK's default, 2,048, drops a
+            burst of them.
+        exemplars: Whether metrics keep exemplars of the values recorded in sampled spans.
     """
 
     span_ratio: float = 0.1
@@ -84,6 +83,8 @@ def configure(
     them; while an SDK meter provider is installed, from this function or the application, a later
     call changes nothing: it logs a warning and returns a function that does nothing. So a second
     campaign in the same process exports nothing of its own, even after the first one's shutdown.
+    Only the meter provider is checked: with a tracer provider set before, the spans go to that
+    one and `spans.jsonl` stays empty.
 
     Args:
         run_dir: The run directory; the files go into `run_dir/otel/`, truncated if they exist.
@@ -179,10 +180,12 @@ def _read(files: str | Path) -> Export:
 def verify_export(files: str | Path, *, sampled: bool = False) -> ComponentReport:
     """Verify Flowgentic's OpenTelemetry export, as the run's `MiniApp` component `flowgentic`.
 
-    The export is complete when Flowgentic's own check passes (`read_export(files).check()`: its
-    metrics are there, from every process that ran agents, no file was cut short, and each fleet's
-    `chat` spans match its calls, or with sampled spans none exceeds them) and it counted agents.
-    Run reports name this verifier by its import path, so its name and signature stay.
+    The export is complete when it counted agents and Flowgentic's own check passes
+    (`read_export(files).check()`): every directory with export files has a `metrics.jsonl` that
+    holds Flowgentic's metrics, no two processes wrote one series, no line was cut short, and each
+    fleet's `chat` spans match its calls (with sampled spans, none exceeds them). A process that
+    wrote no files is not noticed here. Run reports name this verifier by its import path, so its
+    name and signature stay.
 
     Args:
         files: The export's directory, `<run>/otel`, read with every directory under it.

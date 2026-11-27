@@ -59,11 +59,12 @@ def service_main(cfg: dict, req_q: Any, reply_qs: list, ctrl_q: Any) -> None:
 
     Args:
         cfg: `mcp_urls`, the MCP servers' URLs; optional: `index` (0), the service's number;
-            `clients` (8) and `per_client` (16), the MCP pool's clients and the calls in flight on
-            each; `call_timeout` (120 s) and `connect_timeout` (60 s); `times_path`, a `.npy` file
+            `clients` (8, and at least as many as servers) and `per_client` (16), the MCP pool's
+            clients and the calls in flight on each; `call_timeout` (120 s) and `connect_timeout`
+            (60 s); `times_path`, a `.npy` file
             for every call's times, one row each of received, called and answered (Unix seconds)
             and 1.0 or 0.0 for success.
-        req_q: The request queue.
+        req_q: The request queue, shared by the agent processes this service serves.
         reply_qs: The reply queues, one per agent process, by the process's index.
         ctrl_q: The control queue (see the module's docstring).
 

@@ -39,8 +39,7 @@ def fetch(url: str, key: str | None, timeout: float = 5.0) -> str:
         timeout: Seconds to wait for the answer.
 
     Raises:
-        OSError: The server did not answer, or answered with an error status (urllib's `URLError`
-            and `HTTPError` are `OSError`s).
+        OSError: The server did not answer, or answered with an error status.
     """
     req = urllib.request.Request(
         url.rstrip("/") + "/metrics", headers={"Authorization": f"Bearer {key}"} if key and key != "EMPTY" else {}
@@ -52,13 +51,14 @@ def fetch(url: str, key: str | None, timeout: float = 5.0) -> str:
 def parse(text: str) -> tuple[dict[str, float], dict[str, str]]:
     """Sum vLLM's metrics over their labels, and read the labels of `vllm:cache_config_info`.
 
-    Only `vllm:` lines count. A histogram's `_bucket` and `_created` lines are left out; its `_sum`
-    and `_count` stay. A value that is not a number is skipped.
+    Only `vllm:` lines count. Histograms' `_bucket` lines and every `_created` line are left out; a
+    histogram's `_sum` and `_count` stay. A value that is not a number is skipped.
 
     Returns:
         The values by name without the `vllm:` prefix, each summed over its label sets, in vLLM's
-        units: counters since the server started; `kv_cache_usage_perc` a fraction, 1 for a full
-        cache. And the labels of `vllm:cache_config_info` by name, as strings; empty without it.
+        units: counters since the server started; `kv_cache_usage_perc` a fraction per engine, 1
+        for a full cache, so a server of several engines sums theirs. And the labels of
+        `vllm:cache_config_info` by name, as strings; empty without it.
     """
     values: dict[str, float] = {}
     cache_info: dict[str, str] = {}
@@ -91,8 +91,12 @@ class VllmSampler(threading.Thread):
         interval: Seconds between samples.
 
     Attributes:
-        series: Per server URL, `"t"`, the samples' times (Unix seconds), and one list per gauge
-            and counter of `parse`, aligned with `"t"`; None where a sample lacked the metric.
+        series: Per server URL, `"t"`, the samples' times (Unix seconds), and a list aligned with
+            it for each of `num_requests_running`, `num_requests_waiting`, `kv_cache_usage_perc`,
+            `prompt_tokens_total`, `generation_tokens_total`, `prefix_cache_queries_total`,
+            `prefix_cache_hits_total`, `num_preemptions_total`, `request_success_total` and
+            `request_prefill_kv_computed_tokens_sum`, as `parse` gives them; None where a sample
+            lacked the metric.
         cache_info: Per server URL, its last `vllm:cache_config_info` labels.
         errors: Samples missed, a server's failed fetch or parse counting one.
     """
@@ -125,24 +129,29 @@ class VllmSampler(threading.Thread):
                 s[name].append(values.get(name))
 
     def run(self) -> None:
-        """Sample every `interval` seconds until `stop`; the thread's body, which `start()` runs."""
+        """Sample every `interval` seconds until `stop`."""
         while not self._halt.is_set():
             t = time.monotonic()
             self.sample()
             self._halt.wait(max(self.interval - (time.monotonic() - t), 0.0))
 
     def stop(self) -> None:
-        """Stop sampling, wait up to 30 s for the thread, then take a last sample, after the run."""
+        """Stop sampling, wait up to 30 s for the thread, then take a last sample, after the run.
+
+        Raises:
+            RuntimeError: The sampler was never started.
+        """
         self._halt.set()
         self.join(timeout=30)
         self.sample()
 
     def raw(self) -> dict:
-        """Return what was sampled, as `vllm.json` holds it.
+        """Return what was sampled, for `vllm.json`.
 
         Returns:
-            `{"interval_s": interval, "errors": errors, "cache_info": cache_info, "series": series}`,
-            the attributes of the same names.
+            `{"interval_s": interval, "errors": errors, "cache_info": cache_info, "series": series}`.
+            The example mini-app adds `endpoints_at_end`, the model job's servers once the run has
+            ended, which tells `verify_vllm` that the job moved.
         """
         return {
             "interval_s": self.interval,

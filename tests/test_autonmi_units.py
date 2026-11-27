@@ -6,10 +6,13 @@ from __future__ import annotations
 
 import asyncio
 import json
+import socket
 import subprocess
 import sys
 import threading
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from types import SimpleNamespace
 
 import pytest
@@ -104,6 +107,14 @@ def test_server_recovery_follows_a_requeued_model_job(tmp_path):
     assert _model_recovery(model, transports).outage_s == 1800.0
 
 
+@contextmanager
+def _refused_port() -> Iterator[int]:
+    """A port on 127.0.0.1 held bound and never listening: connections to it are refused."""
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        yield s.getsockname()[1]
+
+
 # --- the model servers' counters ------------------------------------------------------------------
 
 
@@ -137,11 +148,10 @@ def test_the_sampler_keeps_a_series_per_server_and_counts_a_missed_sample():
     from fake_vllm import FakeVllm
 
     from autonmi.conformance.toy import ToolStub
-    from autonmi.mcp import free_ports
     from autonmi.vllm import VllmSampler
 
-    gone = f"http://127.0.0.1:{free_ports(1)[0]}"  # nothing listens there
-    with FakeVllm(ToolStub()) as server:
+    with _refused_port() as port, FakeVllm(ToolStub()) as server:
+        gone = f"http://127.0.0.1:{port}"
         sampler = VllmSampler([server.url, gone], "EMPTY", interval=60)
         sampler.start()
         end = time.monotonic() + 10
@@ -216,22 +226,23 @@ def test_a_process_has_one_store_per_spec_until_it_forgets_it():
 
 @pytest.mark.parametrize("why", ["no mcp_urls", "no MCP server"])
 def test_a_tool_service_that_cannot_start_says_so_on_the_control_queue(why):
-    """`mcp_url` is no setting; and a service with no MCP server to connect to tells the agent
-    processes too."""
+    """Without `mcp_urls`, or with no MCP server to connect to; the second also tells the agent
+    processes that it stopped."""
     import queue
 
     from flowgentic.tools.mcp import McpUnavailable
 
     from autonmi._toolservice import pack, service_main
-    from autonmi.mcp import free_ports
 
-    if why == "no mcp_urls":
-        cfg, error = {"mcp_url": "http://127.0.0.1:1/mcp"}, KeyError
-    else:
-        cfg, error = {"mcp_urls": [f"http://127.0.0.1:{free_ports(1)[0]}/mcp"], "connect_timeout": 1}, McpUnavailable
     control, replies = queue.Queue(), queue.Queue()
-    with pytest.raises(error):
-        service_main(cfg, queue.Queue(), [replies], control)
+    with _refused_port() as port:
+        url = f"http://127.0.0.1:{port}/mcp"
+        if why == "no mcp_urls":
+            cfg, error = {"mcp_url": url}, KeyError
+        else:
+            cfg, error = {"mcp_urls": [url], "connect_timeout": 1}, McpUnavailable
+        with pytest.raises(error):
+            service_main(cfg, queue.Queue(), [replies], control)
     kind, text = control.get_nowait()
     assert kind == "service-failed" and "Traceback" in text and len(text) <= 4000
     assert control.empty()
@@ -247,10 +258,9 @@ _IGNORES_TERM = "import signal, time; signal.signal(signal.SIGTERM, signal.SIG_I
 def test_stop_servers_kills_a_server_that_ignores_terminate():
     from autonmi.mcp import free_ports, stop_servers, wait_port
 
-    ports = free_ports(3)
-    assert len(set(ports)) == 3
-    with pytest.raises(TimeoutError):
-        wait_port(ports[0], 0.3)
+    assert len(set(free_ports(3))) == 3
+    with _refused_port() as port, pytest.raises(TimeoutError):
+        wait_port(port, 0.3)
     proc = subprocess.Popen([sys.executable, "-c", _IGNORES_TERM], stdout=subprocess.PIPE)
     assert proc.stdout is not None
     proc.stdout.readline()  # its handler is set

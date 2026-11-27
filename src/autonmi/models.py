@@ -39,8 +39,8 @@ class ModelSettings:
         name: The served model's name.
         max_tokens: Tokens per reply.
         timeout_s: Seconds per call.
-        thinking_off: Chat-template arguments sent with every call; empty: none, so a reasoning
-            model thinks.
+        thinking_off: Chat-template arguments sent with every call; empty: none, so a model whose
+            template thinks by default, as Qwen3's does, thinks.
         outage_s: Seconds a call waits for its server to come back; 0: a failed call fails at once.
         poll_s: Seconds between checks of the servers, while waiting for them and during an outage.
     """
@@ -61,6 +61,9 @@ def read_endpoints(path: str | Path) -> list[str]:
 
     Returns:
         The URLs, stripped; empty while the file is missing or empty, or when `path` is empty.
+
+    Raises:
+        OSError: The file exists but cannot be read.
     """
     if not path:
         return []

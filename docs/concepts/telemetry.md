@@ -23,8 +23,8 @@ populations export nothing, and the run checks neither the export nor what reads
 
 OpenTelemetry's meter and tracer providers belong to the process, and are set once per process.
 Locally the campaign sets them when it is made (`autonmi.telemetry.configure`); under Dragon each
-population's process sets its own. A process whose providers are already set keeps them:
-`configure` warns and changes nothing. So a second local campaign in the same script writes no
+population's process sets its own. A process whose meter provider is already set keeps its
+providers: `configure` warns and changes nothing. So a second local campaign in the same script writes no
 export of its own, and its run checks neither the export nor what reads it. Run one campaign per
 process, as the example mini-app does, for each run to have its export.
 
