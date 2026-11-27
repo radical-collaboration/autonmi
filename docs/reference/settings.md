@@ -32,7 +32,7 @@ configure the job scripts, the tests and debugging.
 |---|---|---|
 | `workers` | 8 | simulation workers: a thread pool locally, the native backend's pool workers under Dragon |
 | `executor` | None | locally, `"module:function"` of `workers` that returns the simulations' executor, such as `"autonmi.pools:spawn_pool"`; None: a thread pool |
-| `reuse_event_loop` | False | one event loop per worker thread (needs an unmerged RHAPSODY change) |
+| `reuse_event_loop` | False | one event loop per worker thread; needs a RHAPSODY whose Concurrent backend takes it, else the population raises `TypeError` |
 | `gpus` | None | this population's GPUs; give the campaign's `simulation_gpus` instead |
 | `gpu_slots` | 1 | simulations at once on each GPU |
 | `max_live` | None | agents live at once, suspended ones included; None: all |
