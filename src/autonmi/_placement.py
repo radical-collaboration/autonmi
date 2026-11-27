@@ -144,7 +144,8 @@ def population_gpus(
         dragon: whether this runs under Dragon.
 
     Returns:
-        None when the simulations run on CPUs (`simulation_gpus` None).
+        None when `simulation_gpus` is None: each population keeps `PopulationConfig.gpus`, or runs
+        its simulations on CPUs.
 
     Raises:
         ValueError: both `simulation_gpus` and `gpus` are set, or `node_gpus` refuses a node's.

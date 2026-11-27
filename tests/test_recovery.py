@@ -418,10 +418,11 @@ def test_gpu_ids_are_positions_in_the_jobs_list(monkeypatch):
     from autonmi.pools import GpuPools, _gpu_env, _local_gpus, _split_gpus
 
     _no_gpu_variables(monkeypatch)
-    assert _gpu_env(3) == _cuda_and_hip("3") and _local_gpus() in ([], list(range(len(_local_gpus()))))
+    assert _gpu_env(3) == {"CUDA_VISIBLE_DEVICES": "3", "HIP_VISIBLE_DEVICES": "3"}
+    assert _local_gpus() in ([], list(range(len(_local_gpus()))))
     assert _gpu_env("") == {"CUDA_VISIBLE_DEVICES": "", "ROCR_VISIBLE_DEVICES": "", "HIP_VISIBLE_DEVICES": ""}
     monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "4,6")
-    assert _gpu_env(1) == _cuda_and_hip("6") and _local_gpus() == [0, 1]
+    assert _gpu_env(1) == {"CUDA_VISIBLE_DEVICES": "6", "HIP_VISIBLE_DEVICES": "6"} and _local_gpus() == [0, 1]
     with pytest.raises(ValueError, match="not one of this job's"):
         _gpu_env(2)
     pools = GpuPools([0, 1])
@@ -442,39 +443,40 @@ def test_gpus_are_cudas_when_it_names_one_else_rocrs(monkeypatch):
     with pytest.raises(ValueError, match="ROCR_VISIBLE_DEVICES="):
         _gpu_env(0)
     assert _local_gpus() == []
-    monkeypatch.setenv("ROCR_VISIBLE_DEVICES", "1,3,5")  # AMD: only ROCR's, so that HIP numbers from 0
-    assert _gpu_env(1) == {"ROCR_VISIBLE_DEVICES": "3"} and _local_gpus() == [0, 1, 2]
+    monkeypatch.setenv("ROCR_VISIBLE_DEVICES", "1,3,5")  # AMD: ROCR's, and HIP's numbers within it
+    assert _gpu_env(1) == {"ROCR_VISIBLE_DEVICES": "3", "HIP_VISIBLE_DEVICES": "0"} and _local_gpus() == [0, 1, 2]
     monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "")
-    assert _gpu_env(1) == {"ROCR_VISIBLE_DEVICES": "3"} and _local_gpus() == [0, 1, 2]
+    assert _gpu_env(1) == {"ROCR_VISIBLE_DEVICES": "3", "HIP_VISIBLE_DEVICES": "0"} and _local_gpus() == [0, 1, 2]
     monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "4,6")
-    assert _gpu_env(1) == _cuda_and_hip("6") and _local_gpus() == [0, 1]
+    assert _gpu_env(1) == {"CUDA_VISIBLE_DEVICES": "6", "HIP_VISIBLE_DEVICES": "1"} and _local_gpus() == [0, 1]
     with pytest.raises(ValueError, match="CUDA_VISIBLE_DEVICES=4,6"):
         _gpu_env(2)
-    monkeypatch.setenv("HIP_VISIBLE_DEVICES", "4,6")
-    assert _gpu_env(1) == _cuda_and_hip("6")
 
 
-def _cuda_and_hip(entry: str) -> dict:
-    return {"CUDA_VISIBLE_DEVICES": entry, "HIP_VISIBLE_DEVICES": entry}
-
-
-def test_a_gpu_pinned_through_cudas_variable_is_pinned_in_hips_too(monkeypatch):
-    """On AMD GPUs HIP reads HIP's variable before CUDA's, and PyTorch's device count can ignore
-    CUDA's when ROCr's is set, as Slurm sets it beside CUDA's. ROCr's keeps the job's GPUs: HIP's
-    entry is a position among them, as CUDA's is."""
+def test_hips_variable_is_the_gpus_position_among_those_rocrs_leaves(monkeypatch):
+    """On AMD GPUs HIP reads HIP's variable before CUDA's, as a position among the GPUs that ROCr's
+    leaves, and PyTorch's device count can ignore CUDA's when ROCr's is set. Slurm can set CUDA's and
+    ROCr's to the same list; a HIP's that the job set is replaced."""
     from autonmi.pools import _gpu_env
 
     _no_gpu_variables(monkeypatch)
+    monkeypatch.setenv("HIP_VISIBLE_DEVICES", "4,6")
     for name in ("CUDA_VISIBLE_DEVICES", "ROCR_VISIBLE_DEVICES"):
-        monkeypatch.setenv(name, "0,1,2,3")
-    assert _gpu_env(2) == _cuda_and_hip("2")
+        monkeypatch.setenv(name, "4,6")
+    assert _gpu_env(1) == {"CUDA_VISIBLE_DEVICES": "6", "HIP_VISIBLE_DEVICES": "1"}
+    monkeypatch.delenv("CUDA_VISIBLE_DEVICES")
+    assert _gpu_env(1) == {"ROCR_VISIBLE_DEVICES": "6", "HIP_VISIBLE_DEVICES": "0"}
+    monkeypatch.delenv("ROCR_VISIBLE_DEVICES")
+    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "4,6")
+    assert _gpu_env(1) == {"CUDA_VISIBLE_DEVICES": "6", "HIP_VISIBLE_DEVICES": "6"}
 
 
 @pytest.mark.parametrize("guard", [True, False])
 def test_a_script_on_spawned_pools_needs_the_main_guard(tmp_path, guard):
     """The GPU guide's example, as it is and without its guard. Each spawned worker imports the
-    script's main module: without the guard it runs the campaign again instead of its tasks, and dies,
-    so every simulation is lost, and every agent fails."""
+    script's main module: without the guard it runs the campaign again before it takes a task. The
+    example's run directory already holds the run, so that campaign refuses it and the worker dies:
+    every simulation is lost, and every agent fails."""
     import json
 
     from autonmi.pools import _GPU_VARIABLES, lost

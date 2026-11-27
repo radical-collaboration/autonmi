@@ -26,9 +26,11 @@ finds none. On AMD GPUs the same settings work: [GPU ids](../concepts/placement.
 says which variables each worker gets.
 
 The script needs the `if __name__ == "__main__":` guard. Each spawned worker imports the script's
-main module: without the guard it runs the campaign again instead of its tasks, and dies. Every
-simulation is then lost, every agent fails ("its worker died in each of its 3 runs"), and the checks
-fail. A population on `executor="autonmi.pools:spawn_pool"` needs it too.
+main module: without the guard it runs the campaign again before it takes a task. Here the campaign
+refuses its run directory, which already holds the run, and the worker dies. Every simulation is then
+lost, every agent fails ("its worker died in each of its 3 runs"), and the checks fail. With a new run
+directory each time, each worker would run a second campaign of its own. A population on
+`executor="autonmi.pools:spawn_pool"` needs the guard too.
 
 ## Under Dragon
 

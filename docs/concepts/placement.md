@@ -71,19 +71,19 @@ populations, each gets every P-th GPU; with fewer, each gets one GPU that others
   `CUDA_VISIBLE_DEVICES` when it names a GPU, else `ROCR_VISIBLE_DEVICES` when it is set. With
   `CUDA_VISIBLE_DEVICES=4,6`, GPU 1 is device 6. With neither set, an id is the device's own number.
 
-What each variable holds in a local pool's worker:
+What each variable holds in a local pool's worker, for GPU 1 of a job:
 
-| Variable | A GPU's worker, CUDA's listing the GPUs, or neither | A GPU's worker, ROCr's listing them | A worker of CPU simulations |
-|---|---|---|---|
-| `CUDA_VISIBLE_DEVICES` | the GPU's entry | as the job set it | empty |
-| `HIP_VISIBLE_DEVICES` | the GPU's entry | as the job set it | empty |
-| `ROCR_VISIBLE_DEVICES` | as the job set it | the GPU's entry | empty |
+| Variable | The job sets CUDA's and ROCr's to `4,6` | CUDA's alone, `4,6` | ROCr's alone, `4,6` | A worker of CPU simulations |
+|---|---|---|---|---|
+| `CUDA_VISIBLE_DEVICES` | `6` | `6` | as the job set it | empty |
+| `ROCR_VISIBLE_DEVICES` | `4,6`, as the job set it | as the job set it | `6` | empty |
+| `HIP_VISIBLE_DEVICES` | `1` | `6` | `0` | empty |
 
 CUDA's comes first because Slurm can set both CUDA's and ROCr's, to the same list. On AMD GPUs ROCr's
-applies first, and HIP's and CUDA's are positions in what it leaves. HIP reads its own variable
-before CUDA's, and PyTorch's device count can ignore CUDA's when ROCr's is set, so a worker pinned
-through CUDA's gets HIP's too. Under Dragon, a worker of CPU simulations gets the three variables
-emptied as well. Other variables that Slurm may set, such as `GPU_DEVICE_ORDINAL` and
+applies first, and HIP's and CUDA's are positions among the GPUs it leaves. HIP reads its own
+variable before CUDA's, and PyTorch's device count can ignore CUDA's when ROCr's is set, so every
+GPU's worker gets HIP's: its position among the GPUs ROCr's leaves. NVIDIA's CUDA ignores HIP's and
+ROCr's. Under Dragon, a worker of CPU simulations gets the three variables emptied as well. Other variables that Slurm may set, such as `GPU_DEVICE_ORDINAL` and
 `ZE_AFFINITY_MASK`, are left as they are.
 
 ### Rules

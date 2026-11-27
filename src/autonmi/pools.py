@@ -8,7 +8,9 @@ A worker that dies (killed for memory, a crash in native code) fails simulations
   or queued. The pool replaces itself at its next task.
 - A plain `concurrent.futures.ProcessPoolExecutor`: every task in it, and every later one.
 - The default thread pool: the simulation runs in the agents' process, which dies with it.
-- Under Dragon, RHAPSODY's native backend: the dead worker's task only. It replaces the worker.
+- Under Dragon, RHAPSODY's native backend: the dead worker's task only. It replaces a CPU worker,
+  and a GPU worker when tasks wait for its GPU. A worker that dies while it starts is not replaced:
+  when it was the last for its node or GPU, the tasks waiting for one fail too.
 
 `lost` tells these failures from a simulation's own errors. A script whose simulations run on
 `SpawnPool` or `GpuPools` needs the `if __name__ == "__main__":` guard (`SpawnPool` says why).
@@ -146,9 +148,10 @@ def _gpu_env(gpu: int | str) -> dict:
         entry = listed[gpu]
     else:
         raise ValueError(f"GPU {gpu} is not one of this job's: {name}={','.join(listed)}")
-    if name == "CUDA_VISIBLE_DEVICES":
-        return {name: entry, "HIP_VISIBLE_DEVICES": entry}
-    return {name: entry}
+    if name == "ROCR_VISIBLE_DEVICES":
+        return {name: entry, "HIP_VISIBLE_DEVICES": "0"}
+    # HIP's is a position among the GPUs that ROCr's leaves: the job's list when it is set, else all.
+    return {name: entry, "HIP_VISIBLE_DEVICES": str(gpu) if _visible("ROCR_VISIBLE_DEVICES") else entry}
 
 
 def _local_gpus() -> list[int]:
@@ -233,7 +236,9 @@ class SpawnPool(ProcessPoolExecutor):
 
     Each worker imports the script's main module. A script whose simulations run here needs the
     `if __name__ == "__main__":` guard around its campaign: without it each worker runs the campaign
-    again instead of its tasks, and dies, so every simulation fails as lost, and its agent with it.
+    again before it takes a task. A campaign whose run directory already holds the run refuses it,
+    the worker dies, and every simulation fails as lost, its agent with it; with a new run directory
+    each worker runs a second campaign of its own.
 
     Args:
         workers: how many processes, at least 1.
@@ -306,12 +311,11 @@ class GpuPools(ProcessPoolExecutor):
     GPU ids are the job's numbering on this machine: positions, from 0, in the list of the variable
     that lists the job's GPUs, which is `CUDA_VISIBLE_DEVICES` when it names a GPU, else
     `ROCR_VISIBLE_DEVICES` when it is set. With neither set, an id is the device's own number. A
-    GPU's workers get its entry of that list:
-
-    - in `CUDA_VISIBLE_DEVICES` and `HIP_VISIBLE_DEVICES`, when CUDA's lists the GPUs or neither is
-      set. On AMD GPUs HIP reads its own variable before CUDA's, and PyTorch's device count can
-      ignore CUDA's when `ROCR_VISIBLE_DEVICES` is set;
-    - in `ROCR_VISIBLE_DEVICES` alone, when it lists the GPUs. HIP then numbers from 0 within it.
+    GPU's workers get its entry of that list in that variable, and `HIP_VISIBLE_DEVICES` set to the
+    GPU's position among the GPUs that `ROCR_VISIBLE_DEVICES` leaves visible: on AMD GPUs HIP reads
+    its own variable before CUDA's, as a position in ROCr's list, and PyTorch's device count can
+    ignore CUDA's when ROCr's is set. With `CUDA_VISIBLE_DEVICES=ROCR_VISIBLE_DEVICES=4,6`, as Slurm
+    can set them, GPU 1 gets CUDA's `6` and HIP's `1`; with ROCr's alone, ROCr's `6` and HIP's `0`.
 
     Args:
         gpus: the GPU ids, at least one.
