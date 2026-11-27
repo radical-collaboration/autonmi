@@ -91,6 +91,12 @@ markdown_extensions:
 
 plugins:
   - search
+  # With AUTONMI_DOCS_OFFLINE=true, the release's zipped site opens from the file system, without a server
+  # or the internet: links to .html files, and the fonts and scripts kept in the site
+  - offline:
+      enabled: !ENV [AUTONMI_DOCS_OFFLINE, false]
+  - privacy:
+      enabled: !ENV [AUTONMI_DOCS_OFFLINE, false]
   - gen-files:
       scripts:
         - docs/generate_api_reference.py

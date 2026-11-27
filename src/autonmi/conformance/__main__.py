@@ -1,8 +1,10 @@
-"""The conformance kit from a shell; see `autonmi.conformance`.
+"""Check an application's agent definition against AUTONMI's agent contract.
 
     python -m autonmi.conformance my_app.autonmi:conformance_definition --agents 24 --stable result
 
-Exit status 0 when every check holds.
+The kit prints a line per check, failures first, and exits with status 0 when every check holds. A
+failure names the clause of the contract it breaks, by its number on the Agent definitions page of
+AUTONMI's documentation (such as C13), and who fixes it: the application, the framework, or either.
 """
 
 from __future__ import annotations
@@ -16,7 +18,17 @@ from autonmi.conformance import RUNS, conform
 
 
 def main(argv=None) -> int:
-    p = argparse.ArgumentParser(prog="python -m autonmi.conformance", description=__doc__.split("\n\n")[0])
+    """Run the kit on the definition the command line names, and print its report.
+
+    Args:
+        argv: The command line's arguments, without the program's name; `sys.argv[1:]` when None.
+
+    Returns:
+        The exit status: 0 when every check holds, 1 otherwise.
+    """
+    p = argparse.ArgumentParser(
+        prog="python -m autonmi.conformance", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
     p.add_argument("definition", help="module:factory, a function of (agents, run_dir) that returns the definition")
     p.add_argument("--agents", type=int, default=24)
     p.add_argument("--runs", default=",".join(RUNS), help=f"which runs, of {', '.join(RUNS)}")

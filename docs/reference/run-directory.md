@@ -41,19 +41,30 @@ merges them.
 | `launcher-stacks.txt` | the example mini-app, with `AUTONMI_STACKS` set |
 | `populations/p000/stacks.txt` | a population under Dragon, with `AUTONMI_STACKS` set |
 
+## The report's verifiers
+
+The run's manifest and report name the verifiers it ran by import path, such as
+`autonmi.assemble:verify_rows`, and `python -m wfMiniAPI.verify RUN/launcher` imports them from the
+manifest to verify the run again offline, on its own files. AUTONMI keeps their names and signatures,
+and keeps them reading the files earlier runs wrote, so that a run recorded with an earlier release
+still verifies.
+
 ## `summary.json`
+
+`autonmi.assemble` writes it from the report and the run's files, and checks nothing again.
+`python -m autonmi.assemble RUN` writes it again.
 
 | Key | What it holds |
 |---|---|
 | `application`, `populations`, `nodes` | what ran, and where |
 | `agents`, `agents_by_end` | the agents, and how they ended: finished, done without a result, failed, cancelled, interrupted |
-| `simulations`, `model_calls` | totals |
+| `simulations`, `model_calls` | the tasks the populations' engines completed, from their checkpoints (for a population without RHAPSODY's telemetry, its rows' `tasks_ok`); the model calls in the rows |
 | `simulations_span_s`, `simulations_per_s`, `model_calls_per_s` | over the span from the first event in the populations' RHAPSODY checkpoints to the last completed task |
 | `agent_seconds_by_state`, `agent_states_over_time` | from Flowgentic's export: agents working, waiting and making model requests |
 | `flowgentic_export`, `model_servers` | the counts the export's and the servers' verifiers found |
-| `per_population` | each population's node, the nodes its workers could use, its tasks, and its simulations as the engine and the application counted them |
-| `checks` | every check, with `ok` and its detail |
-| `exit_hint`, `ok` | 0 and true when the telemetry is complete and every check passes |
+| `per_population` | each population's node, the nodes its workers could use, whether its telemetry is complete, its tasks, and its simulations as the engine and the application counted them; for a population without RHAPSODY's telemetry, `rhapsody_telemetry: false` and the task counts its rows recorded |
+| `checks` | every check, with `ok` and its detail; the first is `telemetry_complete`, with the report's reasons |
+| `exit_hint`, `ok` | the report's exit hint (0 when the telemetry is complete and every check passes, 3 when the telemetry is incomplete or the run has not exactly one report, 4 when a check failed), and whether it is 0 |
 
 ## A row
 

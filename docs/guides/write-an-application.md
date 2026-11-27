@@ -17,20 +17,23 @@ lets the model call an MCP tool, a task tool and an inline tool:
 ```
 <!-- fmt: on -->
 
-What to copy from it:
+What to copy from it, with the clauses of [the contract](../concepts/agents.md#the-contract) it keeps:
 
 - **Everything at a module's top level:** the definition's class, its factory, the task function, its
   argument schema and the stub. Under Dragon each population's process receives the definition
-  pickled, and imports these by name.
-- **`agents()`** yields the same `AgentSpec`s, with unique string ids, in the same order, every time.
+  pickled, and imports these by name (C3).
+- **`agents()`** yields the same `AgentSpec`s, with unique string ids, in the same order, every time
+  (C4).
 - **`build(pop)`** only sets up: it declares the task tool (`flowgentic.tools.task_tool`, with
   `suspend` saying which calls suspend their agent) and returns the agent. Per-population state, here
-  the results and the completed tasks, lives in `pop.state`.
+  the results and the completed tasks, lives in `pop.state` (C5).
+- **The scripted agent's state** is a plain dict, and only what `step` returns changes it (C8).
 - **The stub** is a Flowgentic transport whose reply depends only on the agent
-  (`flowgentic.host.current_agent()`) and its messages.
+  (`flowgentic.host.current_agent()`) and its messages (C6).
 - **`rows(pop)`** gives one row per id in `pop.agent_ids`, finished or not, with `agent_id`,
-  `finished`, and here `simulations`, counted from the task records as each task ends.
-- **`verify`** returns checks; it does not raise.
+  `finished`, and here `simulations`, counted from the task records as each task ends, so that an
+  agent that fails has its count too; no field AUTONMI adds (C13 to C16).
+- **`verify`** returns checks; it does not raise (C17).
 
 A tool-calling application returns a `ToolAgent` from `build` instead, as `ToolToy` does:
 
@@ -78,8 +81,8 @@ skip  dragon               the run under Dragon
       skipped: no Dragon here
 ok    two vs one           each agent's end and result are the same as in one
 ok    suspended vs one     each agent's end and result are the same as in one
-skip  contract             an agent can resume in another process
-      not checked: a should until populations are recovered elsewhere
+skip  contract             an agent can resume in another process                                                [C12]
+      not checked: not required until a population's agents can resume elsewhere
 ```
 
 Each step runs in a process of its own that imports the factory by its name, as Dragon's processes do:
@@ -100,10 +103,25 @@ the run's `MiniApp` report complete, and workflow-mini-apps' offline verifier ag
 application's checks and AUTONMI's; a completed task runs again with the same arguments; nothing of an
 ended agent left in the store; and each agent's end and result the same in every run.
 
-A failure says what was found, which clause of the contract it checks, and who fixes it: the
-application, the framework, or either. A step that outlasts its time is stopped with every process it
-started: `--timeout` (600 s) for the static checks, and 120 s more for each run.
-`python -m autonmi.conformance --help` lists the options, such as `--agents` (24) and `--runs`.
+A failure says what was found, the clause of [the contract](../concepts/agents.md#the-contract) it
+checks, by its number and its text, and who fixes it: the application, the framework, or either. A
+definition whose `rows` leaves an agent out, the test suite's `broken_toys:missing_row`, fails first
+with (`python -m autonmi.conformance broken_toys:missing_row --agents 8 --runs one`, with `tests/` on
+`PYTHONPATH`):
+
+```text
+AUTONMI conformance: broken_toys:missing_row, 8 agents: FAIL (4 of 28 checks)
+FAIL  one                  one row per agent, in its population's file                                           [C13, application]
+      p000 has 7 rows for 8 agents; missing: a7
+      C13: `rows(pop)` returns one row per id in `pop.agent_ids`, whatever the agent's end.
+...
+```
+
+The other three failures follow from it, so they say `either`.
+
+A step that outlasts its time is stopped with every process it started: `--timeout` (600 s) for the
+static checks, and 120 s more for each run. `python -m autonmi.conformance --help` lists the options,
+such as `--agents` (24) and `--runs`.
 
 The kit does not check real models, scale, resuming in another process, a worker that dies, or several
 nodes; nor the rows of agents that fail or are cancelled, since under the stub every agent ends done.

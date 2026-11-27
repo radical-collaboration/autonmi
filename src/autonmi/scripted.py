@@ -1,52 +1,16 @@
 """Scripted agents: the application's code chooses each step, and a model is one of its services.
 
-A scripted agent is a step function over a state that can be saved:
+A scripted agent (`ScriptedAgent`) is a step function over a state that pickles:
 
     state = agent.start(agent_id, input)
     state, action = agent.step(state, event)              # event: the result of the previous action
     state, action = await agent.step(state, event, ask)   # or a coroutine, which may call the model
 
-Its actions: `Model` (a call through the fleet; the event is the reply's text), `Simulate` (a task
-on the population's engine; the agent suspends while it runs, and the event is the task's value),
-`SimulateAll` (several tasks at once, a fan-out with a barrier: the agent waits for all of them,
-and the event is their values, in order), `Lookup` (a tool call, inline; the event is its result),
-`Remember` (the agent's memory, in the store), `Report` (its result, to the campaign) and `Done`.
-
-A simulation whose worker died (killed for memory, a crash in native code: `autonmi.pools.lost`) is
-run again, with the same call and arguments, up to `retries` times (`PopulationConfig.retries`), and
-the agent waits for that run instead; the simulation's own errors are not. Every simulation must be
-safe to run again for the same call. `max_retries` (`PopulationConfig.max_retries`) caps the runs
-again of the whole population: past it, a lost simulation fails its agent at once.
-
-With `variants` (one copy of the simulation's tool per GPU of the population's node, under Dragon),
-each new run goes to the copy with the fewest of this runner's tasks in flight.
-
-A simulation that fails, or is cancelled, fails its agent (`SimulationFailed`): by default
-(`task_errors="raise"`), an application's code reads only values, as `asyncio.gather` would give
-them. An agent that wants to retry or skip a candidate asks for failures as values
-(`task_errors="value"`): the event is then a `TaskFailed` in place of the value, in its slot of a
-fan-out, and the step decides.
-
-A step that is a coroutine gets `ask(messages, **kwargs) -> str`, the fleet bound to its agent, and
-can call the model in the middle of its own code, as `Model` does between steps: an application
-whose decision logic already awaits its model (fusion's Generator) runs unchanged. Only
-simulations need to be actions: they are where an agent suspends.
-
-`_ScriptRunner` is a Flowgentic runner for the agent host, beside Flowgentic's `LoopRunner` for
-tool-calling agents. Because the state is data, a suspended agent holds no memory: its state goes to
-the store with the tasks it waits on, and comes back when they end. A repeat of a task is safe: the
-tool runtime keys it by agent, call and step, and the runner refuses a `call_id` an agent already used.
-
-What a scripted application promises, beside the agent definition's (`autonmi.agent`):
-- The state is plain data that pickles, and changes only through what `step` returns: when the agent
-  suspends, the step gets back the store's copy, not the object it returned.
-- `step` gives the same action for the same state and event (and the same model replies), so that an
-  agent's result does not depend on whether it suspended or on its population.
-- A `call_id` is used once per agent, and the simulation is safe to run again for the same call.
-- A step never catches `asyncio.CancelledError`: a cancelled run ends its agents as cancelled.
-- It should keep in the state, or in the store, everything the agent needs to go on, not in the
-  population's memory (closures, `pop.state`): an agent can then resume in another process, once
-  populations are recovered elsewhere. Not required yet.
+Each step returns an action: `Model`, `Simulate`, `SimulateAll`, `Lookup`, `Remember`, `Report` or
+`Done`. The next step gets the action's result as its event. Only simulations need to be actions:
+they are where an agent suspends. A suspended agent holds no memory: its state goes to the store
+with the tasks it waits on, and comes back when they end. A population runs scripted agents with
+AUTONMI's own runner, beside Flowgentic's `LoopRunner` for tool-calling agents.
 """
 
 from __future__ import annotations
@@ -54,11 +18,18 @@ from __future__ import annotations
 import inspect
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any, Literal
 
 from flowgentic.host import AgentState, Finished, Suspended, activity, wait
 
 from autonmi.pools import lost
+
+if TYPE_CHECKING:
+    import asyncio
+
+    from flowgentic.fleet import Fleet
+    from flowgentic.host import Agent, Step
+    from flowgentic.tools import ToolRuntime
 
 __all__ = [
     "Action",
@@ -75,19 +46,48 @@ __all__ = [
     "TaskFailed",
 ]
 
-Ask = Callable[..., Awaitable[str]]  # ask(messages, **kwargs) -> the reply's text
+Ask = Callable[..., Awaitable[str]]
+"""`ask(messages, **kwargs) -> str`: a model call through the fleet, bound to the agent.
+
+A step that is a coroutine function gets it as its third argument. A call takes the arguments of
+`Model`, counts as `Model` does, and returns the reply's text.
+"""
 
 
 @dataclass(frozen=True)
 class Model:
+    """Call the model through the population's fleet; the next event is the reply's text.
+
+    The call counts toward the agent's `ScriptedAgent.model_calls_limit`.
+
+    Attributes:
+        messages: The conversation, as OpenAI Chat Completions messages.
+        kwargs: Keyword arguments of the fleet's `ainvoke` for this call: the request's own, such as
+            `max_tokens`, or the fleet's `reserve` and `meta`.
+    """
+
     messages: list
     kwargs: dict = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
 class Simulate:
-    """One task. `call_id` names it within the agent, which must not use it again (the runner raises
-    if it does: the tool runtime would return the earlier task); by default `sim<n>`."""
+    """Run one task of the agent's `simulate` tool; the next event is the task's value.
+
+    The task runs on the population's engine. The agent suspends while it runs when the tool's
+    `suspend` says so and the task has not ended at once; otherwise the agent waits in place. The
+    value goes through the tool's `output`, if it has one. A task whose worker died runs again, with
+    the same call and arguments (`PopulationConfig.retries`), and the event is the last run's. A task
+    that fails or is cancelled fails the agent with `SimulationFailed`, or with
+    `task_errors="value"` the event is a `TaskFailed`.
+
+    Attributes:
+        args: The tool's arguments.
+        call_id: The task's name within its agent, which the agent must not use again. None:
+            `sim<n>`, where n counts the agent's earlier simulations. The runner refuses one used
+            since the agent's last model call, which fails the agent (`ValueError`): the tool runtime
+            would give back the earlier task's value.
+    """
 
     args: dict
     call_id: str | None = None
@@ -95,42 +95,92 @@ class Simulate:
 
 @dataclass(frozen=True)
 class SimulateAll:
-    """Tasks submitted at once; the agent waits for all of them (suspended, if the tool suspends)."""
+    """Run several tasks of the `simulate` tool at once; the next event is their values, in order.
+
+    A fan-out with a barrier: every call id is checked before any task is submitted, and the agent
+    waits for all of them, suspended when the tool's `suspend` says so for any call and they have not
+    all ended at once. Each task runs again and fails as one of `Simulate`'s does; with
+    `task_errors="value"` a task that gives no value has a `TaskFailed` in its slot.
+
+    Attributes:
+        calls: The tasks, whose call ids must differ.
+    """
 
     calls: tuple[Simulate, ...]
 
 
 @dataclass(frozen=True)
 class Lookup:
+    """Await the agent's `lookup(agent_id, what)`, in place; the next event is its result.
+
+    Without a `ScriptedAgent.lookup` the agent fails (`TypeError`).
+
+    Attributes:
+        what: What to look up, as the application's `lookup` takes it.
+    """
+
     what: Any
 
 
 @dataclass(frozen=True)
 class Remember:
+    """Give `value` to the agent's `remember(agent_id, value)`; the next event is None.
+
+    Without a `ScriptedAgent.remember` it does nothing.
+
+    Attributes:
+        value: What the agent remembers, as the application's `remember` takes it.
+    """
+
     value: Any
 
 
 @dataclass(frozen=True)
 class Report:
+    """Give `result` to the agent's `report(agent_id, result)`; the next event is None.
+
+    Without a `ScriptedAgent.report` it does nothing.
+
+    Attributes:
+        result: The agent's result, as the application's `report` takes it.
+    """
+
     result: Any
 
 
 @dataclass(frozen=True)
 class Done:
+    """End the agent as done.
+
+    Attributes:
+        output: The agent's output, which `ScriptedAgent.on_done` gets.
+    """
+
     output: Any = None
 
 
 Action = Model | Simulate | SimulateAll | Lookup | Remember | Report | Done
+"""Any of the actions a step returns."""
 
 
 class SimulationFailed(RuntimeError):
-    """A simulation's task ended in an error; its `__cause__` is the task's own."""
+    """A simulation's task failed or was cancelled, and so failed its agent (`task_errors="raise"`).
+
+    Its message says why; its `__cause__` is the task's own error, when the task has one.
+    """
 
 
 @dataclass(frozen=True)
 class TaskFailed:
-    """A simulation that returned no value, as an agent with `task_errors="value"` reads it: its call,
-    and why (the task's error, or that it was cancelled)."""
+    """A simulation that gave no value, as a step reads it with `task_errors="value"`.
+
+    Attributes:
+        call_id: The call's id.
+        error: Why: the task's error, as `"<type>: <message>"` and at most 2,000 characters, or that
+            it was cancelled. For a task whose worker died, it can also say how many runs the call
+            had, and that `max_retries` stopped another.
+        cancelled: Whether the task was cancelled, or ended as Flowgentic's `TaskCancelled`.
+    """
 
     call_id: str
     error: str
@@ -142,19 +192,58 @@ _TASK_ERRORS = ("raise", "value")
 
 @dataclass
 class ScriptedAgent:
-    """What a scripted application gives a population (see the module's docstring)."""
+    """A scripted agent, as an application's `build(pop)` gives it to its population.
 
-    start: Callable[[str, Any], dict]  # (agent id, its input) -> its first state
-    # (state, event) -> (state, action), or a coroutine function (state, event, ask) -> (state, action)
+    The population calls `start` once per agent, then `step` with each event until a step returns
+    `Done`. Every callback runs in the population's process, on its event loop.
+
+    What the application promises, beside the agent definition's (`autonmi.agent`):
+
+    - The state is plain data that pickles, and changes only through what `step` returns: when the
+      agent suspends, the next step gets the store's copy, not the object the step returned.
+    - `step` gives the same action for the same state and event (and the same model replies), so
+      that an agent's result does not depend on whether it suspended or on its population.
+    - A `call_id` is used once per agent, and a simulation is safe to run again for the same call.
+    - A step never catches `asyncio.CancelledError`: a cancelled run ends its agents as cancelled.
+    - It should keep everything the agent needs to go on in the state or the store, not in the
+      population's memory (closures, `pop.state`). Not required yet: it will be, once an agent can
+      resume in another process.
+
+    Attributes:
+        start: `(agent_id, input) -> state`: the agent's first state, from its spec's input.
+        step: `(state, event) -> (state, action)`, or a coroutine function
+            `(state, event, ask) -> (state, action)` that may call the model with `ask` (`Ask`) in
+            the middle of its own code. An object whose `__call__` is a coroutine function counts as
+            one. The first step's event is None. A plain function that returns an awaitable fails
+            its agent (`TypeError`).
+        simulate: The Flowgentic `task_tool` that `Simulate` and `SimulateAll` run on the
+            population's engine.
+        lookup: `async (agent_id, what) -> result`, awaited for each `Lookup`.
+        remember: `(agent_id, value)`, called for each `Remember`.
+        report: `(agent_id, result)`, called for each `Report`.
+        model_calls_limit: Model calls per agent, at most, over its whole run, by `Model` and `ask`
+            together; one more fails the agent (`RuntimeError`).
+        task_errors: What a simulation that fails, or is cancelled, gives its agent. `"raise"`: the
+            agent fails (`SimulationFailed`). `"value"`: the step gets a `TaskFailed` in the task's
+            place, and decides. Anything else is refused (`ValueError`) when the population starts.
+        order: The tool runtime's order policy (Flowgentic's `TaskOrder`), which decides when the
+            population's tasks are submitted. None: at once.
+        on_task: A listener on the record of each of the population's tasks (Flowgentic's
+            `TaskRecord`), as each ends.
+        on_done: `(result, output)`: called as each agent ends, with Flowgentic's `AgentResult`
+            and `Done`'s output (None for an agent not done).
+        on_call: `(record, reply)`: called after each model call that completes, with Flowgentic's
+            `CallRecord` and `Reply`.
+    """
+
+    start: Callable[[str, Any], dict]
     step: Callable[..., Any]
-    simulate: Any  # a Flowgentic task_tool, run on the population's engine
+    simulate: Any
     lookup: Callable[[str, Any], Awaitable[Any]] | None = None
     remember: Callable[[str, Any], None] | None = None
     report: Callable[[str, Any], None] | None = None
     model_calls_limit: int = 100
-    # a simulation that fails: "raise" fails the agent (SimulationFailed); "value" gives the step a
-    # TaskFailed in the task's place
-    task_errors: str = "raise"
+    task_errors: Literal["raise", "value"] = "raise"
     order: Any = None
     on_task: Callable | None = None
     on_done: Callable | None = None
@@ -162,14 +251,21 @@ class ScriptedAgent:
 
 
 class _ScriptRunner:
-    """Runs scripted agents in Flowgentic's agent host (its `Runner` protocol)."""
+    """Run scripted agents in Flowgentic's agent host (its `Runner` protocol).
+
+    A suspended agent's state goes to the store, under `key(agent_id)`, with the tasks it waits on. A
+    repeat of a task is safe: the tool runtime keys it by agent, call and scope (the agent's model
+    calls so far), and the runner refuses a call id the agent used since its last model call. With
+    `variants` (a copy of the simulation's tool per GPU of the population's node, under Dragon),
+    each new run goes to the copy with the fewest of this runner's tasks in flight.
+    """
 
     def __init__(
         self,
-        fleet,
+        fleet: Fleet,
         agent: ScriptedAgent,
-        runtime,
-        store,
+        runtime: ToolRuntime,
+        store: Any,
         key_prefix: str = "script/",
         retries: int = 0,
         max_retries: int | None = None,
@@ -203,11 +299,11 @@ class _ScriptRunner:
     def key(self, agent_id: str) -> str:
         return f"{self.key_prefix}{agent_id}"
 
-    async def start(self, agent) -> Any:
+    async def start(self, agent: Agent) -> Step:
         state = self.agent.start(agent.id, agent.input)
         return await self._run(agent.id, state, None, {"calls": 0, "sims": 0, "ids": []})
 
-    async def resume(self, agent, done: dict) -> Any:
+    async def resume(self, agent: Agent, done: dict) -> Step:
         saved = self.store.get(self.key(agent.id), None)
         if saved is None:
             raise RuntimeError(f"agent {agent.id!r} has no saved state")
@@ -239,26 +335,27 @@ class _ScriptRunner:
         }
 
     def _submit(self, agent_id: str, call_id: str, args: dict, scope: str):
-        """Submit a new run of a call: of the simulation's tool, or of its variant with the fewest of
-        this runner's tasks in flight."""
+        """Submit a new run of a call, of the simulation's tool or of its least busy variant."""
         if not self._variants:
             return self.runtime.submit(self.agent.simulate, agent_id, call_id, args, scope=scope)
         i = min(range(len(self._variants)), key=self._flight.__getitem__)
         job = self.runtime.submit(self._variants[i], agent_id, call_id, args, scope=scope)
         self._flight[i] += 1
 
-        def ended(_job, i=i) -> None:
+        def ended(_job: asyncio.Future, i: int = i) -> None:
             self._flight[i] -= 1
 
         job.add_done_callback(ended)
         return job
 
     def _run_lost_again(self, agent_id: str, calls: list, jobs: list, runs: dict, decided: dict) -> bool:
-        """Submit again each ended task whose worker died, while its call has runs left: under a new
-        scope (`<scope>~r<n>`), so a new task, with the same call id and arguments. `calls`, `jobs`,
-        `runs` (runs so far, by call) and `decided` (each run left to fail, and why: "retries" or
-        "max_retries") change in place, and a run decided is never counted again. Whether any was
-        submitted again."""
+        """Submit again each lost task while its call has runs left; return whether any was.
+
+        A lost task is an ended one whose worker died. A run again has a new scope (`<scope>~r<n>`),
+        so it is a new task, with the same call id and arguments. `calls`, `jobs`, `runs` (runs so
+        far, by call) and `decided` (each run left to fail, and why: "retries" or "max_retries")
+        change in place, and a run decided is never counted again.
+        """
         again = False
         for i, job in enumerate(jobs):
             call_id, args, scope = calls[i]
@@ -284,16 +381,21 @@ class _ScriptRunner:
         return again
 
     def _values(self, jobs: list, calls: list, runs: dict, decided: dict) -> list:
-        """The values of a step's calls, each with how many runs it had and why its last was left."""
+        """Return the values of a step's calls, each with how many runs it had and why its last was left."""
         out = []
         for job, (call_id, _, scope) in zip(jobs, calls, strict=True):
             n = runs.get(f"{scope.split('~', 1)[0]}/{call_id}", 1)
             out.append(self._value(job, call_id, n, decided.get(f"{scope}/{call_id}")))
         return out
 
-    def _value(self, job, call_id: str, runs: int = 1, why: str | None = None) -> Any:
-        """The task's value for the step; or, if it gave none, `TaskFailed` (`task_errors="value"`) or
-        `SimulationFailed`. `runs`: the call's runs; `why`: why its last, lost, was not run again."""
+    def _value(self, job: asyncio.Future, call_id: str, runs: int = 1, why: str | None = None) -> Any:
+        """Return the task's value for the step; or, if it gave none, a `TaskFailed`.
+
+        `runs` is the call's runs, and `why` why its last, lost, was not run again.
+
+        Raises:
+            SimulationFailed: The task gave no value, and the agent reads failures as errors.
+        """
         from flowgentic.tools import TaskCancelled
 
         as_value = self.agent.task_errors == "value"
@@ -320,7 +422,7 @@ class _ScriptRunner:
     async def _run(self, agent_id: str, state: dict, event: Any, count: dict) -> Any:
         a = self.agent
 
-        async def ask(messages: list, **kwargs) -> str:
+        async def ask(messages: list, **kwargs: Any) -> str:
             if count["calls"] >= a.model_calls_limit:
                 raise RuntimeError(f"agent {agent_id!r} reached its limit of {count['calls']} model calls")
             reply = await self.fleet.ainvoke(agent_id, messages, **kwargs)

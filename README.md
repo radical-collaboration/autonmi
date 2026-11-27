@@ -11,10 +11,10 @@ application's records and, when it samples them, the model servers' counters.
 
 ## Status
 
-Experimental, version 0.1.0; the API will change. Tested locally, and under Dragon on one node and
-across nodes, on CPUs and GPUs. It needs unreleased commits of Flowgentic, AsyncFlow, RHAPSODY and
-workflow-mini-apps, pinned in `requirements.txt`. The LangGraph demo it grew from lives in the
-`autonmi-demo` repository.
+Experimental: the API will change. Tested locally, and under Dragon on one node and across nodes, on
+CPUs and GPUs. `requirements.txt` pins the versions of Flowgentic, AsyncFlow, RHAPSODY and
+workflow-mini-apps it is tested with. The LangGraph demo it grew from lives in the `autonmi-demo`
+repository.
 
 ## Install
 

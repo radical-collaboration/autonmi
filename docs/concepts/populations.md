@@ -14,7 +14,8 @@ A population is a contiguous share of a campaign's agents, run together. It has:
 
 The campaign makes `CampaignConfig.populations` of them and runs each as one node of the mini-app's
 graph. `PopulationConfig` (`CampaignConfig.population`) sets how each runs; the campaign fills in
-`share`, `host` and `gpus` per population, and under Dragon `backend` and `otel`.
+`share`, `host` and `gpus` per population, and under Dragon `backend` and `otel`. Each field's
+contract is in the [API reference](../api/autonmi/population.md).
 
 ## Where it runs
 
@@ -30,6 +31,19 @@ Locally, `PopulationConfig.executor` names a factory, `"module:function"` of `wo
 the simulations' executor: `"autonmi.pools:spawn_pool"` gives spawned processes that see no GPU, for
 simulations that must not share the agents' process. Under Dragon `executor` and `reuse_event_loop`
 are not used, and the campaign warns.
+
+## Which settings apply where
+
+Most of `PopulationConfig` applies to both runtimes and both kinds of agent. These do not:
+
+| Settings | Where they apply |
+|---|---|
+| `executor`, `reuse_event_loop` | locally only |
+| `host`, `node_samplers`, `otel` | under Dragon; the campaign sets `host` and `otel` |
+| `gpus` | both; under Dragon a population of tool-calling agents takes one GPU, and scripted agents may take several of their node's |
+| `retries`, `max_retries` | scripted agents only; a population of tool-calling agents warns about `max_retries` and does not use it |
+| `stub_replicas` | without `model` only |
+| `reply_reserve` | with token admission only (`cap_tokens` above 0) |
 
 ## The agent host
 
@@ -71,4 +85,5 @@ every population would sample every node and the mini-app's engine already does.
 - A population cannot resume elsewhere: if its process dies, the run fails.
 - Under Dragon each population is a process of its own; locally every population shares the
   mini-app's process and its event loop.
-- `reuse_event_loop` (one event loop per worker thread) needs a RHAPSODY change that is not merged.
+- `reuse_event_loop` (one event loop per worker thread) needs a RHAPSODY whose Concurrent backend
+  takes it; with another, the population raises `TypeError` as it starts.

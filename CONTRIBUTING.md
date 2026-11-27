@@ -55,6 +55,51 @@ The rules and their reasons are in `pyproject.toml`, under `[tool.ruff.lint]`. T
 - Add a line under "Unreleased" in `CHANGELOG.md` for anything a user would notice.
 - A maintainer reviews and merges.
 
+## Releases
+
+Versions follow SemVer 0.x: a minor release may break the API, and its changelog says what breaks and
+how to migrate; a patch release only fixes. The version lives in `pyproject.toml` alone. A release is a
+GitHub release, made by `.github/workflows/release.yml` from a `v*` tag: the wheel, the sdist, the
+documentation zipped (it opens without a server) and `requirements.txt`, with the changelog's section as
+its notes. Nothing goes to PyPI while the repository is private.
+
+1. A pull request from `release/vX.Y.Z`, or `release/vX.Y.ZrcN` for a release candidate:
+   - `version` in `pyproject.toml`: `X.Y.Z`, or `X.Y.ZrcN`.
+   - `CHANGELOG.md`: the open section (`## Unreleased`, or `## X.Y.Z - Unreleased` once a release
+     candidate has named it) becomes `## X.Y.Z - YYYY-MM-DD`, with a new, empty `## Unreleased` above it;
+     for a release candidate it becomes `## X.Y.Z - Unreleased`.
+   - `requirements.txt`: released versions, matching the ranges in `pyproject.toml`. A dependency still
+     at a commit is named in the changelog's section.
+2. CI passes on it, the release rehearsal included: it builds what the release attaches, checks the
+   version against the branch's name and the changelog, and keeps the files as an artifact.
+3. The gate, on a Slurm cluster with Dragon, with the rehearsal's files and a copy of the branch without
+   `src/`: the job scripts put `src/` on `PYTHONPATH`, so without it the installed wheel is what runs. In
+   a fresh environment with Dragon and RaDEX:
+
+   ```bash
+   pip install -r requirements.txt 'autonmi-X.Y.Z-py3-none-any.whl[test]'
+   git clone https://github.com/radical-cybertools/workflow-mini-apps ../workflow-mini-apps
+   git -C ../workflow-mini-apps checkout <the version requirements.txt installs>
+   pip install --no-deps -e ../workflow-mini-apps   # the conformance kit's shape check needs the clone
+   python -m pytest -q -rs
+   jobs/submit framework-dragon
+   ```
+
+   `jobs/local.env` names that environment as `AUTONMI_VENV`, with `AUTONMI_OVERLAY` empty, so that
+   nothing shadows the requirements. Every test passes or skips for a stated reason (hardware the node
+   lacks, an upstream change not released yet), and the job's three steps pass: the tests under Dragon,
+   and the conformance kit's Dragon runs on the two toys.
+4. Merge with a merge commit, then tag the merge commit and push the tag:
+
+   ```bash
+   git tag -a vX.Y.Z -m "AUTONMI X.Y.Z" <merge commit>
+   git push origin vX.Y.Z
+   ```
+
+   The release workflow makes the release; a pre-release version makes a pre-release.
+5. Check the release's page: four files, and the notes. A tag is never moved: a broken release is
+   followed by the next release candidate or patch.
+
 ## Naming
 
 - AUTONMI in prose; `autonmi` in code: packages, modules, `AUTONMI_*` settings, job names and branches.

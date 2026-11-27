@@ -1,59 +1,15 @@
-"""A campaign: an application's agents, in populations, as nodes of the mini-app's AsyncFlow graph.
+"""A campaign: an application's agents, in populations, as nodes of a mini-app's AsyncFlow graph.
 
-    campaign = Campaign(flow, definition, CampaignConfig(run_dir=...), app=app)
-    await campaign.start_services()     # the store, the application's MCP servers, the tool services
-    results = await campaign.run()      # one AsyncFlow node per population on the mini-app's engine
-    await campaign.stop_services()
-    ok = campaign.check()               # the application's checks, into the run's record
-    await campaign.close()              # the store, the runtime's processes, the OpenTelemetry export
+`Campaign` splits an application's agents (`autonmi.agent.AgentDefinition`) into populations and
+adds each one to the mini-app's engine as one node; `CampaignConfig` holds its settings. The
+mini-app's script owns the engine, its telemetry and its wfMiniAPI `MiniApp`, as workflow-mini-apps
+requires: the campaign adds nodes to the engine, and registers with the `MiniApp` what the run must
+check (`autonmi.assemble`).
 
-The mini-app's script owns the engine, its telemetry and its `MiniApp` (`app`), as workflow-mini-apps
-requires; the campaign only adds nodes to that engine. Each population has its own engine for its
-agents' tasks (`autonmi.population`), a part of the run: the campaign hands it a `PartRef` from the
-run's `MiniApp`, and the population's own `MiniApp` reports into the run. The campaign also gives the
-run's `MiniApp` its parameters, its components (Flowgentic's OpenTelemetry export, the application's
-rows, and the model servers' counters when the mini-app sampled them) with their verifiers, and its
-checks (`autonmi.assemble`), so the run's `app.verify()` assembles and checks the whole run.
-
-The services and the store run through the runtimes (`autonmi._runtime`, `autonmi.store`,
-`autonmi._toolservice`):
-- `"local"`: the store in memory, the tool services as threads on `queue.Queue`s, the populations as
-  AsyncFlow blocks in the mini-app's process;
-- `"dragon"`: RaDEX through RHAPSODY's `DragonDataBackend`, the tool services as Dragon processes
-  on Dragon queues, and each population an AsyncFlow function task that RHAPSODY's native backend
-  starts as a Dragon process of its own (`process_template={}`), with its engine on a native
-  backend of its own. The mini-app's engine must then run on RHAPSODY's native backend too.
-In both, the MCP servers are processes on 127.0.0.1 (`mcp_servers`, 4 by default), and there is
-one tool service per population, up to `toolservices` (population i uses service i mod S), each with
-clients on every MCP server, the first one different for each. The services become AsyncFlow
-services of the mini-app's graph once a backend implements service readiness.
-
-Flowgentic's OpenTelemetry export (`autonmi.telemetry`, with `CampaignConfig.telemetry`) is configured
-by the campaign: in the mini-app's process locally, and in each population's process under Dragon.
-
-Under Dragon the campaign runs on every node of the runtime:
-- the populations are placed on the nodes in contiguous blocks (`autonmi._placement.assign_hosts`):
-  each one's process runs on its node, and its engine's native backend keeps its workers there
-  (RHAPSODY's `hosts=`);
-- RaDEX's dictionary has `store_managers` managers on every node;
-- the MCP servers and the tool services run on the mini-app's node (the services reach the servers
-  on 127.0.0.1), and so do all their queues, the populations' replies included: populations put
-  their requests and get their replies across the nodes. Replies on the populations' own nodes,
-  written there by the services, wedged Dragon 0.15's TCP transport on those nodes as their
-  populations ended (every 2-node run of 3,000 agents);
-- `simulation_gpus` names each node's GPUs (the job's numbering on that node), shared among the
-  populations on that node, and each simulation is pinned to its node and GPU.
-A population is placed through its task's `process_template` (a host policy, and `cwd` so that
-RHAPSODY starts it as a process of its own, not in the mini-app's pool) until AsyncFlow's placement
-keys can carry it. On one node nothing is placed, as before. Several nodes need RHAPSODY's native
-backend with `hosts=`, unless every population is GPU-only (`workers=0`): without it each
-population's backend would start its CPU workers on every node.
-
-The populations run as one: when one fails, or the run outlasts `timeout_s`, the campaign cancels
-the others, waits for them to end (at most `cancel_grace_s`), records why in the run's report, and
-raises. Locally a cancelled population still waits for the simulations it has running, which a
-thread cannot stop, so `timeout_s` bounds the run up to the longest of them. Under Dragon,
-RHAPSODY's native backend ends a cancelled population's process.
+Each population runs its agents on an AsyncFlow engine of its own (`autonmi.population`): locally in
+the mini-app's process, under Dragon in a Dragon process of its own, placed on one of the runtime's
+nodes. The documentation's pages "The mini-app", "Services", "Placement" and "Failures" describe a
+run as a whole.
 """
 
 from __future__ import annotations
@@ -65,12 +21,16 @@ import logging
 import uuid
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from autonmi import _placement
-from autonmi.agent import AgentDefinition, Check
+from autonmi.agent import AgentDefinition, AgentSpec, Check
 from autonmi.population import PopulationConfig, PopulationResult, run_population
 from autonmi.telemetry import Telemetry
+
+if TYPE_CHECKING:
+    from radical.asyncflow import WorkflowEngine
+    from wfMiniAPI.api import MiniApp
 
 __all__ = ["Campaign", "CampaignConfig"]
 
@@ -79,37 +39,133 @@ log = logging.getLogger(__name__)
 
 @dataclass
 class CampaignConfig:
+    """A campaign's settings, recorded in the run's `campaign.json`.
+
+    Attributes:
+        run_dir: The run directory. It must not hold a run. Under Dragon across nodes, it must be on a
+            filesystem every node shares.
+        populations: How many populations the agents are split into.
+        population: How each population runs. The campaign sets `share` and `host` for each
+            population, `gpus` when `simulation_gpus` is set, and under Dragon `backend` and `otel`.
+        mcp_clients: MCP clients per tool service; a service has at least one per MCP server.
+        mcp_per_client: Calls in flight on each MCP client.
+        service_timeout_s: Seconds the tool services get to report that they are ready
+            (`Campaign.start_services`), and again that they are done (`Campaign.stop_services`).
+        runtime: Where the store, the tool services and the populations run. `"local"`: the store in
+            memory, the tool services as threads on `queue.Queue`s, the populations as AsyncFlow blocks
+            in the mini-app's process. `"dragon"`: the store on RaDEX, the tool services as Dragon
+            processes on Dragon queues, and each population as an AsyncFlow function task that
+            RHAPSODY's native backend starts as a Dragon process of its own; the mini-app's engine
+            must then run on RHAPSODY's native backend.
+        mcp_servers: How many MCP servers the application starts (`AgentDefinition.services`).
+        toolservices: The most tool services: one per population, up to this many. Population `i`
+            uses service `i mod min(toolservices, populations)`.
+        telemetry: Flowgentic's OpenTelemetry export, configured in every process that runs agents.
+            The default keeps a tenth of the agents' spans; `Telemetry.every_span()` keeps every
+            span, for runs that compare spans with calls. None: the campaign configures none. Locally
+            the script may then configure OpenTelemetry itself; under Dragon the populations export
+            nothing, and the run checks neither the export nor what reads it (the fleets' calls, the
+            tokens).
+        timeout_s: Seconds the populations get, all together. Past them they are cancelled and
+            `Campaign.run` raises `TimeoutError`. None: no limit.
+        cancel_grace_s: Seconds cancelled populations get to end, after which the campaign stops
+            waiting for them.
+        store_managers: Under Dragon, RaDEX's managers on every node.
+        store_manager_gib: Under Dragon, each RaDEX manager's memory in GiB, at most 2.
+        simulation_gpus: The simulations' GPUs on each node, as the job numbers them on that node,
+            shared among the populations on the node. None: CPUs. `"all"`: every GPU the job has on
+            each node, when the model servers run in a job of their own. A list: the same GPUs on
+            every node, those the model servers leave in this job. A dict, from node to `"all"` or a
+            list: per node, naming every node that runs populations.
+    """
+
     run_dir: str
     populations: int = 1
     population: PopulationConfig = field(default_factory=PopulationConfig)
     mcp_clients: int = 8
     mcp_per_client: int = 16
     service_timeout_s: float = 120.0
-    runtime: str = "local"  # or "dragon"
+    runtime: str = "local"
     mcp_servers: int = 4
     toolservices: int = 8
-    # Flowgentic's OpenTelemetry export in every process that runs agents; the default samples a
-    # tenth of the agents' spans, as at scale: Telemetry.every_span() for parity runs. None: locally,
-    # the script configures OpenTelemetry itself; under Dragon the populations export nothing, and
-    # the run then checks neither the export nor what reads it (the fleets' calls, the tokens)
     telemetry: Telemetry | None = field(default_factory=Telemetry)
-    # the populations' time, all together; past it they are cancelled and the run fails. None: no limit
     timeout_s: float | None = None
-    cancel_grace_s: float = 60.0  # how long cancelled populations get to end
-    # the store under Dragon: RaDEX's managers, and each one's memory (at most 2 GiB)
+    cancel_grace_s: float = 60.0
     store_managers: int = 4
     store_manager_gib: float = 2.0
-    # the simulations' GPUs on each node, as the job numbers them on that node, shared among the
-    # populations on the node: None, CPUs; "all", every GPU the job has on each node, when the model
-    # servers run in a job of their own; a list, the same GPUs on every node, those the model servers
-    # leave in this job; or {node: "all" or a list}, per node, naming every node that runs populations
     simulation_gpus: list[int] | str | dict[str, list[int] | str] | None = None
 
 
 class Campaign:
-    def __init__(self, flow, definition: AgentDefinition, config: CampaignConfig, *, app=None) -> None:
+    """An application's agents, run as populations on a mini-app's AsyncFlow engine.
+
+    A campaign's life is five calls, in this order: `start_services`, `run`, `stop_services`, `check`
+    and `close`. Call `close` whatever happened before, in a `finally`. A run directory holds one
+    campaign.
+
+    Constructing a campaign starts no service and no population, but it has side effects. It
+    creates `run_dir`, writes `campaign.json` (the application's name, its knobs, the configuration,
+    and the engine's `uid` as `session`), and gives `app` the run's parameters. Locally, with
+    `config.telemetry` set, it configures this process's OpenTelemetry SDK
+    (`autonmi.telemetry.configure`) to export into `run_dir/otel/`, until `close` shuts the export
+    down. A process's SDK is configured once: when it already is, by the script or by an earlier
+    campaign, the campaign warns and leaves it, and the run checks an export only if `run_dir/otel/`
+    holds one. Under Dragon each population configures its own export, in its own process, into
+    `run_dir/otel/<population>/`.
+
+    Examples:
+        In a mini-app's script, which owns `flow` and `app`, and shuts them down:
+
+        ```python
+        campaign = Campaign(flow, definition, CampaignConfig(run_dir="runs/a"), app=app)
+        try:
+            await campaign.start_services()
+            await campaign.run()
+            await campaign.stop_services()
+            ok = campaign.check()
+        finally:
+            await campaign.close()
+        ```
+
+    Args:
+        flow: The mini-app's engine. The campaign adds one node per population to its graph, and
+            neither starts it nor shuts it down.
+        definition: The application.
+        config: The campaign's settings.
+        app: The run's wfMiniAPI `MiniApp`. None: each population verifies its own telemetry, `check`
+            adds the check `population_telemetry_complete`, and nothing assembles the run.
+
+    Raises:
+        ValueError: `run_dir` already holds a run (`campaign.json`, `app/`, `populations/` or
+            `otel/`); `runtime` is neither `"local"` nor `"dragon"`; or, under Dragon,
+            `store_manager_gib` is over 2.
+
+    Attributes:
+        flow: The mini-app's engine.
+        app: The run's `MiniApp`, or None.
+        definition: The application.
+        config: The campaign's settings.
+        run_dir: `config.run_dir`, as a `Path`.
+        runtime: The runtime `config.runtime` names. Its `nodes` are the runtime's nodes by
+            hostname, the mini-app's first.
+        store: The campaign's store in this process, a Flowgentic `KeyValueStore`: in memory, and
+            under Dragon on RaDEX once `start_services` has started it.
+        results: The populations' results, in order; empty until `run` returns.
+        checks: The checks `check` made; empty until it runs.
+        failure: Why the populations did not all end, as `run` wrote it into `app/failure.json`
+            before it raised; None until then.
+    """
+
+    def __init__(
+        self,
+        flow: WorkflowEngine,
+        definition: AgentDefinition,
+        config: CampaignConfig,
+        *,
+        app: MiniApp | None = None,
+    ) -> None:
         self.flow = flow
-        self.app = app  # the run's wfMiniAPI MiniApp; None: populations verify alone
+        self.app = app
         self.definition = definition
         self.config = config
         self.run_dir = Path(config.run_dir)
@@ -121,7 +177,7 @@ class Campaign:
         self.run_dir.mkdir(parents=True, exist_ok=True)
         self.results: list[PopulationResult] = []
         self.checks: list[Check] = []
-        self.failure: dict | None = None  # why the populations did not all end, if they did not
+        self.failure: dict | None = None
         self._hosts: list[str | None] | None = None  # each population's node, once asked (placement)
         self._mcp_procs: list = []
         self._services: tuple | None = None  # (request queues, reply queues, control, count)
@@ -163,9 +219,23 @@ class Campaign:
     # --- services --------------------------------------------------------------------------------
 
     async def start_services(self) -> None:
-        """Start the store (under Dragon), the application's MCP servers and the tool services. First
-        refuse what cannot run (`autonmi._placement.check_nodes`, `check_gpus`), so that nothing has
-        started then."""
+        """Start the store under Dragon, the application's MCP servers and the tool services.
+
+        First refuse the node and GPU settings that cannot run, so that nothing has started when
+        that raises. Then, under Dragon, start RaDEX, which becomes `store` and `store_spec`. Start
+        the application's MCP servers (`definition.services(run_dir / "services", mcp_servers)`)
+        and, when they have URLs, the tool services: one per population, up to `toolservices`. Wait
+        for each tool service to report that it is ready. An application without MCP servers gets no
+        tool service. What `definition.services` raises, this raises. Once it has returned, a failure
+        leaves what has started running, for `close` to stop.
+
+        Raises:
+            RuntimeError: Under Dragon on several nodes, the populations have CPU workers and
+                RHAPSODY's native backend has no `hosts=`; or a tool service failed as it started.
+            ValueError: The GPU settings (`simulation_gpus`, `population.gpus`) do not hold on the
+                runtime's nodes.
+            TimeoutError: The tool services did not all report ready within `service_timeout_s`.
+        """
         dragon = self.config.runtime == "dragon"
         if dragon:
             _placement.check_nodes(self.runtime.nodes, self.config.population.workers)
@@ -182,6 +252,7 @@ class Campaign:
         self._mcp_procs = procs
         if not urls:
             return
+        sdir.mkdir(parents=True, exist_ok=True)  # for the tool services' records, whatever the servers wrote
         from autonmi._toolservice import service_main
 
         n = self.config.populations
@@ -194,6 +265,7 @@ class Campaign:
         # the services, wedged Dragon's TCP transport on those nodes once their populations ended
         reply_qs = [rt.queue(4096, host=head) for i in range(n)]
         control = _Control(rt.queue(256, host=head))
+        self._services = (req_qs, reply_qs, control, services)  # before any starts: close stops them all
         for k in range(services):
             turn = k % len(urls)
             svc_cfg = {
@@ -204,11 +276,21 @@ class Campaign:
                 "times_path": str(sdir / f"toolservice-{k}-times.npy"),
             }
             rt.start(service_main, (svc_cfg, req_qs[k], reply_qs, control.q), f"toolservice-{k}", host=head)
-        self._services = (req_qs, reply_qs, control, services)
         await control.expect("service-ready", services, self.config.service_timeout_s)
 
     async def stop_services(self) -> None:
-        """Stop the tool services, then the application's MCP servers, whatever fails before."""
+        """Stop the tool services, then the application's MCP servers, even when the first fails.
+
+        Call it once `run` has returned or raised. Each tool service reports its stats as it stops,
+        and writes its calls' times into `run_dir/services/toolservice-<k>-times.npy`. Once every
+        one has reported, write each one's stats into `run_dir/services/toolservice-<k>.json`; on a
+        timeout or a failure, none is written. A second call does nothing: what did not stop is left
+        to `close`.
+
+        Raises:
+            TimeoutError: The tool services did not all report done within `service_timeout_s`.
+            RuntimeError: A tool service failed.
+        """
         try:
             if self._services is not None:
                 from autonmi._toolservice import pack
@@ -231,9 +313,14 @@ class Campaign:
                 await asyncio.to_thread(stop_servers, procs)
 
     async def close(self) -> None:
-        """Stop the services if they still run (a script whose `start_services` failed half way),
-        stop the runtime (join its processes, shut the store down: RaDEX under Dragon), and shut down
-        the OpenTelemetry export the campaign configured."""
+        """Stop what still runs, and release what the campaign holds, whatever failed before.
+
+        Stop the services if they still run (after a `start_services` or a `run` that raised), with
+        a warning if they do not stop cleanly. Stop the runtime: join its threads or its Dragon
+        processes, and under Dragon shut RaDEX down. Drop the in-memory store, and flush and shut
+        down the OpenTelemetry export that construction configured. What stopping the runtime
+        raises, `close` raises, once the store and the export are released.
+        """
         try:
             if self._services is not None or self._mcp_procs:
                 try:
@@ -252,13 +339,19 @@ class Campaign:
 
     @property
     def store_spec(self) -> str:
-        """How another process opens the campaign's store (`autonmi.store.open_store`): a task that
-        reads the agents' reports, for example."""
+        """The spec another process opens the campaign's store with (`autonmi.store.open_store`).
+
+        `memory:<name>` locally, and under Dragon until `start_services` starts RaDEX; then
+        `radex:<descriptor>`. A task of the mini-app's that reads what the agents stored opens it.
+        """
         return self._store_spec
 
     def _service_of(self, index: int):
-        """Population `index`'s tool-service client: made here for a population in this process,
-        or as `(requests, replies, index)` for one in a process of its own, which makes it there."""
+        """Return population `index`'s tool-service client, or what makes it; None without services.
+
+        A population in this process gets the client; one in a process of its own gets its queues,
+        `(requests, replies, index)`, and makes the client there.
+        """
         if self._services is None:
             return None
         req_qs, reply_qs, _, services = self._services
@@ -272,7 +365,31 @@ class Campaign:
     # --- the populations -------------------------------------------------------------------------
 
     async def run(self) -> list[PopulationResult]:
-        """One AsyncFlow node per population, on the mini-app's engine; every agent to its end."""
+        """Run every agent to its end, one AsyncFlow node per population on the mini-app's engine.
+
+        Split `definition.agents()` in order into `populations` contiguous parts, the first ones
+        larger by one when the split is uneven, and run each part as a population: an AsyncFlow
+        block in this process locally, an AsyncFlow function task in a Dragon process of its own
+        under Dragon. With `app`, each population that keeps RHAPSODY's telemetry reports into its
+        part of the run (`p000`, `p001`, ...). The populations write their rows and records into the run
+        directory. Once every agent has ended, flush this process's OpenTelemetry export.
+
+        The populations run as one. When one fails, or they outlast `timeout_s`, cancel the others,
+        wait for them to end for at most `cancel_grace_s`, write why into `app/failure.json` (and
+        every thread's stack into `campaign-stacks.txt` on a timeout), fail the run's check
+        `every_population_ran` with `app`, and raise. Locally a cancelled population still waits for
+        the simulations it has running, which a thread cannot stop: one still running after
+        `cancel_grace_s` is listed as `abandoned` in `app/failure.json`, and runs on until they end.
+        Under Dragon, RHAPSODY's native backend ends a cancelled population's process.
+
+        Returns:
+            The populations' results, in order; also kept in `results`.
+
+        Raises:
+            RuntimeError: A population failed. Its exception is the cause: the lowest-numbered
+                population's, when several failed.
+            TimeoutError: The populations outlasted `timeout_s`.
+        """
         n = self.config.populations
         parts = _split(list(self.definition.agents()), n)
         pcfg = replace(self.config.population, share=1.0 / n)
@@ -309,13 +426,16 @@ class Campaign:
         )
 
     async def _all_or_none(self, runs: list, ended: list | None = None) -> list:
-        """Every population's run to its end. When one fails, or `timeout_s` passes, cancel the
-        others, wait for them to end (at most `cancel_grace_s`), record why in the run's report and
-        raise: the services stop only once no population uses them.
+        """Run every population to its end, or cancel them all when one fails or time runs out.
+
+        When one fails, or `timeout_s` passes, cancel the others, wait for them to end (at most
+        `cancel_grace_s`), record why in the run's report and raise: the services stop only once no
+        population uses them.
 
         `ended`, for populations in this process: per population, whether its block started, and
         a future set once its run has unwound. AsyncFlow's future for a block is done as soon as it
-        is cancelled, before the block's own task has ended, so the wait is on these."""
+        is cancelled, before the block's own task has ended, so the wait is on these.
+        """
         tasks = [asyncio.ensure_future(r) for r in runs]
         try:
             done, pending = await asyncio.wait(
@@ -364,7 +484,9 @@ class Campaign:
             raise RuntimeError(f"population p{i:03d} failed: {type(exc).__name__}: {exc}") from exc
         raise TimeoutError(f"the populations ran past timeout_s={self.config.timeout_s}: {unfinished} cancelled")
 
-    async def _run_in_blocks(self, parts, pcfgs, refs) -> list[PopulationResult]:
+    async def _run_in_blocks(
+        self, parts: list[list[AgentSpec]], pcfgs: list[PopulationConfig], refs: list
+    ) -> list[PopulationResult]:
         results: list[PopulationResult] = []
         loop = asyncio.get_running_loop()
         ended = [_Unwound(loop.create_future()) for _ in parts]
@@ -400,13 +522,19 @@ class Campaign:
             results.append(result)
             return {"index": index, "agents": result.agents, "telemetry_complete": _complete(result)}
 
-        await self._all_or_none([population(i) for i in range(len(parts))], ended)
+        # AsyncFlow types a decorated block as its decorator, so pyright misreads the call
+        await self._all_or_none([population(i) for i in range(len(parts))], ended)  # pyright: ignore[reportArgumentType]
         return results
 
-    async def _run_in_processes(self, parts, pcfgs, refs) -> list[PopulationResult]:
-        """Each population as a function task that RHAPSODY's native backend starts as a Dragon
-        process of its own. Only plain values cross: the definition, the agents' specs, the
-        population's settings, the store's spec, the tool service's queues and the part's ref."""
+    async def _run_in_processes(
+        self, parts: list[list[AgentSpec]], pcfgs: list[PopulationConfig], refs: list
+    ) -> list[PopulationResult]:
+        """Run each population as a function task, in a Dragon process of its own.
+
+        RHAPSODY's native backend starts the process. Only plain values cross: the definition, the
+        agents' specs, the population's settings, the store's spec, the tool service's queues and the
+        part's ref.
+        """
         definition, run_dir, store_spec = self.definition, str(self.run_dir), self._store_spec
         pcfg = pcfgs[0]
         if pcfg.executor is not None or pcfg.reuse_event_loop:
@@ -419,26 +547,49 @@ class Campaign:
         pcfgs = [replace(c, backend="dragon", otel=self.config.telemetry) for c in pcfgs]
 
         @self.flow.function_task
-        async def population(index, specs, service, ref, task_description={"process_template": {}}):  # noqa: B006
+        async def population(
+            index: int,
+            specs: list[AgentSpec],
+            service: tuple | None,
+            ref: Any,
+            task_description: dict = {"process_template": {}},  # noqa: B006 - AsyncFlow reads the default
+        ) -> PopulationResult:
             cfg = pcfgs[index]
             return await run_population(definition, index, specs, run_dir, cfg, None, store_spec, service, part=ref)
 
         return await self._all_or_none(
             [
+                # AsyncFlow types a decorated task as its decorator, so pyright misreads the call
                 population(
-                    i, parts[i], self._service_of(i), refs[i], task_description=_placement.on_node(pcfgs[i].host)
+                    i,
+                    parts[i],  # pyright: ignore[reportCallIssue]
+                    self._service_of(i),
+                    refs[i],
+                    task_description=_placement.on_node(pcfgs[i].host),
                 )
                 for i in range(len(parts))
             ]
         )
 
     def rows(self) -> list[dict]:
+        """Return every agent's row, population by population; none unless `run` returned."""
         return [row for r in self.results for row in r.rows]
 
     # --- checks ----------------------------------------------------------------------------------
 
     def check(self) -> bool:
-        """The application's checks, and the campaign's own; written to the run and its telemetry."""
+        """Check the run: the application's checks, then the campaign's own.
+
+        The application's are `definition.verify(rows, store)`. The campaign's are
+        `every_agent_has_a_row`, `every_done_agent_has_its_result` and, without `app`,
+        `population_telemetry_complete`. Write them all into `app/checks.json`, keep them in
+        `checks`, and emit each as an `autonmi.Check` event on the engine's telemetry, when it has
+        one. With `app`, register the run's components and checks with it, so that the run's
+        `app.verify()` checks the whole run.
+
+        Returns:
+            Whether every check passed.
+        """
         rows = self.rows()
         checks = list(self.definition.verify(rows, self.store))
         expected = [a.id for a in self.definition.agents()]
@@ -470,7 +621,7 @@ class Campaign:
         return all(c.ok for c in checks)
 
     def _register_with_the_run(self, checks: list[Check]) -> None:
-        """The run's components and checks, for the run's `app.verify()` (see `autonmi.assemble`)."""
+        """Register the run's components and checks with `app`, for its `verify()` (`autonmi.assemble`)."""
         app = self.app
         telemetry = self.config.telemetry
         # Flowgentic's export: locally, whatever this run's directory holds (the campaign's, or the
@@ -504,19 +655,25 @@ class _Unwound:
 class _Control:
     """Reads the control queue the tool services report on: `(kind, ...)` messages."""
 
-    def __init__(self, q) -> None:
+    def __init__(self, q: Any) -> None:
         self.q = q
 
-    async def expect(self, kind: str, count: int, timeout: float) -> list[tuple]:
+    async def expect(self, kind: str, count: int, wait_s: float) -> list[tuple]:
+        """Return the first `count` messages of `kind`, waiting at most `wait_s` for them all.
+
+        Raises:
+            TimeoutError: Fewer than `count` arrived within `wait_s`.
+            RuntimeError: A service reported that it failed.
+        """
         import queue as _queue
         import time
 
         got: list[tuple] = []
-        end = time.monotonic() + timeout
+        end = time.monotonic() + wait_s
         while len(got) < count:
             left = end - time.monotonic()
             if left <= 0:
-                raise TimeoutError(f"waited {timeout:.0f} s for {count} {kind!r}, got {len(got)}")
+                raise TimeoutError(f"waited {wait_s:.0f} s for {count} {kind!r}, got {len(got)}")
             try:
                 msg = await asyncio.to_thread(self.q.get, True, min(left, 5.0))
             except _queue.Empty:
@@ -533,16 +690,20 @@ class _Control:
 
 
 def _dump_stacks(path: Path) -> None:
-    """Every thread's stack in this process into `path` (a population in a process of its own dumps
-    its own with AUTONMI_STACKS)."""
+    """Write every thread's stack in this process into `path`.
+
+    A population in a process of its own dumps its own, with `AUTONMI_STACKS`.
+    """
     with open(path, "w") as f:
         faulthandler.dump_traceback(f, all_threads=True)
 
 
 def _every_done_agent_has_its_result(rows: list[dict]) -> Check:
-    """No agent ended `done` without delivering its result (its row's `finished`): it stopped
-    without reporting. An agent that failed, was cancelled or interrupted is not one of them; the
-    detail names those too."""
+    """Check that no agent ended `done` without delivering its result (its row's `finished`).
+
+    Such an agent stopped without reporting. An agent that failed, was cancelled or interrupted is
+    not one of them; the detail names those too.
+    """
     done_without = sorted(r["agent_id"] for r in rows if r.get("status") == "done" and not r.get("finished"))
 
     def ended(status: str) -> list[str]:
@@ -584,8 +745,8 @@ def _plain(obj: Any) -> Any:
 _CHECK = None
 
 
-def _emit_checks(flow, checks: list[Check]) -> None:
-    """Each check as an `autonmi.Check` event in the mini-app's telemetry, while it still runs."""
+def _emit_checks(flow: WorkflowEngine, checks: list[Check]) -> None:
+    """Emit each check as an `autonmi.Check` event on the engine's telemetry, while it still runs."""
     global _CHECK
     telemetry = getattr(flow, "telemetry", None)
     if telemetry is None:

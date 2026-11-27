@@ -56,7 +56,7 @@ def parse(argv=None) -> argparse.Namespace:
 
 
 def static(a: argparse.Namespace) -> int:
-    """What can be checked without a run; writes `static.json`: the findings, and the agents' ids."""
+    """Check what needs no run, and write `static.json`: the findings, and the agents' ids."""
     out = Path(a.run_dir)
     out.mkdir(parents=True, exist_ok=True)
     findings: list[dict] = []
@@ -79,21 +79,22 @@ def _static(a: argparse.Namespace, out: Path, found, ids: list[str]) -> None:
     try:
         factory = load(a.definition)
     except Exception as exc:  # noqa: BLE001 - reported
-        found("the factory imports by its name", False, _error(exc), "A1")
+        found("the factory imports by its name", False, _error(exc), "C3")
         return
-    found("the factory imports by its name", True, a.definition, "A1")
+    found("the factory imports by its name", True, a.definition, "C3")
     try:
         (out / "factory").mkdir(exist_ok=True)
         definition = factory(a.agents, out / "factory")
     except Exception as exc:  # noqa: BLE001
-        found("the factory makes a definition", False, _error(exc), "A1")
+        found("the factory makes a definition", False, _error(exc), "C3")
         return
-    missing = [m for m in ("name", "knobs", "agents", "build", "rows", "verify", "stub") if not hasattr(definition, m)]
+    members = ("name", "knobs", "agents", "build", "rows", "verify", "stub", "services")
+    missing = [m for m in members if not hasattr(definition, m)]
     found(
         "the definition has every member the kit needs",
         not missing,
-        f"missing: {', '.join(missing)}" if missing else "name, knobs, agents, build, rows, verify, stub",
-        "F5.0",
+        f"missing: {', '.join(missing)}" if missing else ", ".join(members),
+        "C1",
     )
     if missing:
         return
@@ -104,7 +105,7 @@ def _static(a: argparse.Namespace, out: Path, found, ids: list[str]) -> None:
         ids[:] = [s.id for s in first]
         again = [s.id for s in second]
     except Exception as exc:  # noqa: BLE001
-        found("agents() gives the same unique ids every time", False, _error(exc), "A2")
+        found("agents() gives the same unique ids every time", False, _error(exc), "C4")
         return
     dupes = sorted({i for i in ids if ids.count(i) > 1})
     problems = []
@@ -120,18 +121,18 @@ def _static(a: argparse.Namespace, out: Path, found, ids: list[str]) -> None:
         "agents() gives the same unique ids every time",
         not problems,
         "; ".join(problems) or f"{len(ids)} agents",
-        "A2",
+        "C4",
     )
     try:
         pickle.dumps([s.input for s in first])
-        found("the agents' inputs pickle", True, "", "A2")
+        found("the agents' inputs pickle", True, "", "C4")
     except Exception as exc:  # noqa: BLE001
-        found("the agents' inputs pickle", False, _error(exc), "A2")
+        found("the agents' inputs pickle", False, _error(exc), "C4")
 
     try:
         blob = pickle.dumps(definition)
     except Exception as exc:  # noqa: BLE001
-        found("the definition pickles, and unpickles in a new process", False, _error(exc), "A1")
+        found("the definition pickles, and unpickles in a new process", False, _error(exc), "C3")
     else:
         try:
             with multiprocessing.get_context("spawn").Pool(1) as pool:
@@ -140,10 +141,10 @@ def _static(a: argparse.Namespace, out: Path, found, ids: list[str]) -> None:
                 "the definition pickles, and unpickles in a new process",
                 there == ids,
                 "" if there == ids else f"unpickled, it gives other agents: {there[:3]}…",
-                "A1",
+                "C3",
             )
         except Exception as exc:  # noqa: BLE001
-            found("the definition pickles, and unpickles in a new process", False, _error(exc), "A1")
+            found("the definition pickles, and unpickles in a new process", False, _error(exc), "C3")
 
     agent = _built(definition, ids, out, found)
     if agent is not None:
@@ -156,10 +157,10 @@ def _static(a: argparse.Namespace, out: Path, found, ids: list[str]) -> None:
             "stub(replica) is a Flowgentic transport",
             ok,
             "" if ok else f"{type(stub).__name__} has no `async def complete(messages, tools=None, **kwargs)`",
-            "A6",
+            "C6",
         )
     except Exception as exc:  # noqa: BLE001
-        found("stub(replica) is a Flowgentic transport", False, _error(exc), "A6")
+        found("stub(replica) is a Flowgentic transport", False, _error(exc), "C6")
 
 
 def _built(definition, ids: list[str], out: Path, found):
@@ -181,7 +182,7 @@ def _built(definition, ids: list[str], out: Path, found):
     try:
         agent = definition.build(pop)
     except Exception as exc:  # noqa: BLE001
-        found("build(pop) returns a ToolAgent or a ScriptedAgent", False, _error(exc), "F5.1")
+        found("build(pop) returns a ToolAgent or a ScriptedAgent", False, _error(exc), "C2")
         return None
     finally:
         forget_store(spec)
@@ -190,7 +191,7 @@ def _built(definition, ids: list[str], out: Path, found):
         "build(pop) returns a ToolAgent or a ScriptedAgent",
         ok,
         type(agent).__name__,
-        "F5.1",
+        "C2",
     )
     return agent if ok else None
 
@@ -215,7 +216,7 @@ def _task_tools(agent, found) -> None:
         "task tools' functions live at a module's top level",
         not bad,
         "; ".join(bad) or ", ".join(t.name for t in tools) or "no task tools",
-        "A1",
+        "C3",
     )
 
 
@@ -227,7 +228,7 @@ def _error(exc: BaseException) -> str:
 
 
 async def make_backend(runtime: str):
-    """The mini-app's own backend: RHAPSODY's native one under Dragon, a thread pool locally."""
+    """Return the mini-app's own backend: RHAPSODY's native one under Dragon, a thread pool locally."""
     if runtime == "dragon":
         from rhapsody.backends import DragonNativeExecutionBackend
 
@@ -297,7 +298,7 @@ async def miniapp_workflow(a: argparse.Namespace, flow, run_dir: Path, app) -> b
 
 
 def _store_left(store, path: Path) -> None:
-    """The runners' keys left in the store once every agent has ended (a store that lists its keys)."""
+    """Record the runners' keys left in the store once every agent has ended, if the store lists its keys."""
     path.parent.mkdir(parents=True, exist_ok=True)
     keys = getattr(store, "keys", None)
     if keys is None:
