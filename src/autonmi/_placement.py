@@ -6,8 +6,9 @@ node (`on_node`). A population's native backend keeps its workers on that node
 (`native_backend_kwargs`), and its simulations run on that node's GPUs when it has some
 (`on_dragon_gpus`). Locally, and on one Dragon node, nothing is placed.
 
-GPU ids are the job's: positions in the list of GPUs it sees on a node (`CUDA_VISIBLE_DEVICES`, or
-`ROCR_VISIBLE_DEVICES` on AMD), from 0, as Dragon lists them.
+GPU ids are the job's numbering on each node: under Dragon the ids Dragon lists there
+(`dragon_gpus`), locally the positions `autonmi.pools.GpuPools` describes. GPU 0 of one node is not
+GPU 0 of another, so a pin names the node as well as the GPU (`pinned`).
 """
 
 from __future__ import annotations
@@ -47,12 +48,15 @@ __all__ = [
 def assign_hosts(count: int, nodes: list[str]) -> list[str]:
     """Return the node of each of `count` components (populations), in order.
 
-    Component i goes to node i * N // count. With at least as many components as nodes, that makes
-    contiguous blocks, as even as they can be, the larger ones first: 4 components on 2 nodes put 0 and
-    1 on the first node and 2 and 3 on the second; 5 put 3 on the first, which is the launcher's node
-    (under a campaign, also the tool services' and every queue's). With fewer components than nodes they
-    spread out, at most one per node: 2 components on 4 nodes go to the first and the third, and some
-    nodes get none.
+    Component i goes to node i * N // count of the N `nodes`. With at least as many components as
+    nodes, that makes contiguous blocks, as even as they can be, the larger ones first: 4 components
+    on 2 nodes put 0 and 1 on the first node and 2 and 3 on the second; 5 put 3 on the first, which is
+    the launcher's node (under a campaign, also the tool services' and every queue's). With fewer
+    components than nodes they spread out, at most one per node: 2 components on 4 nodes go to the
+    first and the third, and some nodes get none.
+
+    Raises:
+        ValueError: `nodes` is empty, or `count` is negative.
     """
     if not nodes:
         raise ValueError("no nodes to place components on")
@@ -62,7 +66,7 @@ def assign_hosts(count: int, nodes: list[str]) -> list[str]:
 
 
 def population_hosts(populations: int, nodes: list[str]) -> list[str | None]:
-    """Return each population's node: contiguous blocks over the Dragon runtime's `nodes`.
+    """Return each population's node: contiguous blocks over the Dragon runtime's `nodes` (`assign_hosts`).
 
     The mini-app's node is first in `nodes`. Locally and on one node (`nodes` empty, or one) nothing
     is placed: every population gets None.
@@ -93,8 +97,12 @@ def check_nodes(nodes: list[str], workers: int) -> None:
 def node_gpus(simulation_gpus: Any, host: str | None, dragon: bool) -> list[int]:
     """Return `simulation_gpus` on `host` as GPU ids in the job's numbering on that node.
 
-    `simulation_gpus` is `CampaignConfig.simulation_gpus`, not None. `host` None means this node,
-    locally or on one Dragon node.
+    Args:
+        simulation_gpus: `CampaignConfig.simulation_gpus`, not None: `"all"`, a list of ids, or a dict
+            of either by node name.
+        host: the node, or None for this one, locally or on one Dragon node.
+        dragon: whether this runs under Dragon, which lists the GPUs for `"all"`; else this
+            machine's variables or PyTorch do (`autonmi.pools.GpuPools`).
 
     Raises:
         ValueError: the setting names no GPUs for the node, `"all"` finds none, or it is malformed.
@@ -126,8 +134,17 @@ def population_gpus(
 ) -> list[list[int]] | None:
     """Return each population's GPUs: its node's simulation GPUs, shared among its populations.
 
-    The sharing is `autonmi.pools._split_gpus`'s. None when the simulations run on CPUs. `gpus` is the
-    populations' own setting (`PopulationConfig.gpus`), which excludes `simulation_gpus`.
+    With at least as many GPUs on a node as its P populations, each gets every P-th GPU; with fewer,
+    each gets one GPU, which others share.
+
+    Args:
+        simulation_gpus: `CampaignConfig.simulation_gpus` (`node_gpus`).
+        gpus: the populations' own setting, `PopulationConfig.gpus`, which excludes `simulation_gpus`.
+        hosts: each population's node (`population_hosts`).
+        dragon: whether this runs under Dragon.
+
+    Returns:
+        None when the simulations run on CPUs (`simulation_gpus` None).
 
     Raises:
         ValueError: both `simulation_gpus` and `gpus` are set, or `node_gpus` refuses a node's.
@@ -152,7 +169,8 @@ def check_gpus(simulation_gpus: Any, gpus: list[int] | None, hosts: list[str | N
 
     It refuses what `population_gpus` refuses and, under Dragon, a GPU id that Dragon does not list
     on its population's node. Each population would refuse the last in its own process, once the
-    store, the MCP servers, the tool services and every other population had started.
+    store, the MCP servers, the tool services and every other population had started. The arguments
+    are `population_gpus`'s.
 
     Raises:
         ValueError: a setting that does not hold.
@@ -179,10 +197,10 @@ def on_node(host: str | None) -> dict:
 
     The process is the population's own, on RHAPSODY's native backend; with `host` None, anywhere. The
     process template holds the host's policy and `cwd`: a template that holds only a policy would send
-    the task to the mini-app's pool of workers, not to a process of its own. This stands in for
-    AsyncFlow's placement keys (radical.asyncflow#134): once a task can carry
-    `placement={"host": host}`, the population's task can say it there, with `process_template={}`.
+    the task to the mini-app's pool of workers, not to a process of its own.
     """
+    # Stands in for AsyncFlow's placement keys (radical.asyncflow#134): once a task can carry
+    # placement={"host": host}, the population's task can say it there, with process_template={}.
     if host is None:
         return {"process_template": {}}
     from dragon.infrastructure.policy import Policy
@@ -196,9 +214,13 @@ def native_backend_kwargs(cfg: PopulationConfig) -> dict:
 
     It has `workers` CPU workers and `gpu_slots` workers per GPU; with a `host`, on that node only,
     which must be the node this process runs on. `hosts=` keeps the backend's workers, its unplaced
-    tasks and its process slots on the node; without it, each population's backend would start `workers`
-    workers on every node of the runtime. A GPU-only population (`workers=0`) starts no CPU workers, so
-    it does without.
+    tasks and its process slots on the node; without it, each population's backend would start
+    `workers` workers on every node of the runtime. A GPU-only population (`workers=0`) starts no CPU
+    workers, so it does without.
+
+    Raises:
+        RuntimeError: the population is placed on another node than this process's, or it has CPU
+            workers and this RHAPSODY's backend has no `hosts=`.
     """
     kwargs: dict = {"workers_per_node": cfg.workers, "gpu_workers_per_set": cfg.gpu_slots}
     if cfg.host is None:
@@ -216,7 +238,7 @@ def native_backend_kwargs(cfg: PopulationConfig) -> dict:
 
 
 def node_samplers(cfg: PopulationConfig) -> bool:
-    """Whether the population's RHAPSODY telemetry samples the nodes: as asked, else only on one node."""
+    """Return whether the population's RHAPSODY telemetry samples the nodes: as asked, else only on one node."""
     return cfg.node_samplers if cfg.node_samplers is not None else cfg.host is None
 
 
@@ -224,8 +246,9 @@ def without_node_samplers() -> None:
     """Keep RHAPSODY's Dragon resource adapter, in this process, from starting its samplers.
 
     RHAPSODY attaches it to every Dragon backend's telemetry, with no option to leave it out; it
-    starts a Dragon process group of one sampler per node of the runtime. Only for a population in
-    a process of its own (under Dragon), where the population's backend is the only one.
+    starts a Dragon process group of one sampler per node of the runtime. This replaces the adapter's
+    `start` for the whole process: only for a population in a process of its own (under Dragon), where
+    the population's backend is the only one.
     """
     from rhapsody.telemetry.adapters.dragon import DragonTelemetryAdapter
 
@@ -240,7 +263,7 @@ def dragon_host() -> str:
 
 
 def native_backend_takes_hosts() -> bool:
-    """Whether RHAPSODY's native Dragon backend can be kept to some nodes (`hosts=`, rhapsody#169)."""
+    """Return whether RHAPSODY's native Dragon backend can be kept to some nodes (`hosts=`, rhapsody#169)."""
     from rhapsody.backends import DragonNativeExecutionBackend
 
     return "hosts" in inspect.signature(DragonNativeExecutionBackend.__init__).parameters
@@ -267,10 +290,13 @@ def dragon_gpus(host: str) -> list[int]:
 def pinned(tool: Any, host: str, gpu: int) -> Any:
     """Return a copy of Flowgentic task tool `tool` whose tasks run on GPU `gpu` of `host`.
 
-    Under RHAPSODY's native backend they run on a pool worker for that GPU, which sees only it. The task
-    carries `process_template={"policy": Policy(host, gpu_affinity=[gpu])}`: a template that holds only
-    a policy naming a host and GPUs sends a function task to the pool. A tool that already gives its
-    tasks a process template is refused.
+    Under RHAPSODY's native backend they run on a pool worker for that GPU, which Dragon pins to it
+    (`CUDA_VISIBLE_DEVICES` on NVIDIA GPUs, `ROCR_VISIBLE_DEVICES` on AMD ones). The task carries
+    `process_template={"policy": Policy(host, gpu_affinity=[gpu])}`: a template that holds only a
+    policy naming a host and GPUs sends a function task to the pool.
+
+    Raises:
+        ValueError: the tool gives its tasks a process template already.
     """
     from dragon.infrastructure.policy import Policy
 
@@ -289,10 +315,18 @@ def pinned(tool: Any, host: str, gpu: int) -> Any:
 def on_dragon_gpus(agent: Any, gpus: list[int], host: str | None = None) -> tuple[Any, list | None]:
     """Return a population's agent on its GPUs of its Dragon node, and its simulation's variants.
 
-    `host` is this process's node by default. For a scripted agent with several GPUs the variants
-    are its simulation's tool on each GPU, for its runner to choose from at each call; else None. A
-    tool-calling agent's runner (Flowgentic's `LoopRunner`) cannot choose per call: it takes one GPU per
-    population until Flowgentic can place each call.
+    For a scripted agent with several GPUs the variants are its simulation's tool on each GPU, for its
+    runner to choose from at each call; else None. A tool-calling agent's runner (Flowgentic's
+    `LoopRunner`) cannot choose per call: it takes one GPU per population until Flowgentic can place
+    each call.
+
+    Args:
+        agent: a `ScriptedAgent` or a `ToolAgent`.
+        gpus: the population's GPU ids on its node, at least one.
+        host: the node, this process's by default.
+
+    Raises:
+        ValueError: a tool-calling agent has several GPUs, or a GPU is not on the node (`on_dragon_gpu`).
     """
     from autonmi.scripted import ScriptedAgent
 
@@ -309,12 +343,15 @@ def on_dragon_gpus(agent: Any, gpus: list[int], host: str | None = None) -> tupl
 
 
 def on_dragon_gpu(agent: Any, gpus: list[int], host: str | None = None) -> Any:
-    """Return a population's agent with its task tools pinned to its GPU on its Dragon node.
+    """Return a population's agent with its task tools pinned to its GPU on its Dragon node (`pinned`).
 
-    The agent is a `ScriptedAgent` or a `ToolAgent`; `host` is this process's node by default. The
-    pin names the host as well as the GPU: GPU ids are the job's numbering on that node
-    (`CUDA_VISIBLE_DEVICES` and `ROCR_VISIBLE_DEVICES` are per node), and Dragon sets the worker's
-    variable there.
+    Args:
+        agent: a `ScriptedAgent` or a `ToolAgent`.
+        gpus: one GPU id, in the job's numbering on the node.
+        host: the node, this process's by default.
+
+    Raises:
+        ValueError: `gpus` is not one id, or Dragon does not list it on the node.
     """
     from autonmi.scripted import ScriptedAgent
 

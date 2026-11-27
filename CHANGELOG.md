@@ -18,6 +18,7 @@ AUTONMI's notable changes, newest first, in the format of [Keep a Changelog](htt
 - `autonmi` exports what a mini-app script and an application need: `Campaign`, `CampaignConfig`, `PopulationConfig`, `PopulationResult`, `Telemetry`, `AgentDefinition`, `AgentSpec`, `PopulationContext`, `ToolAgent`, `Check`, `ScriptedAgent`, and `__version__`. Every module declares its public names in `__all__`.
 - `autonmi.models.ModelSettings`, a frozen dataclass of the model servers' settings, each default held once.
 - `autonmi.agent.TASK_COUNTS` and `ROW_FIELDS`: the fields AUTONMI adds to every row, defined once.
+- `autonmi.pools`' API reference says what a dead worker costs under each executor, how GPUs are numbered and pinned, and why a script on spawned pools needs the `if __name__ == "__main__":` guard. The placement page lists what each GPU variable holds in a local worker.
 
 ### Changed
 
@@ -41,3 +42,5 @@ AUTONMI's notable changes, newest first, in the format of [Keep a Changelog](htt
 - The example mini-app and the docs' examples give AsyncFlow a work directory inside the run, so a run leaves no `asyncflow.session.*` directory in the working directory.
 - The Dragon GPU tests pass on AMD GPUs: when `CUDA_VISIBLE_DEVICES` names no GPU, the toy simulation reports `ROCR_VISIBLE_DEVICES`, with which Dragon pins AMD GPUs; and `tests/dragon_nodes.py gpu` uses PyTorch only when it is installed.
 - Local GPU pools pin their workers with `CUDA_VISIBLE_DEVICES` when the job sets both it and `ROCR_VISIBLE_DEVICES`, as Slurm can on NVIDIA nodes. Before, they set only `ROCR_VISIBLE_DEVICES` there, which CUDA ignores, so each worker saw every GPU of the job. They also pin `HIP_VISIBLE_DEVICES` when it lists GPUs, since HIP reads it before `CUDA_VISIBLE_DEVICES`. `simulation_gpus="all"` without Dragon also counts `CUDA_VISIBLE_DEVICES` first. With `ROCR_VISIBLE_DEVICES` empty and `CUDA_VISIBLE_DEVICES` unset, a pool now finds no GPU instead of pinning `CUDA_VISIBLE_DEVICES`.
+- A local GPU worker pinned through `CUDA_VISIBLE_DEVICES` gets `HIP_VISIBLE_DEVICES` set to the same GPU, whether or not the job set it. On AMD GPUs PyTorch's device count can ignore `CUDA_VISIBLE_DEVICES` when `ROCR_VISIBLE_DEVICES` is set, as Slurm can set both: such a worker's PyTorch counted every GPU of the job.
+- The Dragon GPU tests check what CUDA sees only when PyTorch sees a GPU. With a CPU-only PyTorch they failed, though the placement was right.

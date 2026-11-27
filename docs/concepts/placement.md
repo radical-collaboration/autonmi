@@ -43,16 +43,16 @@ stands in for AsyncFlow placement keys, which do not exist yet.
 | a list, as `[2, 3]` | the same ids on every node: those the model servers leave, when they share the job |
 | a dict, as `{"node-a": "all", "node-b": [0]}` | per node; it must name every node that runs populations |
 
-Ids are the job's on that node: positions in its `CUDA_VISIBLE_DEVICES` (or `ROCR_VISIBLE_DEVICES` on
-AMD), from 0, as Dragon lists them. Those variables are per node, so GPU 0 of one node is not GPU 0 of
-another.
+Ids are the job's numbering on each node, from 0 (see [GPU ids](#gpu-ids-and-their-variables)), so
+GPU 0 of one node is not GPU 0 of another.
 
 The populations on a node share its GPUs: with at least as many GPUs as
 populations, each gets every P-th GPU; with fewer, each gets one GPU that others share.
 `PopulationConfig.gpu_slots` (1) is how many simulations run at once on each GPU.
 
 - **Locally** the simulations run on `autonmi.pools.GpuPools`: a pool of spawned processes per GPU,
-  whose workers see only their GPU. Each simulation goes to the GPU with the fewest in flight.
+  whose workers see only their GPU. Each simulation goes to the GPU with the fewest in flight. The
+  script needs the `if __name__ == "__main__":` guard ([GPUs for simulations](../guides/gpus.md)).
 - **Under Dragon** each population's task tools are pinned to its GPU on its node (a Dragon policy
   that names the host and the GPU), so RHAPSODY's native backend runs them on pool workers started for
   that GPU, which see only it. A population of scripted agents may have several GPUs: each new run
@@ -62,6 +62,29 @@ populations, each gets every P-th GPU; with fewer, each gets one GPU that others
   process pool): each task empties the GPU variables in its worker first, since Dragon gives its CPU
   workers every GPU of the job. On a thread pool they run in the agents' process, which AUTONMI leaves
   as it is.
+
+### GPU ids and their variables
+
+- **Under Dragon** the ids are those Dragon lists on the node. Dragon pins each GPU worker:
+  `CUDA_VISIBLE_DEVICES` on NVIDIA GPUs, `ROCR_VISIBLE_DEVICES` on AMD ones.
+- **Locally** they are positions in the list of the variable that lists the job's GPUs:
+  `CUDA_VISIBLE_DEVICES` when it names a GPU, else `ROCR_VISIBLE_DEVICES` when it is set. With
+  `CUDA_VISIBLE_DEVICES=4,6`, GPU 1 is device 6. With neither set, an id is the device's own number.
+
+What each variable holds in a local pool's worker:
+
+| Variable | A GPU's worker, CUDA's listing the GPUs, or neither | A GPU's worker, ROCr's listing them | A worker of CPU simulations |
+|---|---|---|---|
+| `CUDA_VISIBLE_DEVICES` | the GPU's entry | as the job set it | empty |
+| `HIP_VISIBLE_DEVICES` | the GPU's entry | as the job set it | empty |
+| `ROCR_VISIBLE_DEVICES` | as the job set it | the GPU's entry | empty |
+
+CUDA's comes first because Slurm can set both CUDA's and ROCr's, to the same list. On AMD GPUs ROCr's
+applies first, and HIP's and CUDA's are positions in what it leaves. HIP reads its own variable
+before CUDA's, and PyTorch's device count can ignore CUDA's when ROCr's is set, so a worker pinned
+through CUDA's gets HIP's too. Under Dragon, a worker of CPU simulations gets the three variables
+emptied as well. Other variables that Slurm may set, such as `GPU_DEVICE_ORDINAL` and
+`ZE_AFFINITY_MASK`, are left as they are.
 
 ### Rules
 
@@ -85,4 +108,4 @@ Across nodes, with Dragon 0.15 and RHAPSODY with `hosts=`: 3,000 agents in 6 pop
 and three nodes, with the same agents' results on each. GPUs: on one node, and on two nodes with one
 GPU each, `"all"` with 2 populations and `[0]` with 4: every simulation ran on its population's node
 and GPU. More GPUs per node across nodes, and AMD GPUs, are covered only by the Dragon GPU tests, without
-PyTorch.
+PyTorch. The local pools' variables on AMD GPUs are checked only by unit tests.

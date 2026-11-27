@@ -8,7 +8,7 @@ The recovery toy's agents, 4 per population, on populations that the campaign pl
 runtime's nodes, each a Dragon process started by the mini-app's engine on RHAPSODY's native
 backend. `cpu`: each population has 2 CPU workers. `gpu`: GPU-only populations (`workers=0`) on
 `simulation_gpus` (GPUS as JSON, default "all"), one simulation at a time per GPU, each through
-PyTorch when it is here. Every simulation reports the node it ran on and the GPU it saw. The report
+PyTorch when it sees a GPU. Every simulation reports the node it ran on and the GPU it saw. The report
 holds the runtime's nodes and each population's node, GPUs and simulations.
 
 `AUTONMI_KILL_GRACE` sets the mini-app's backend's `kill_grace`: how long a population's process may
@@ -19,7 +19,6 @@ report is written, as `dragon_recovery.py` does.
 from __future__ import annotations
 
 import asyncio
-import importlib.util
 import json
 import os
 import sys
@@ -43,7 +42,7 @@ async def main(mode: str, report: Path, args: list[str]) -> dict:
         toy = recovery_toy.Toy(4 * populations)
         pcfg, gpus = PopulationConfig(workers=2, stagger_interval_s=0.0), None
     elif mode == "gpu":
-        cuda = os.environ.get("AUTONMI_DRAGON_CUDA", "1") == "1" and importlib.util.find_spec("torch") is not None
+        cuda = os.environ.get("AUTONMI_DRAGON_CUDA", "1") == "1" and _torch_sees_a_gpu()
         toy = recovery_toy.Toy(4 * populations, cuda=cuda)
         pcfg = PopulationConfig(workers=0, gpu_slots=1, stagger_interval_s=0.0)
         gpus = json.loads(args[1]) if len(args) > 1 else "all"
@@ -97,6 +96,15 @@ async def main(mode: str, report: Path, args: list[str]) -> dict:
             for r in results
         ],
     }
+
+
+def _torch_sees_a_gpu() -> bool:
+    """Whether PyTorch is here and sees a GPU on this node: a CPU-only build sees none, in the workers too."""
+    try:
+        import torch
+    except ImportError:
+        return False
+    return torch.cuda.is_available()
 
 
 if __name__ == "__main__":
