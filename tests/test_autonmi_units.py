@@ -1,10 +1,13 @@
-"""AUTONMI's framework, piece by piece: the model servers' helpers, the checks across components,
-what a campaign refuses, a population that fails while it starts, and the nudge."""
+"""AUTONMI's framework, piece by piece: the model servers' helpers and counters, the export's set-up,
+the store, the tool service, the MCP servers' helpers, the checks across components, what a campaign
+refuses, a population that fails while it starts, and the nudge."""
 
 from __future__ import annotations
 
 import asyncio
 import json
+import subprocess
+import sys
 import threading
 import time
 from types import SimpleNamespace
@@ -56,9 +59,21 @@ def test_wait_for_servers(tmp_path):
     with FakeVllm(ToolStub()) as server:
         f.write_text(server.url + "\n")
         model = asyncio.run(wait_for_servers(f, tmp_path / "api-key", wait_s=5, poll_s=0.05))
-    assert list(model.endpoints) == [server.url] and model.poll_s == 0.05
+    assert model.endpoints == (server.url,) and model.poll_s == 0.05
     assert model.api_key_file == str(tmp_path / "api-key")
     assert model.thinking_off == {"enable_thinking": False} and model.max_tokens == 512
+    with pytest.raises(TypeError):
+        asyncio.run(wait_for_servers(f, wait_s=0, temperature=1))  # not a ModelSettings field
+
+
+def test_settings_without_thinking_off_or_a_key_send_neither(tmp_path):
+    from autonmi.models import ModelSettings, _model_transports, api_key
+
+    model = ModelSettings(endpoints=("http://a:1",), thinking_off={})
+    (transport,) = _model_transports(model)
+    assert transport.params == {"temperature": 0, "max_tokens": 512} and api_key(model) is None
+    (tmp_path / "api-key").write_text("\n")
+    assert api_key(ModelSettings(api_key_file=str(tmp_path / "api-key"))) is None
 
 
 def test_server_recovery_follows_a_requeued_model_job(tmp_path):
@@ -87,6 +102,160 @@ def test_server_recovery_follows_a_requeued_model_job(tmp_path):
     assert new is not transports[0] and new.base_url == "http://a:9/v1"
     assert _model_recovery(replace(model, outage_s=0), transports) is None
     assert _model_recovery(model, transports).outage_s == 1800.0
+
+
+# --- the model servers' counters ------------------------------------------------------------------
+
+
+def test_parse_sums_vllm_s_metrics_over_their_labels():
+    from autonmi.vllm import parse
+
+    text = "\n".join(
+        [
+            "# HELP vllm:prompt_tokens_total Prompt tokens.",
+            'vllm:prompt_tokens_total{engine="0"} 10.0',
+            'vllm:prompt_tokens_total{engine="1"} 5.0',
+            'vllm:kv_cache_usage_perc{engine="0"} 0.25',
+            'vllm:request_prefill_kv_computed_tokens_bucket{le="1"} 3.0',
+            "vllm:request_prefill_kv_computed_tokens_sum 7.0",
+            "vllm:request_success_created 1700000000.0",
+            'vllm:cache_config_info{block_size="16",enable_prefix_caching="True"} 1.0',
+            "vllm:num_requests_running not-a-number",
+            "process_cpu_seconds_total 3.0",
+        ]
+    )
+    values, info = parse(text)
+    assert values == {
+        "prompt_tokens_total": 15.0,
+        "kv_cache_usage_perc": 0.25,
+        "request_prefill_kv_computed_tokens_sum": 7.0,
+    }
+    assert info == {"block_size": "16", "enable_prefix_caching": "True"}
+
+
+def test_the_sampler_keeps_a_series_per_server_and_counts_a_missed_sample():
+    from fake_vllm import FakeVllm
+
+    from autonmi.conformance.toy import ToolStub
+    from autonmi.mcp import free_ports
+    from autonmi.vllm import VllmSampler
+
+    gone = f"http://127.0.0.1:{free_ports(1)[0]}"  # nothing listens there
+    with FakeVllm(ToolStub()) as server:
+        sampler = VllmSampler([server.url, gone], "EMPTY", interval=60)
+        sampler.start()
+        end = time.monotonic() + 10
+        while not sampler.series[server.url]["t"] and time.monotonic() < end:
+            time.sleep(0.01)
+        sampler.stop()  # and its last sample
+    raw = sampler.raw()
+    assert set(raw) == {"interval_s", "errors", "cache_info", "series"} and raw["interval_s"] == 60
+    up, down = raw["series"][server.url], raw["series"][gone]
+    assert len(up["t"]) == 2 and all(len(v) == 2 for v in up.values())
+    assert up["prompt_tokens_total"] == [0.0, 0.0] and up["request_prefill_kv_computed_tokens_sum"] == [None, None]
+    assert down["t"] == [] and raw["errors"] == 2
+
+
+# --- the export's set-up --------------------------------------------------------------------------
+
+_CONFIGURE_TWICE = """
+import sys
+from pathlib import Path
+from opentelemetry import metrics
+from autonmi.telemetry import Telemetry, configure
+
+run = Path(sys.argv[1])
+shutdown = configure(run, "r1", Telemetry(span_ratio=0, interval_s=60), name="p000")
+metrics.get_meter("units").create_counter("units.calls").add(1)
+shutdown()
+configure(run / "second", "r2")()
+"""
+
+
+def test_configure_sets_the_process_s_providers_once(tmp_path):
+    """In a process of its own, as OpenTelemetry's providers are the process's: the second call,
+    after the first one's shutdown, writes nothing and warns."""
+    out = subprocess.run(
+        [sys.executable, "-c", _CONFIGURE_TWICE, str(tmp_path)], capture_output=True, text=True, timeout=120
+    )
+    assert out.returncode == 0, out.stderr
+    otel = tmp_path / "otel" / "p000"
+    assert [p.name for p in otel.iterdir()] == ["metrics.jsonl"]  # span_ratio 0: no spans
+    metrics = (otel / "metrics.jsonl").read_text()
+    assert (
+        "units.calls" in metrics and '"autonmi.run.id": "r1"' in metrics and '"autonmi.population": "p000"' in metrics
+    )
+    assert not (tmp_path / "second").exists() and "already configured" in out.stderr
+
+
+# --- the store -----------------------------------------------------------------------------------
+
+
+def test_a_process_has_one_store_per_spec_until_it_forgets_it():
+    from autonmi.store import forget_store, open_store
+
+    spec = "memory:units"
+    store = open_store(spec)
+    try:
+        assert open_store(spec) is store
+        store.put("k", 1)
+        store.delete("missing")  # not an error
+        with pytest.raises(KeyError):
+            store.get("missing")
+    finally:
+        forget_store(spec)
+    assert not open_store(spec).contains("k")
+    forget_store(spec)
+    forget_store("memory:never-opened")
+    with pytest.raises(ValueError, match="unknown store spec"):
+        open_store("disk:/tmp/x")
+
+
+# --- the tool service ----------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("why", ["no mcp_urls", "no MCP server"])
+def test_a_tool_service_that_cannot_start_says_so_on_the_control_queue(why):
+    """`mcp_url` is no setting; and a service with no MCP server to connect to tells the agent
+    processes too."""
+    import queue
+
+    from flowgentic.tools.mcp import McpUnavailable
+
+    from autonmi._toolservice import pack, service_main
+    from autonmi.mcp import free_ports
+
+    if why == "no mcp_urls":
+        cfg, error = {"mcp_url": "http://127.0.0.1:1/mcp"}, KeyError
+    else:
+        cfg, error = {"mcp_urls": [f"http://127.0.0.1:{free_ports(1)[0]}/mcp"], "connect_timeout": 1}, McpUnavailable
+    control, replies = queue.Queue(), queue.Queue()
+    with pytest.raises(error):
+        service_main(cfg, queue.Queue(), [replies], control)
+    kind, text = control.get_nowait()
+    assert kind == "service-failed" and "Traceback" in text and len(text) <= 4000
+    assert control.empty()
+    if why == "no MCP server":
+        assert replies.get_nowait() == pack(None)
+
+
+# --- the MCP servers' helpers --------------------------------------------------------------------
+
+_IGNORES_TERM = "import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); print(flush=True); time.sleep(60)"
+
+
+def test_stop_servers_kills_a_server_that_ignores_terminate():
+    from autonmi.mcp import free_ports, stop_servers, wait_port
+
+    ports = free_ports(3)
+    assert len(set(ports)) == 3
+    with pytest.raises(TimeoutError):
+        wait_port(ports[0], 0.3)
+    proc = subprocess.Popen([sys.executable, "-c", _IGNORES_TERM], stdout=subprocess.PIPE)
+    assert proc.stdout is not None
+    proc.stdout.readline()  # its handler is set
+    stop_servers([proc], timeout=0.5)
+    assert proc.wait(10) == -9
 
 
 # --- the checks across components ----------------------------------------------------------------

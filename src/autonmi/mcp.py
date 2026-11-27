@@ -15,7 +15,11 @@ __all__ = ["free_ports", "stop_servers", "wait_port"]
 
 
 def free_ports(n: int) -> list[int]:
-    """Return `n` distinct free ports on 127.0.0.1, all held open while chosen, so none repeats."""
+    """Return `n` distinct ports on 127.0.0.1 that were free when chosen.
+
+    Each is held open until all are chosen, so none repeats. They are released on return, so
+    another process may take one before the server binds it.
+    """
     socks = []
     try:
         for _ in range(n):
@@ -29,7 +33,11 @@ def free_ports(n: int) -> list[int]:
 
 
 def wait_port(port: int, timeout: float) -> None:
-    """Return once something listens on 127.0.0.1:`port`; raise `TimeoutError` after `timeout` seconds."""
+    """Return once something accepts connections on 127.0.0.1:`port`.
+
+    Raises:
+        TimeoutError: Nothing did within `timeout` seconds.
+    """
     end = time.monotonic() + timeout
     while time.monotonic() < end:
         try:
@@ -41,7 +49,10 @@ def wait_port(port: int, timeout: float) -> None:
 
 
 def stop_servers(procs: list[subprocess.Popen], timeout: float = 10.0) -> None:
-    """Terminate `procs`, and kill those still running `timeout` seconds later."""
+    """Terminate `procs`, and kill those still running `timeout` seconds later.
+
+    It does not wait for the killed ones to exit.
+    """
     for proc in procs:
         proc.terminate()
     end = time.monotonic() + timeout

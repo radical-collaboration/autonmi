@@ -1,9 +1,11 @@
 """The model servers' own counters, sampled over a run.
 
-`nvidia-smi` reads a GPU as busy whenever a kernel runs, so it showed 99 % while vLLM ran 10 to 20
-requests. vLLM's Prometheus metrics say what the server does: requests running and waiting,
+A GPU's utilisation counts it busy whenever a kernel runs, so it says little about a vLLM server.
+vLLM's Prometheus metrics (`GET /metrics`) say what the server does: requests running and waiting,
 KV cache use, prompt and generated tokens, prefix-cache queries and hits, preemptions, and the
-prompt tokens it had to compute (not found in its prefix cache).
+prompt tokens it had to compute (not found in its prefix cache). `VllmSampler` reads them from every
+server over a run; the script writes `raw()` to `<run>/vllm/vllm.json`, where
+`autonmi.assemble.verify_vllm` reads it.
 """
 
 from __future__ import annotations
@@ -29,6 +31,17 @@ _LABEL = re.compile(r'(\w+)="([^"]*)"')
 
 
 def fetch(url: str, key: str | None, timeout: float = 5.0) -> str:
+    """Return a server's Prometheus metrics, the text of `GET <url>/metrics`.
+
+    Args:
+        url: The server's base URL, without `/v1`.
+        key: The servers' key, sent as a bearer token; None or `"EMPTY"`: no key.
+        timeout: Seconds to wait for the answer.
+
+    Raises:
+        OSError: The server did not answer, or answered with an error status (urllib's `URLError`
+            and `HTTPError` are `OSError`s).
+    """
     req = urllib.request.Request(
         url.rstrip("/") + "/metrics", headers={"Authorization": f"Bearer {key}"} if key and key != "EMPTY" else {}
     )
@@ -37,7 +50,16 @@ def fetch(url: str, key: str | None, timeout: float = 5.0) -> str:
 
 
 def parse(text: str) -> tuple[dict[str, float], dict[str, str]]:
-    """vLLM's metrics summed over labels, and the labels of `vllm:cache_config_info`."""
+    """Sum vLLM's metrics over their labels, and read the labels of `vllm:cache_config_info`.
+
+    Only `vllm:` lines count. A histogram's `_bucket` and `_created` lines are left out; its `_sum`
+    and `_count` stay. A value that is not a number is skipped.
+
+    Returns:
+        The values by name without the `vllm:` prefix, each summed over its label sets, in vLLM's
+        units: counters since the server started; `kv_cache_usage_perc` a fraction, 1 for a full
+        cache. And the labels of `vllm:cache_config_info` by name, as strings; empty without it.
+    """
     values: dict[str, float] = {}
     cache_info: dict[str, str] = {}
     for line in text.splitlines():
@@ -58,7 +80,22 @@ def parse(text: str) -> tuple[dict[str, float], dict[str, str]]:
 
 
 class VllmSampler(threading.Thread):
-    """Reads each server's metrics every `interval` seconds, into one time series per server."""
+    """Read each server's metrics every `interval` seconds, into one time series per server.
+
+    A daemon thread: `start()` it, and `stop()` it once the run has ended. A server that does not
+    answer misses that sample, counted in `errors`.
+
+    Args:
+        endpoints: The servers' base URLs, without `/v1`.
+        key: The servers' key; None or `"EMPTY"`: no key.
+        interval: Seconds between samples.
+
+    Attributes:
+        series: Per server URL, `"t"`, the samples' times (Unix seconds), and one list per gauge
+            and counter of `parse`, aligned with `"t"`; None where a sample lacked the metric.
+        cache_info: Per server URL, its last `vllm:cache_config_info` labels.
+        errors: Samples missed, a server's failed fetch or parse counting one.
+    """
 
     def __init__(self, endpoints: list[str], key: str | None, interval: float = 2.0) -> None:
         super().__init__(name="vllm-sampler", daemon=True)
@@ -73,6 +110,7 @@ class VllmSampler(threading.Thread):
         self._halt = threading.Event()
 
     def sample(self) -> None:
+        """Take one sample of every server, now."""
         for u in self.endpoints:
             try:
                 values, info = parse(fetch(u, self.key))
@@ -87,17 +125,25 @@ class VllmSampler(threading.Thread):
                 s[name].append(values.get(name))
 
     def run(self) -> None:
+        """Sample every `interval` seconds until `stop`; the thread's body, which `start()` runs."""
         while not self._halt.is_set():
             t = time.monotonic()
             self.sample()
             self._halt.wait(max(self.interval - (time.monotonic() - t), 0.0))
 
     def stop(self) -> None:
+        """Stop sampling, wait up to 30 s for the thread, then take a last sample, after the run."""
         self._halt.set()
         self.join(timeout=30)
-        self.sample()  # the last counters, after the run
+        self.sample()
 
     def raw(self) -> dict:
+        """Return what was sampled, as `vllm.json` holds it.
+
+        Returns:
+            `{"interval_s": interval, "errors": errors, "cache_info": cache_info, "series": series}`,
+            the attributes of the same names.
+        """
         return {
             "interval_s": self.interval,
             "errors": self.errors,

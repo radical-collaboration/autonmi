@@ -13,10 +13,13 @@ from __future__ import annotations
 import asyncio
 import time
 import urllib.request
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from flowgentic.fleet import HTTPTransport, Recovery
 
 __all__ = ["ModelSettings", "api_key", "read_endpoints", "wait_for_servers"]
 
@@ -27,6 +30,8 @@ _THINKING_OFF = {"enable_thinking": False}  # Qwen3's switch; NVIDIA Nemotron 3 
 class ModelSettings:
     """An OpenAI-compatible fleet: where its servers are, and how each call is made.
 
+    Every call is made at temperature 0.
+
     Attributes:
         endpoints: The servers' base URLs, without `/v1`; empty: `endpoints_file`'s.
         endpoints_file: The model job's `endpoints` file, read again after an outage.
@@ -34,12 +39,13 @@ class ModelSettings:
         name: The served model's name.
         max_tokens: Tokens per reply.
         timeout_s: Seconds per call.
-        thinking_off: Chat-template arguments sent with every call; empty: none.
+        thinking_off: Chat-template arguments sent with every call; empty: none, so a reasoning
+            model thinks.
         outage_s: Seconds a call waits for its server to come back; 0: a failed call fails at once.
         poll_s: Seconds between checks of the servers, while waiting for them and during an outage.
     """
 
-    endpoints: Sequence[str] = ()
+    endpoints: tuple[str, ...] = ()
     endpoints_file: str | None = None
     api_key_file: str | None = None
     name: str = "Qwen3-8B"
@@ -51,7 +57,11 @@ class ModelSettings:
 
 
 def read_endpoints(path: str | Path) -> list[str]:
-    """Return the base URLs in a model job's `endpoints` file; none while it is missing or empty."""
+    """Return the base URLs in a model job's `endpoints` file, one per non-blank line.
+
+    Returns:
+        The URLs, stripped; empty while the file is missing or empty, or when `path` is empty.
+    """
     if not path:
         return []
     path = Path(path)
@@ -61,7 +71,7 @@ def read_endpoints(path: str | Path) -> list[str]:
 
 
 def _healthy(url: str, timeout: float = 5.0) -> bool:
-    """Whether the server at `url` answers `/health` (vLLM answers it without a key)."""
+    """Tell whether the server at `url` answers `/health` (vLLM answers it without a key)."""
     try:
         with urllib.request.urlopen(url.rstrip("/") + "/health", timeout=timeout):
             return True
@@ -83,8 +93,12 @@ async def wait_for_servers(
         wait_s: Seconds to wait for every server to answer.
         **settings: More `ModelSettings` fields; `poll_s` also sets how often the servers are asked.
 
+    Returns:
+        The settings, with `endpoints` the servers that answered.
+
     Raises:
         TimeoutError: Not every server answered within `wait_s`.
+        TypeError: A key of `settings` is not a `ModelSettings` field.
     """
     model = ModelSettings(
         endpoints_file=str(endpoints_file), api_key_file=str(api_key_file) if api_key_file else None, **settings
@@ -93,21 +107,27 @@ async def wait_for_servers(
     while True:
         urls = read_endpoints(endpoints_file)
         if urls and all([await asyncio.to_thread(_healthy, u) for u in urls]):
-            return replace(model, endpoints=urls)
+            return replace(model, endpoints=tuple(urls))
         if time.monotonic() > end:
             raise TimeoutError(f"no healthy servers in {endpoints_file} after {wait_s} s (last read: {urls})")
         await asyncio.sleep(model.poll_s)
 
 
 def api_key(model: ModelSettings) -> str | None:
-    """Return the servers' key, read from `model.api_key_file`; None without one."""
+    """Return the servers' key, read from `model.api_key_file`.
+
+    Returns:
+        The key, stripped; None without a key file, or with an empty one.
+
+    Raises:
+        OSError: The key file cannot be read.
+    """
     key = Path(model.api_key_file).read_text().strip() if model.api_key_file else ""
     return key or None
 
 
-def _transport(model: ModelSettings, url: str, key: str | None):
-    """A Flowgentic `HTTPTransport` to one server, with the fleet's settings: temperature 0,
-    `max_tokens`, `timeout_s`, and `thinking_off` as the chat-template arguments of every call."""
+def _transport(model: ModelSettings, url: str, key: str | None) -> HTTPTransport:
+    """Make a Flowgentic `HTTPTransport` to one server, with the fleet's settings."""
     from flowgentic.fleet import HTTPTransport
 
     params: dict[str, Any] = {"temperature": 0, "max_tokens": model.max_tokens}
@@ -117,12 +137,12 @@ def _transport(model: ModelSettings, url: str, key: str | None):
 
 
 def _endpoints_of(model: ModelSettings) -> list[str]:
-    """The fleet's servers: `endpoints`, or else its `endpoints_file`'s."""
+    """Return the fleet's servers: `endpoints`, or else its `endpoints_file`'s."""
     return list(model.endpoints) or read_endpoints(model.endpoints_file or "")
 
 
-def _model_transports(model: ModelSettings) -> list:
-    """One `_transport` per server of the fleet."""
+def _model_transports(model: ModelSettings) -> list[HTTPTransport]:
+    """Make one `_transport` per server of the fleet; raise `ValueError` when it has none."""
     urls = _endpoints_of(model)
     if not urls:
         raise ValueError("the model fleet has no endpoints")
@@ -138,9 +158,12 @@ class _ServerRecovery:
     `poll_s`. The check reads the model job's endpoints and key files again and asks the server's
     `/health`: a server restarted in place comes back at its URL, while a job that was preempted and
     requeued comes back on new ports with a new key. A replica's transport is rebuilt the first time
-    its check finds its URL or the key changed."""
+    its check finds its URL or the key changed.
+    """
 
-    def __init__(self, model: ModelSettings, transports: list, health=_healthy) -> None:
+    def __init__(
+        self, model: ModelSettings, transports: list[HTTPTransport], health: Callable[[str], bool] = _healthy
+    ) -> None:
         self.model = model
         self.health = health
         self.transports = list(transports)
@@ -148,7 +171,7 @@ class _ServerRecovery:
         self.built = [(u, key) for u in _endpoints_of(model)]  # the URL and key of each transport
 
     def _now(self) -> tuple[list[str], str | None] | None:
-        """The model job's servers and key now; None while its files are missing or partial."""
+        """Return the model job's servers and key now; None while its files are missing or partial."""
         try:
             urls = read_endpoints(self.model.endpoints_file or "") or list(self.model.endpoints)
             key = api_key(self.model)
@@ -158,8 +181,8 @@ class _ServerRecovery:
             return None  # a job still starting, or one with another number of servers
         return urls, key
 
-    async def check(self, i: int):
-        """Replica `i`'s transport once its server answers; a new one if its URL or key changed."""
+    async def check(self, i: int) -> HTTPTransport | None:
+        """Return replica `i`'s transport once its server answers, a new one if its URL or key changed."""
         now = await asyncio.to_thread(self._now)
         if now is None or not await asyncio.to_thread(self.health, now[0][i]):
             return None
@@ -170,9 +193,8 @@ class _ServerRecovery:
         return self.transports[i]
 
 
-def _model_recovery(model: ModelSettings, transports: list):
-    """Flowgentic's `Recovery` for the fleet's servers, waiting `outage_s` for a replica to come
-    back; None with `outage_s` 0, where a failed call fails at once."""
+def _model_recovery(model: ModelSettings, transports: list[HTTPTransport]) -> Recovery | None:
+    """Make Flowgentic's `Recovery` for the fleet's servers; None with `outage_s` 0: a failed call fails."""
     if model.outage_s <= 0:
         return None
     from flowgentic.fleet import Recovery

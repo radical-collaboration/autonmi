@@ -8,7 +8,8 @@
   runs, shared by its threads.
 
 Both are Flowgentic `KeyValueStore`s, so Flowgentic's loop keeps the agents' state in them, and both
-hold float64 tensors (`put_tensor`, `get_tensor`).
+hold float64 tensors (`put_tensor`, `get_tensor`). Their `get` raises `KeyError` for a missing key
+without a default, and deleting a missing key is not an error.
 """
 
 from __future__ import annotations
@@ -26,11 +27,14 @@ _stores_lock = threading.Lock()
 def open_store(spec: str) -> MemoryStore | RadexStore:
     """Return this process's store for `spec`, made on the first call and reused after.
 
+    Safe to call from several threads: they all get the same store.
+
     Args:
         spec: `radex:<descriptor>` or `memory:<name>` (see the module's docstring).
 
     Raises:
         ValueError: `spec` is of neither kind.
+        ModuleNotFoundError: A `radex:` spec, and RaDEX is not installed.
     """
     with _stores_lock:
         store = _stores.get(spec)
@@ -47,6 +51,10 @@ def open_store(spec: str) -> MemoryStore | RadexStore:
 
 
 def forget_store(spec: str) -> None:
-    """Drop this process's store for `spec`: the next `open_store(spec)` makes a new one."""
+    """Drop this process's store for `spec`; a spec never opened is not an error.
+
+    The next `open_store(spec)` of a `memory:` spec makes a new, empty store. Flowgentic keeps one
+    RaDEX client per descriptor and process, so that of a `radex:` spec returns the same client.
+    """
     with _stores_lock:
         _stores.pop(spec, None)
