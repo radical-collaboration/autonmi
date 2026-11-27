@@ -246,6 +246,15 @@ class SessionRunner:
         """
         raise RuntimeError(f"agent {agent.id!r} is a remote-side agent, which does not suspend")
 
+    async def aclose(self) -> None:
+        """Wait for the sessions still closing, for at most `timeout_s`.
+
+        A session whose agent was cancelled closes in the background; its population awaits this
+        on its way out, so that its process does not end before its sessions close.
+        """
+        if self._closing:
+            await asyncio.wait(set(self._closing), timeout=self.settings.timeout_s)
+
     def stats(self) -> dict:
         """Return the counts of sessions, turns, failures, and the turns' model and tool calls.
 

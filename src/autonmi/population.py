@@ -237,6 +237,7 @@ async def run_population(
                 from autonmi.remote import runner as session_runner
 
                 runner = session_runner(cfg.remote, agent)
+                stack.push_async_callback(runner.aclose)  # the sessions still closing, before the population ends
             elif isinstance(agent, ScriptedAgent):
                 runner = _ScriptRunner(
                     fleet,

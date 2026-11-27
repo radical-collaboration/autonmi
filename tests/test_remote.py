@@ -8,6 +8,7 @@ agent ends, cancellation included.
 """
 
 import asyncio
+import contextlib
 import json
 
 import pytest
@@ -77,7 +78,16 @@ class FakeSessions:
 
 
 class SlowToClose(FakeSessions):
+    """Sessions that take 0.2 s to close; `all_closing` is set once `closing` of them are closing."""
+
+    def __init__(self, closing=1, **kwargs):
+        super().__init__(**kwargs)
+        self.closing, self.all_closing = closing, asyncio.Event()
+
     async def close(self, session):
+        self.closing -= 1
+        if self.closing <= 0:
+            self.all_closing.set()
         await asyncio.sleep(0.2)
         await super().close(session)
 
@@ -187,7 +197,7 @@ def test_a_cancelled_agent_still_closes_its_session():
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
             await task
-        await asyncio.sleep(0.3)  # longer than a slow close
+        await runner.aclose()  # the close goes on after the cancel; this waits for it
         return runner.stats()
 
     stuck = FakeSessions(stuck={"a0"})
@@ -196,6 +206,29 @@ def test_a_cancelled_agent_still_closes_its_session():
     slow = SlowToClose()
     stats = asyncio.run(cancelled(slow, 0.1))  # the turn has returned; its session is closing
     assert slow.closed == ["session-a0"] and (stats["sessions_closed"], stats["turns"]) == (1, 1)
+
+
+def test_a_cancelled_population_waits_for_its_sessions_to_close(tmp_path):
+    from autonmi.population import run_population
+    from autonmi.store import forget_store, open_store
+
+    sessions = SlowToClose(closing=3)
+    cfg = PopulationConfig(stagger_interval_s=0.0, remote=RemoteAgents(sessions))
+    definition, spec = ToolToy(3, lookups=False), "memory:test-remote-cancelled-population"
+
+    async def main():
+        specs = list(definition.agents())
+        run = asyncio.create_task(run_population(definition, 0, specs, tmp_path, cfg, open_store(spec), spec))
+        await sessions.all_closing.wait()  # every turn has returned; every session is closing
+        run.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await run
+
+    try:
+        asyncio.run(main())  # ends the loop, and so any close still running, once the population ends
+    finally:
+        forget_store(spec)
+    assert sorted(sessions.closed) == sorted(sessions.opened) and len(sessions.closed) == 3
 
 
 def test_a_remote_side_agent_takes_one_user_message_as_its_input():

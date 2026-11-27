@@ -193,7 +193,8 @@ generator's sessions. Messages are OpenAI Chat Completions JSON.
   - with the service's own error, when `open` or `send` raises;
   - with `TimeoutError`, when the session has not opened, or the turn has not returned, after
     `timeout_s`. A session whose `open` timed out or was cancelled is the service's to free.
-- **Closing:** the runner closes the session however the agent ends, cancellation included. A close
+- **Closing:** the runner closes the session however the agent ends, cancellation included. A
+  population waits for its sessions still closing, for at most `timeout_s`, before it ends. A close
   that fails is logged and counted (`close_errors`), and does not change the agent's end.
 - **Sampling:** a session takes none of its own. The pipeline's settings apply.
 - **Usage:** a turn reports no tokens. With the proposal, the fleet counts them.
