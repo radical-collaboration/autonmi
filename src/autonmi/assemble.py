@@ -1,16 +1,18 @@
-"""A run's telemetry: each component's records, checked alone and against each other.
+"""Verify a run's rows and model servers, check the run's components together, and summarize it.
 
     python -m autonmi.assemble RUN_DIR
 
-The run's wfMiniAPI `MiniApp` assembles and verifies the run (workflow-mini-apps' runs of many
-engines): each population's engine is a part of the run with a `MiniApp` of its own; Flowgentic's
-OpenTelemetry export and the application's rows are components, with the verifiers below; the checks
-across them are the functions below, named by import path so that `python -m wfMiniAPI.verify
-RUN_DIR/launcher` runs them again offline. Its report is `launcher/*.wfminiapi.report.json`.
+A campaign's `check()` registers these verifiers on the run's wfMiniAPI `MiniApp` by import path:
+`verify_rows` and `verify_vllm` for components, `simulations_match`, `fleet_calls_match` and
+`tokens_match_the_servers` for the checks across them. The run's manifest and report
+(`launcher/*.wfminiapi.manifest.json`, `*.report.json`) record the paths, and `python -m
+wfMiniAPI.verify RUN_DIR/launcher` imports them from the manifest to verify the run again offline,
+on its own files. So their names and signatures are fixed, and each must still read the files
+earlier runs wrote: otherwise every run recorded before the change fails its offline verification.
 
-What stays here is the summary: the headline figures and time series the demo reports, from the
-verified report, the population checkpoints and the export (`summary.json`). Exit status 0 when the
-run's telemetry is complete and every check passes.
+`assemble` summarizes the verified report, the populations' RHAPSODY checkpoints and Flowgentic's
+export into `summary.json`, and checks nothing again. The command prints the summary's headline and
+each check, and exits 0 when the run's telemetry is complete and every check passes, else 1.
 """
 
 from __future__ import annotations
@@ -21,8 +23,12 @@ import json
 import sys
 from collections import defaultdict
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from autonmi.agent import TASK_COUNTS
+
+if TYPE_CHECKING:
+    from wfMiniAPI.telemetry.run import ComponentReport, Run
 
 __all__ = [
     "assemble",
@@ -49,24 +55,21 @@ def _checkpoint(directory: Path) -> Path | None:
 
 
 def _tasks_of(path: Path) -> dict:
-    """Task events of one population's checkpoint: completed tasks' end times, and counts by type.
+    """Read one population's checkpoint: its first event's time, and its completed tasks' end times.
+
     A population's engine runs only its agents' task tools, so every completed task is one of
-    theirs (the `simulations` of the rows)."""
-    counts: dict[str, int] = defaultdict(int)
-    sim_ends, sim_runs, first = [], [], None
+    theirs (the `simulations` of the rows).
+    """
+    sim_ends, first = [], None
     for rec in _jsonl(path):
         if rec.get("section") != "event":
             continue
-        et = rec.get("event_type", "")
         t = rec.get("event_time")
         if first is None and t is not None:
             first = t
-        counts[et] += 1
-        if et == "TaskCompleted":
+        if rec.get("event_type") == "TaskCompleted":
             sim_ends.append(t)
-            if rec.get("duration_seconds") is not None:
-                sim_runs.append(rec["duration_seconds"])
-    return {"counts": dict(counts), "sim_ends": sorted(sim_ends), "sim_run_s": sim_runs, "t0": first}
+    return {"sim_ends": sorted(sim_ends), "t0": first}
 
 
 _VLLM_COUNTERS = {
@@ -79,16 +82,25 @@ _VLLM_COUNTERS = {
 }
 
 
-def verify_vllm(files):
-    """The model servers' own counters over the run (`vllm.json`, the demo's `VllmSampler` series):
-    each server sampled at least twice. Counts the run's prompt and generated tokens and successful
-    requests, summed over the servers.
+def verify_vllm(files: str | Path) -> ComponentReport:
+    """Verify the model servers' own counters over the run, and count what the servers served.
 
-    A server restarted in the run (its counters went down) or a model job that moved (requeued on
-    new endpoints, `endpoints_at_end` in `vllm.json`, which the sampler did not follow) leaves
-    counters that do not cover the run: the counts say `comparable: False`, and why, and
-    `tokens_match_the_servers` does not compare them. Both are outages the fleet waits out
-    (`autonmi.models`), not a failed run."""
+    Reads `vllm.json` as a mini-app writes it: an `autonmi.vllm.VllmSampler`'s `raw()`, and, when
+    the mini-app could read them, the model job's endpoints at the run's end (`endpoints_at_end`).
+    A server that restarted during the run (a counter went down), or a model job that moved
+    (requeued on endpoints the sampler did not follow), leaves counters that do not cover the run:
+    the counts then say `comparable: False`, and why, and `tokens_match_the_servers` does not
+    compare them. Both are outages the fleet waits out (`autonmi.models`), not a failed run.
+
+    Args:
+        files: The component's directory, `RUN_DIR/vllm`.
+
+    Returns:
+        Complete when `vllm.json` exists and every server was sampled at least twice. The counts
+        hold `prompt_tokens`, `generation_tokens`, `requests` (successful), `prefix_cache_queries`,
+        `prefix_cache_hits` and `preemptions` over the run, summed over the servers; then
+        `servers`, `sample_errors`, `comparable` and `not_comparable`.
+    """
     from wfMiniAPI.telemetry.run import ComponentReport
 
     path = Path(files) / "vllm.json"
@@ -111,7 +123,7 @@ def verify_vllm(files):
     moved = sorted(set(raw.get("endpoints_at_end") or raw.get("series", {})) - set(raw.get("series", {})))
     if moved:
         not_comparable.append(f"the model job moved to {', '.join(moved)}: the sampler read the first servers only")
-    counts = {k: int(v) for k, v in totals.items()}
+    counts: dict = {k: int(v) for k, v in totals.items()}
     counts.update(
         servers=len(raw.get("series", {})),
         sample_errors=raw.get("errors", 0),
@@ -121,10 +133,21 @@ def verify_vllm(files):
     return ComponentReport(not reasons, counts=counts, reasons=tuple(reasons))
 
 
-def tokens_match_the_servers(run):
-    """The tokens and successful calls Flowgentic's fleets counted equal the model servers' own
-    counters over the run (`flowgentic.telemetry`'s `check_servers`): prompt tokens, generated
-    tokens, and successful requests."""
+def tokens_match_the_servers(run: Run) -> tuple[bool, dict]:
+    """Check the tokens and successful calls the fleets counted against the model servers' counters.
+
+    Compares the prompt tokens, generated tokens and successful requests in Flowgentic's export
+    (`flowgentic.telemetry`'s `check_servers`) with the servers' counters over the run, as
+    `verify_vllm` counted them. Passes without comparing when those counters do not cover the run.
+
+    Args:
+        run: The run, as wfMiniAPI gives it to a check: the verdicts of its `flowgentic` and `vllm`
+            components.
+
+    Returns:
+        Whether the counts match, and the detail: each count from both sides and the problems
+        found, or `compared: False` and why.
+    """
     from autonmi.telemetry import _read
 
     v = run.components["vllm"]["counts"]
@@ -151,14 +174,23 @@ _CATEGORY = {
     "model_queued": "waiting",
     "tool_wait": "waiting",
     "model_request": "model_request",
-}  # Flowgentic's states, in the three the demo reports
+}  # Flowgentic's agent states, in the three categories of `agent_states_over_time`
 
 
-def verify_rows(files):
-    """The agents' rows: one file per population. Counts the agents, by how each ended (finished,
-    done without its result, failed, cancelled, interrupted); their model calls; per population, the
-    tasks AUTONMI recorded for its agents (`tasks_ok`, ...) and the simulations the application
-    counted (`simulations`, where its rows give it); and the agents whose two counts differ."""
+def verify_rows(files: str | Path) -> ComponentReport:
+    """Verify the agents' rows, one file per population (`agents-p000.jsonl`, ...), and count them.
+
+    Args:
+        files: The component's directory, `RUN_DIR/app`.
+
+    Returns:
+        Complete when there is at least one rows file. The counts hold `agents`; `ends`, the agents
+        by how each ended (finished, done without its result, or the row's status: failed,
+        cancelled, interrupted); `model_calls`; `tasks`, per population, the task counts AUTONMI
+        recorded for its agents (`tasks_ok`, ...), or None when no row has them; `simulations`,
+        per population, the application's own count where its rows give one; and the agents whose
+        two counts differ (`simulations_differ`, the first 20, and `simulations_differ_count`).
+    """
     from wfMiniAPI.telemetry.run import ComponentReport
 
     found = sorted(Path(files).glob("agents-p*.jsonl"))
@@ -202,20 +234,32 @@ def verify_rows(files):
 
 
 def _end(row: dict) -> str:
-    """How an agent ended: finished (done, with its result), done without its result, or its status."""
+    """Return how an agent ended: finished (done, with its result), done without its result, or its status."""
     status = row.get("status")
     if status == "done":
         return "finished" if row.get("finished") else "done_without_result"
     return status or "unknown"
 
 
-def simulations_match(run):
-    """Per population, the tasks its engine completed and failed equal those AUTONMI recorded for
-    its agents (`tasks_ok`, `tasks_failed`); and the application's own count, where it gives one
-    (`simulations`), equals the tasks its agents completed, agent by agent. A population's engine
-    runs only its agents' task tools, so every task it ran counts. A population with no part (no
-    RHAPSODY telemetry: `PopulationConfig.rhapsody_telemetry=False`) is left out; one whose part was
-    handed out but never reported already makes the run's telemetry incomplete."""
+def simulations_match(run: Run) -> tuple[bool, dict]:
+    """Check each population's engine tasks against the tasks recorded for its agents.
+
+    Per population, the tasks its engine completed and failed must equal the `tasks_ok` and
+    `tasks_failed` AUTONMI recorded for its agents, and the application's own count, where its rows
+    give one (`simulations`), must equal the tasks each agent completed. A population's engine runs
+    only its agents' task tools, so every task it ran counts. Rows without AUTONMI's task counts
+    compare the application's count with the engine's completed tasks instead. A population with
+    no part (`PopulationConfig.rhapsody_telemetry=False`) is left out; one whose part was handed
+    out but never reported has already made the run's telemetry incomplete.
+
+    Args:
+        run: The run, as wfMiniAPI gives it to a check: its parts and the verdict of its
+            `application` component.
+
+    Returns:
+        Whether the counts match, and the detail: the engine's counts, the recorded ones, the
+        application's, the agents whose count differs, and the populations left out.
+    """
     app = run.components["application"]["counts"]
     engine = {
         name: {
@@ -245,9 +289,19 @@ def simulations_match(run):
     }
 
 
-def fleet_calls_match(run):
-    """The fleets' successful model calls in Flowgentic's export equal the calls in the agents' rows
-    (a call that took several requests, as after an outage, is one call)."""
+def fleet_calls_match(run: Run) -> tuple[bool, dict]:
+    """Check the fleets' successful model calls in Flowgentic's export against the agents' rows.
+
+    A call that took several requests, as after an outage, is one call.
+
+    Args:
+        run: The run, as wfMiniAPI gives it to a check: the verdicts of its `flowgentic` and
+            `application` components.
+
+    Returns:
+        Whether the counts match, and the detail: both counts, and the export's failed calls,
+        requests and retries.
+    """
     f = run.components["flowgentic"]["counts"]
     calls = f.get("fleet_calls")
     ok = None if calls is None else calls - f.get("failed_calls", 0)
@@ -262,7 +316,21 @@ def fleet_calls_match(run):
 
 
 def assemble(run_dir: str | Path) -> dict:
-    """The run's summary, from its verified report and its files; writes `summary.json`."""
+    """Summarize a run into `RUN_DIR/summary.json`, from its verified report and its files.
+
+    Reads `campaign.json`, the run's MiniApp report (`launcher/*.wfminiapi.report.json`), each
+    population's RHAPSODY checkpoint and `population.json`, and Flowgentic's export (`otel/`).
+    Checks nothing again: without exactly one report, the summary's `telemetry_complete` check
+    fails and `ok` is false.
+
+    Returns:
+        The summary, as written; the docs' run directory reference lists its keys.
+
+    Raises:
+        FileNotFoundError: The run has no `campaign.json`.
+        ValueError: `campaign.json`, the report or a checkpoint is not valid JSON, as a checkpoint
+            cut short when its run was killed.
+    """
     run = Path(run_dir)
     campaign = json.loads((run / "campaign.json").read_text())
     reports = glob.glob(str(run / "launcher" / "*.wfminiapi.report.json"))
@@ -350,7 +418,7 @@ def assemble(run_dir: str | Path) -> dict:
 
 
 def _where(run: Path, name: str) -> dict:
-    """Where population `name` ran: its process's node, and the nodes its engine's workers could use."""
+    """Return where population `name` ran: its process's node, and the nodes its engine's workers could use."""
     try:
         stats = json.loads((run / "populations" / name / "population.json").read_text())
     except (OSError, ValueError):
@@ -359,6 +427,14 @@ def _where(run: Path, name: str) -> dict:
 
 
 def main(argv: list[str]) -> int:
+    """Assemble the run directory `argv[1]`, and print the summary's headline and each check.
+
+    Args:
+        argv: The command line, as `sys.argv`: the program, then the run directory.
+
+    Returns:
+        The exit status: 0 when the summary says `ok`, else 1.
+    """
     s = assemble(argv[1])
     print(
         json.dumps(
