@@ -157,7 +157,11 @@ class AgentDefinition(Protocol):
     knobs: Any
 
     def agents(self) -> Iterable[AgentSpec]:
-        """Return every agent of the campaign, in order: the same agents, with unique ids, on every call."""
+        """Return every agent of the campaign, in order: the same agents, with unique ids, on every call.
+
+        Called in the mini-app's process at `Campaign.run()`, which splits them in order into
+        populations, and again at `Campaign.check()`.
+        """
 
     def build(self, pop: PopulationContext) -> Any:
         """Build the agent of one population.
@@ -171,7 +175,9 @@ class AgentDefinition(Protocol):
     def stub(self, replica: int) -> Any:
         """Return a stub model, as a Flowgentic transport, for runs without model servers.
 
-        Its replies depend only on the agent (`flowgentic.host.current_agent()`) and the messages.
+        Called in the population's process after `build`, once per replica, when the population has
+        no `model`. Its replies depend only on the agent (`flowgentic.host.current_agent()`) and the
+        messages.
 
         Args:
             replica: Which of the population's stub replicas this is, from 0 to
@@ -185,29 +191,32 @@ class AgentDefinition(Protocol):
         `agent_id` and `finished` (the agent delivered its result: true only when its status is
         done), and anything else the application keeps. It may carry `simulations`, the
         application's own count of its agent's tasks that completed: the run checks it against
-        AUTONMI's, agent by agent. AUTONMI adds `ROW_FIELDS`: `status`, `error`, `t_start`, `t_end`,
-        `suspensions`, `model_calls`, `model_wait_s`, `model_service_s`, and the agent's tasks by how
-        they ended (`TASK_COUNTS`, from the tool runtime's records); the application sets none of
-        these. Rows are written to `<run>/app/agents-p<index>.jsonl`.
+        AUTONMI's, agent by agent. AUTONMI adds the fields in `ROW_FIELDS`, which the application sets
+        none of. Rows are written to `<run>/app/agents-p<index>.jsonl`.
         """
 
     def verify(self, rows: list[dict], store: Any) -> list[Check]:
         """Check the whole campaign's rows, in the mini-app's process at `Campaign.check()`.
 
-        It does not raise: a failure is a `Check` that did not pass.
-
         Args:
             rows: Every agent's row, population by population, with AUTONMI's fields.
             store: The campaign's store, which the populations wrote to.
+
+        Returns:
+            The application's checks. It does not raise: a failure is a `Check` that did not pass.
         """
 
     def services(self, run_dir: Path, servers: int = 1) -> tuple[list, list[str]]:
-        """Start the application's MCP servers, in the mini-app's process at `Campaign.start_services()`.
+        """Start the application's MCP servers, and return once each listens.
+
+        Called at `Campaign.start_services()`, in a thread of the mini-app's process, so it may block.
+        The campaign stops the processes at `stop_services()`, with `autonmi.mcp.stop_servers`.
 
         Args:
-            run_dir: The directory for the servers' files, `<run>/services`.
+            run_dir: The directory for the servers' files, `<run>/services`, which may not exist yet.
             servers: How many servers to start.
 
         Returns:
-            The servers' processes and their URLs; `([], [])` for an application without MCP servers.
+            The servers' processes (`subprocess.Popen`) and their URLs; `([], [])` for an application
+            without MCP servers.
         """
