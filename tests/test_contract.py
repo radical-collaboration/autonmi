@@ -1,12 +1,25 @@
-"""The agent contract's behaviour in the framework: a failed simulation in a scripted agent (fails the
-agent, or is read as a value when the agent asks for it); the task counts AUTONMI adds to rows, and
-the run's checks on them; the agents counted by how they ended."""
+"""The agent contract: as the docs publish it, the clauses the conformance kit prints; and its behaviour
+in the framework: a failed simulation in a scripted agent (fails the agent, or is read as a value when
+the agent asks for it); the task counts AUTONMI adds to rows, and the run's checks on them; the agents
+counted by how they ended."""
 
 from __future__ import annotations
 
+import re
 import time
+from pathlib import Path
 
 import pytest
+
+
+def test_the_docs_publish_the_clauses_the_kit_prints():
+    from autonmi.conformance._checks import CLAUSES
+
+    page = (Path(__file__).parents[1] / "docs" / "concepts" / "agents.md").read_text()
+    clauses = re.findall(r"^- \*\*(C\d+)\.\*\* (.+?)(?=^- |^$|\Z)", page, re.MULTILINE | re.DOTALL)
+    assert [(n, " ".join(text.split())) for n, text in clauses] == list(CLAUSES.items())
+    assert len(re.findall(r"\*\*C\d+\.\*\*", page)) == len(CLAUSES)  # no clause the list above misses
+    assert list(CLAUSES) == [f"C{i}" for i in range(1, len(CLAUSES) + 1)]
 
 
 def halve(x: float) -> float:

@@ -101,6 +101,8 @@ def test_assign_hosts_places_components_in_contiguous_blocks():
     assert assign_hosts(0, ["a"]) == []
     with pytest.raises(ValueError, match="no nodes"):
         assign_hosts(2, [])
+    with pytest.raises(ValueError, match="cannot place -1"):
+        assign_hosts(-1, ["a"])
 
 
 def test_the_local_runtime_has_one_node_and_ignores_placements():
@@ -138,6 +140,11 @@ def test_a_dragon_runtime_names_its_nodes_this_one_first_and_places_by_host(drag
     assert [_host(p.policy) for p in dragon.procs] == ["n0", None]
     with pytest.raises(ValueError, match="not a node of this runtime"):  # before Dragon sees it
         rt.queue(8, host="nowhere")
+    with pytest.raises(ValueError, match="not a node of this runtime"):
+        rt.start(print, (), "r", host="nowhere")
+    assert len(dragon.procs) == 2
+    with pytest.raises(ValueError, match="2 GiB or less"):
+        DragonRuntime(manager_gib=2.5)
 
 
 # --- the campaign's placement -------------------------------------------------------------------------
@@ -398,6 +405,23 @@ def test_a_gpu_pin_names_the_population_s_node_and_its_gpu(dragon):
     assert (policy.host_name, policy.gpu_affinity) == ("n2", [0])
     with pytest.raises(ValueError, match="GPU 1 is not on Dragon node 'n2'"):
         on_dragon_gpu(agent, [1], "n2")
+    with pytest.raises(ValueError, match="one GPU for now"):
+        on_dragon_gpu(agent, [0, 1], "n1")
+
+
+def test_a_task_tool_with_its_own_process_template_is_not_pinned(dragon):
+    import dataclasses
+
+    from recovery_toy import Toy
+
+    from autonmi._placement import pinned
+    from autonmi.agent import PopulationContext
+
+    agent = Toy(1).build(PopulationContext(index=0, agent_ids=["a0"], store=None, store_spec="", run_dir=".", knobs={}))
+    tool = agent.simulate
+    task = {**tool.task, "task_backend_specific_kwargs": {"process_template": {}}}
+    with pytest.raises(ValueError, match="cannot be pinned to a GPU"):
+        pinned(dataclasses.replace(tool, task=task), "n1", 0)
 
 
 # --- under Dragon, by hand ------------------------------------------------------------------------------

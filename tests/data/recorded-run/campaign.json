@@ -1,0 +1,69 @@
+{
+ "application": "tool-toy",
+ "knobs": {
+  "agents": 100,
+  "lookups": true
+ },
+ "config": {
+  "run_dir": "/tmp/pytest/test_under_dragon0/run",
+  "populations": 2,
+  "population": {
+   "workers": 4,
+   "stagger_batch": 100,
+   "stagger_interval_s": 0.01,
+   "gc_threshold": 100000,
+   "cap_requests": 96,
+   "cap_tokens": 235000,
+   "reply_reserve": 64,
+   "stub_replicas": 1,
+   "share": 1.0,
+   "resource_poll_interval": 1.0,
+   "reuse_event_loop": false,
+   "backend": "concurrent",
+   "executor": null,
+   "gpus": null,
+   "gpu_slots": 1,
+   "host": null,
+   "retries": 2,
+   "max_retries": null,
+   "rhapsody_telemetry": true,
+   "node_samplers": null,
+   "max_live": null,
+   "model": {
+    "endpoints": [
+     "http://127.0.0.1:38195",
+     "http://127.0.0.1:36921"
+    ],
+    "endpoints_file": "/tmp/pytest/test_under_dragon0/fleet/endpoints",
+    "api_key_file": "/tmp/pytest/test_under_dragon0/fleet/api-key",
+    "name": "Qwen3-8B",
+    "max_tokens": 512,
+    "timeout_s": 600.0,
+    "thinking_off": {
+     "enable_thinking": false
+    },
+    "outage_s": 1800.0,
+    "poll_s": 5.0
+   },
+   "otel": null
+  },
+  "mcp_clients": 8,
+  "mcp_per_client": 16,
+  "service_timeout_s": 120.0,
+  "runtime": "dragon",
+  "mcp_servers": 4,
+  "toolservices": 8,
+  "telemetry": {
+   "span_ratio": 0.1,
+   "interval_s": 10.0,
+   "span_queue": 65536,
+   "exemplars": false
+  },
+  "timeout_s": null,
+  "cancel_grace_s": 60.0,
+  "store_managers": 4,
+  "store_manager_gib": 2.0,
+  "simulation_gpus": null
+ },
+ "session": "asyncflow.session.daf8ca85"
+}

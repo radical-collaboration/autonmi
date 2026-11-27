@@ -2,10 +2,11 @@
 
 AUTONMI's notable changes, newest first, in the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## Unreleased
+## 0.1.0 - Unreleased
 
 ### Added
 
+- Releases: a `v*` tag builds the wheel, the sdist and the documentation (zipped, to open without a server) and attaches them, with `requirements.txt`, to the tag's GitHub release. CONTRIBUTING.md has the checklist.
 - Lint rules for ruff, with a ratchet for the files written before them, and a blocking `lint` job in CI.
 - pre-commit hooks: ruff, ruff-format, and checks for private keys, large files, trailing whitespace and final newlines.
 - A `pyright` job in CI, in basic mode, that fails when its error count rises above 53.
@@ -19,9 +20,11 @@ AUTONMI's notable changes, newest first, in the format of [Keep a Changelog](htt
 - `autonmi.models.ModelSettings`, a frozen dataclass of the model servers' settings, each default held once.
 - `autonmi.agent.TASK_COUNTS` and `ROW_FIELDS`: the fields AUTONMI adds to every row, defined once.
 - Google-style docstrings for `autonmi.models`, `autonmi.telemetry`, `autonmi.vllm`, `autonmi.store` and `autonmi.mcp`, in the API reference: the model settings' fields, the units and shape of the servers' counters, and that `autonmi.telemetry.configure` sets the process's OpenTelemetry providers once per process.
+- `autonmi.pools`' API reference says what a dead worker costs under each executor, how GPUs are numbered and pinned, and why a script on spawned pools needs the `if __name__ == "__main__":` guard. The placement page lists what each GPU variable holds in a local worker.
 
 ### Changed
 
+- The dependencies have upper bounds: RHAPSODY and AsyncFlow below 0.9, Flowgentic below 0.7, wfMiniAPI below 0.4. Flowgentic 0.6.0 installs from its release's wheel, without its `rhapsody` extra, which caps RHAPSODY below 0.8.
 - One environment. The framework's dependencies are the base ones; `requirements.txt` replaces `requirements-ci.txt`, `requirements-framework.txt` and `requirements-live.txt`, and installs wfMiniAPI from its commit, without a clone. The `framework` and `demo` extras are gone; `pytest-cov` is in the `test` extra.
 - `import autonmi` imports the names it exports at once.
 - CI: one `tests` job replaces `unit`, `framework` and `live`.
@@ -41,4 +44,6 @@ AUTONMI's notable changes, newest first, in the format of [Keep a Changelog](htt
 - The tests no longer leave `rhapsody.session.*` and `asyncflow.session.*` directories in the checkout: they run in a temporary directory.
 - The example mini-app and the docs' examples give AsyncFlow a work directory inside the run, so a run leaves no `asyncflow.session.*` directory in the working directory.
 - The Dragon GPU tests pass on AMD GPUs: when `CUDA_VISIBLE_DEVICES` names no GPU, the toy simulation reports `ROCR_VISIBLE_DEVICES`, with which Dragon pins AMD GPUs; and `tests/dragon_nodes.py gpu` uses PyTorch only when it is installed.
-- Local GPU pools pin their workers with `CUDA_VISIBLE_DEVICES` when the job sets both it and `ROCR_VISIBLE_DEVICES`, as Slurm can on NVIDIA nodes. Before, they set only `ROCR_VISIBLE_DEVICES` there, which CUDA ignores, so each worker saw every GPU of the job. They also pin `HIP_VISIBLE_DEVICES` when it lists GPUs, since HIP reads it before `CUDA_VISIBLE_DEVICES`. `simulation_gpus="all"` without Dragon also counts `CUDA_VISIBLE_DEVICES` first. With `ROCR_VISIBLE_DEVICES` empty and `CUDA_VISIBLE_DEVICES` unset, a pool now finds no GPU instead of pinning `CUDA_VISIBLE_DEVICES`.
+- Local GPU pools pin their workers with `CUDA_VISIBLE_DEVICES` when the job sets both it and `ROCR_VISIBLE_DEVICES`, as Slurm can on NVIDIA nodes. Before, they set only `ROCR_VISIBLE_DEVICES` there, which CUDA ignores, so each worker saw every GPU of the job. `simulation_gpus="all"` without Dragon also counts `CUDA_VISIBLE_DEVICES` first. With `ROCR_VISIBLE_DEVICES` empty and `CUDA_VISIBLE_DEVICES` unset, a pool now finds no GPU instead of pinning `CUDA_VISIBLE_DEVICES`.
+- A local GPU worker gets `HIP_VISIBLE_DEVICES` set to its GPU's position among those `ROCR_VISIBLE_DEVICES` leaves visible, whether or not the job set it. On AMD GPUs HIP reads it before `CUDA_VISIBLE_DEVICES`, as a position in ROCr's list, and PyTorch's device count can ignore `CUDA_VISIBLE_DEVICES` when `ROCR_VISIBLE_DEVICES` is set. Before, with both set to a list such as `4,6` (Slurm can set both), GPU 1's worker saw no GPU, and with `0,1` its PyTorch counted every GPU of the job; pinned through `ROCR_VISIBLE_DEVICES`, a `HIP_VISIBLE_DEVICES` that the job set could leave it no GPU, or make PyTorch raise.
+- The Dragon GPU tests check what CUDA sees only when PyTorch sees a GPU. With a CPU-only PyTorch they failed, though the placement was right.

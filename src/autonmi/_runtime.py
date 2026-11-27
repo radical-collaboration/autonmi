@@ -29,6 +29,16 @@ GiB = 1024**3
 
 
 class LocalRuntime:
+    """Components in threads of this process, a memory store and `queue.Queue`s, on one node.
+
+    Attributes:
+        kind: `"local"`.
+        head: this machine's hostname.
+        nodes: `[head]`.
+        threads: the threads `start` started.
+        spec: the store's spec once `start_store` has run, else None.
+    """
+
     kind = "local"
 
     def __init__(self) -> None:
@@ -38,19 +48,26 @@ class LocalRuntime:
         self.nodes = [self.head]
 
     async def start_store(self) -> str:
+        """Return a new memory store's spec (`memory:<name>`): the store lives in this process."""
         self.spec = f"memory:{uuid.uuid4().hex}"
         return self.spec
 
     def queue(self, maxsize: int = 0, host: str | None = None):
+        """Return a `queue.Queue` of at most `maxsize` items (0: no limit). `host` is ignored."""
         return queue.Queue(maxsize)
 
     def start(self, target: Callable, args: tuple, name: str, host: str | None = None):
+        """Start `target(*args)` in a daemon thread named `name`, and return the thread. `host` is ignored."""
         t = threading.Thread(target=target, args=args, name=name, daemon=True)
         t.start()
         self.threads.append(t)
         return t
 
     async def stop(self) -> None:
+        """Wait up to 30 s for each thread `start` started, then forget the store.
+
+        A thread still running after its 30 s is left to run: it is a daemon.
+        """
         from autonmi.store import forget_store
 
         for t in self.threads:
@@ -60,6 +77,26 @@ class LocalRuntime:
 
 
 class DragonRuntime:
+    """Components as Dragon processes, Dragon queues and RaDEX's store, over every node of the runtime.
+
+    It can be built outside Dragon: `nodes` and `head` are read from Dragon the first time they are
+    asked for. Everything else needs a process under `dragon`.
+
+    Args:
+        managers: RaDEX's managers on each node.
+        manager_gib: each manager's memory, in GiB, at most 2.
+
+    Attributes:
+        kind: `"dragon"`.
+        managers: RaDEX's managers on each node.
+        manager_gib: each manager's memory, in GiB.
+        data: RHAPSODY's `DragonDataBackend` once `start_store` has run, else None.
+        procs: the processes `start` started.
+
+    Raises:
+        ValueError: `manager_gib` is above 2.
+    """
+
     kind = "dragon"
 
     def __init__(self, managers: int = 4, manager_gib: float = 2.0) -> None:
@@ -73,7 +110,7 @@ class DragonRuntime:
 
     @property
     def nodes(self) -> list[str]:
-        """The runtime's nodes by hostname, as Dragon's policies name them: this process's first."""
+        """The runtime's nodes by hostname, as Dragon's policies name them, this process's first."""
         if self._nodes is None:
             from dragon.native.machine import Node, System
             from dragon.native.machine import current as current_node
@@ -98,7 +135,7 @@ class DragonRuntime:
         return Policy(placement=Policy.Placement.HOST_NAME, host_name=host)
 
     async def start_store(self) -> str:
-        """RaDEX's dictionary, with `managers` managers on every node of the runtime."""
+        """Start RaDEX's dictionary, `managers` managers on every node, and return its spec (`radex:<descriptor>`)."""
         from rhapsody.backends.data.dragon import DragonDataBackend
 
         n = len(self.nodes)
@@ -112,10 +149,13 @@ class DragonRuntime:
         return "radex:" + self.data.endpoints[0].serialize()
 
     def queue(self, maxsize: int = 4096, host: str | None = None):
-        """Return a Dragon queue, in `host`'s memory when given, else where Dragon puts it.
+        """Return a Dragon queue of at most `maxsize` items, in `host`'s memory when given.
 
-        A campaign puts every tool-service queue on the services' node, whichever side reads it
-        (`Campaign.start_services`).
+        Without `host`, Dragon places it. A campaign puts every tool-service queue on the services'
+        node, whichever side reads it (`Campaign.start_services`).
+
+        Raises:
+            ValueError: `host` is not a node of this runtime.
         """
         from dragon.native.queue import Queue
 
@@ -125,7 +165,13 @@ class DragonRuntime:
         return Queue(maxsize=maxsize, block_size=4096, policy=policy)
 
     def start(self, target: Callable, args: tuple, name: str, host: str | None = None):
-        """Start `target(*args)` as a Dragon process, on `host` when given, else where Dragon puts it."""
+        """Start `target(*args)` as a Dragon process, on `host` when given, else where Dragon puts it.
+
+        Returns the process. `name` is not used: the local runtime names its threads with it.
+
+        Raises:
+            ValueError: `host` is not a node of this runtime.
+        """
         from dragon.native.process import Process
 
         policy = self._policy(host)
@@ -135,6 +181,10 @@ class DragonRuntime:
         return p
 
     async def stop(self) -> None:
+        """Wait up to 60 s for each process `start` started, then shut the store down.
+
+        A process still running after its 60 s is left to Dragon.
+        """
         for p in self.procs:
             try:
                 p.join(timeout=60)

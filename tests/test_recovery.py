@@ -113,7 +113,7 @@ def test_gpu_pools_do_not_deadlock_when_a_worker_dies_while_tasks_are_submitted(
         sys.path.insert(0, {str(HERE)!r})
         from concurrent.futures.process import BrokenProcessPool
         from recovery_toy import simulate
-        from autonmi.pools import GpuPools
+        from autonmi.pools import _GPU_VARIABLES, GpuPools
 
         def watchdog():
             time.sleep(40)
@@ -122,7 +122,7 @@ def test_gpu_pools_do_not_deadlock_when_a_worker_dies_while_tasks_are_submitted(
                 os.kill(p.pid, signal.SIGKILL)
             os._exit(3)
 
-        for v in ("CUDA_VISIBLE_DEVICES", "ROCR_VISIBLE_DEVICES", "HIP_VISIBLE_DEVICES"):
+        for v in _GPU_VARIABLES:
             os.environ.pop(v, None)
         pools = GpuPools([0], slots=2)
         pools.submit(simulate, 0).result(timeout=60)  # both workers up
@@ -359,6 +359,19 @@ def _no_gpu_variables(monkeypatch) -> None:
         monkeypatch.delenv(name, raising=False)
 
 
+def test_pools_refuse_no_worker_and_no_gpu():
+    from autonmi.pools import GpuPools, SpawnPool, _split_gpus
+
+    with pytest.raises(ValueError, match="at least one worker"):
+        SpawnPool(0)
+    with pytest.raises(ValueError, match="at least one GPU"):
+        GpuPools([])
+    with pytest.raises(ValueError, match="at least one slot"):
+        GpuPools([0], slots=0)
+    with pytest.raises(ValueError, match="no simulation GPUs"):
+        _split_gpus([], 0, 1)
+
+
 def test_gpu_pools_give_each_task_one_gpu_and_spread_them(monkeypatch):
     _no_gpu_variables(monkeypatch)
     from recovery_toy import simulate
@@ -405,10 +418,11 @@ def test_gpu_ids_are_positions_in_the_jobs_list(monkeypatch):
     from autonmi.pools import GpuPools, _gpu_env, _local_gpus, _split_gpus
 
     _no_gpu_variables(monkeypatch)
-    assert _gpu_env(3) == {"CUDA_VISIBLE_DEVICES": "3"} and _local_gpus() in ([], list(range(len(_local_gpus()))))
+    assert _gpu_env(3) == {"CUDA_VISIBLE_DEVICES": "3", "HIP_VISIBLE_DEVICES": "3"}
+    assert _local_gpus() in ([], list(range(len(_local_gpus()))))
     assert _gpu_env("") == {"CUDA_VISIBLE_DEVICES": "", "ROCR_VISIBLE_DEVICES": "", "HIP_VISIBLE_DEVICES": ""}
     monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "4,6")
-    assert _gpu_env(1) == {"CUDA_VISIBLE_DEVICES": "6"} and _local_gpus() == [0, 1]
+    assert _gpu_env(1) == {"CUDA_VISIBLE_DEVICES": "6", "HIP_VISIBLE_DEVICES": "6"} and _local_gpus() == [0, 1]
     with pytest.raises(ValueError, match="not one of this job's"):
         _gpu_env(2)
     pools = GpuPools([0, 1])
@@ -429,16 +443,59 @@ def test_gpus_are_cudas_when_it_names_one_else_rocrs(monkeypatch):
     with pytest.raises(ValueError, match="ROCR_VISIBLE_DEVICES="):
         _gpu_env(0)
     assert _local_gpus() == []
-    monkeypatch.setenv("ROCR_VISIBLE_DEVICES", "1,3,5")  # AMD: only ROCR's, so that HIP numbers from 0
-    assert _gpu_env(1) == {"ROCR_VISIBLE_DEVICES": "3"} and _local_gpus() == [0, 1, 2]
+    monkeypatch.setenv("ROCR_VISIBLE_DEVICES", "1,3,5")  # AMD: ROCR's, and HIP's numbers within it
+    assert _gpu_env(1) == {"ROCR_VISIBLE_DEVICES": "3", "HIP_VISIBLE_DEVICES": "0"} and _local_gpus() == [0, 1, 2]
     monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "")
-    assert _gpu_env(1) == {"ROCR_VISIBLE_DEVICES": "3"} and _local_gpus() == [0, 1, 2]
+    assert _gpu_env(1) == {"ROCR_VISIBLE_DEVICES": "3", "HIP_VISIBLE_DEVICES": "0"} and _local_gpus() == [0, 1, 2]
     monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "4,6")
-    assert _gpu_env(1) == {"CUDA_VISIBLE_DEVICES": "6"} and _local_gpus() == [0, 1]
+    assert _gpu_env(1) == {"CUDA_VISIBLE_DEVICES": "6", "HIP_VISIBLE_DEVICES": "1"} and _local_gpus() == [0, 1]
     with pytest.raises(ValueError, match="CUDA_VISIBLE_DEVICES=4,6"):
         _gpu_env(2)
-    monkeypatch.setenv("HIP_VISIBLE_DEVICES", "4,6")  # HIP reads its own variable before CUDA's
+
+
+def test_hips_variable_is_the_gpus_position_among_those_rocrs_leaves(monkeypatch):
+    """On AMD GPUs HIP reads HIP's variable before CUDA's, as a position among the GPUs that ROCr's
+    leaves, and PyTorch's device count can ignore CUDA's when ROCr's is set. Slurm can set CUDA's and
+    ROCr's to the same list; a HIP's that the job set is replaced."""
+    from autonmi.pools import _gpu_env
+
+    _no_gpu_variables(monkeypatch)
+    monkeypatch.setenv("HIP_VISIBLE_DEVICES", "4,6")
+    for name in ("CUDA_VISIBLE_DEVICES", "ROCR_VISIBLE_DEVICES"):
+        monkeypatch.setenv(name, "4,6")
+    assert _gpu_env(1) == {"CUDA_VISIBLE_DEVICES": "6", "HIP_VISIBLE_DEVICES": "1"}
+    monkeypatch.delenv("CUDA_VISIBLE_DEVICES")
+    assert _gpu_env(1) == {"ROCR_VISIBLE_DEVICES": "6", "HIP_VISIBLE_DEVICES": "0"}
+    monkeypatch.delenv("ROCR_VISIBLE_DEVICES")
+    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "4,6")
     assert _gpu_env(1) == {"CUDA_VISIBLE_DEVICES": "6", "HIP_VISIBLE_DEVICES": "6"}
+
+
+@pytest.mark.parametrize("guard", [True, False])
+def test_a_script_on_spawned_pools_needs_the_main_guard(tmp_path, guard):
+    """The GPU guide's example, as it is and without its guard. Each spawned worker imports the
+    script's main module: without the guard it runs the campaign again before it takes a task. The
+    example's run directory already holds the run, so that campaign refuses it and the worker dies:
+    every simulation is lost, and every agent fails."""
+    import json
+
+    from autonmi.pools import _GPU_VARIABLES, lost
+
+    script = (HERE.parent / "docs" / "examples" / "toy_gpus.py").read_text()
+    if not guard:
+        script = script.replace('if __name__ == "__main__":', "if True:")
+    (tmp_path / "script.py").write_text(script)
+    env = {k: v for k, v in os.environ.items() if k not in _GPU_VARIABLES}  # ids 0 and 1 are labels
+    proc = subprocess.run(
+        [sys.executable, "script.py"], cwd=tmp_path, env=env, capture_output=True, text=True, timeout=240, check=False
+    )
+    assert f"checks pass: {guard}" in proc.stdout, proc.stdout[-2000:] + proc.stderr[-4000:]
+    rows = [json.loads(line) for f in (tmp_path / "runs/toy-gpus/app").glob("agents-*.jsonl") for line in f.open()]
+    assert len(rows) == 20
+    if guard:
+        assert {r["status"] for r in rows} == {"done"}
+    else:
+        assert {r["status"] for r in rows} == {"failed"} and all(lost(r["error"]) for r in rows), rows[0]
 
 
 def test_cpu_simulations_in_worker_processes_see_no_gpu(population, tmp_path, monkeypatch):

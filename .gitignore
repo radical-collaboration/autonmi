@@ -8,3 +8,4 @@ runs/
 jobs/local.env
 .coverage
 site/
+.cache/

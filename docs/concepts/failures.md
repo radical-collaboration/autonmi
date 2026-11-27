@@ -12,9 +12,14 @@ run, through the campaign's check `every_done_agent_has_its_result`. Whether fai
 agents fail the run is for the application's own checks to say.
 
 - A tool-calling agent's model reads a failed task's error, and may call again.
-- A scripted agent fails when one of its simulations fails or is cancelled, unless it reads failures
-  as values (`ScriptedAgent(task_errors="value")`): the step then gets a `TaskFailed` in the task's
-  place.
+- A scripted agent fails (`SimulationFailed`) when one of its simulations fails or is cancelled,
+  unless it reads failures as values (`ScriptedAgent(task_errors="value")`): the step then gets a
+  `TaskFailed` in the task's place, with the call's id and why.
+- A scripted agent also fails when its step does what its runner refuses: a model call past
+  `model_calls_limit` (`RuntimeError`); a `Lookup` with no `lookup` callback, a step that returns no
+  action, or a plain step that returns an awaitable (`TypeError`); a `call_id` used again since the
+  agent's last model call (`ValueError`). Its row's `error` says which. A `Remember` or `Report`
+  with no callback does nothing.
 - A model call that the fleet cannot complete fails its agent.
 
 ## A worker that dies
@@ -32,9 +37,11 @@ failure from one in the simulation's own code.
 
 A scripted agent's simulation whose worker died runs again, with the same call and arguments, up to
 `PopulationConfig.retries` times (2), and the agent waits for that run. After the last, the agent
-fails with "its worker died in each of its 3 runs" (with `retries=2`). `max_retries` caps how many
-lost simulations the population runs again, over all its agents (no cap by default). A simulation's own errors never run again. Locally one death fails every task in
-its pool, so the other agents' tasks lost with it run again too, and count toward their own `retries`
+fails with "its worker died in each of its 3 runs" (with `retries=2`), or with `task_errors="value"`
+its step gets a `TaskFailed` that says so. `max_retries` caps how many lost simulations the
+population runs again, over all its agents (no cap by default); past it, a lost simulation gives no
+value at once. A simulation's own errors never run again. Locally one death fails every task in its
+pool, so the other agents' tasks lost with it run again too, and count toward their own `retries`
 and the population's `max_retries`.
 
 The runner's stats in `population.json` count the lost tasks (`lost`), the runs again (`rerun`), those
@@ -70,11 +77,12 @@ The populations run as one. When one fails, or the populations together outlast
    also which were still running after the grace;
 3. records the check `every_population_ran` as failed in the run's report;
 4. raises. The script stops the services after that, in a `finally` (`close()` stops them if it
-   does not), so no population is still using them.
+   does not), so only an abandoned population (below) may still be using them.
 
 Locally a cancelled population still waits for the simulations it has running, which a thread cannot
-stop, so `timeout_s` bounds the run only up to the longest of them. Under Dragon, RHAPSODY's native
-backend ends a cancelled population's process. When the run times out with no population failed,
-the campaign writes the stack of every thread of the mini-app's process to `RUN/campaign-stacks.txt`.
+stop. One still running after the grace is listed as `abandoned` in `app/failure.json`. It runs on
+until its simulations end. Under Dragon, RHAPSODY's native backend ends a cancelled population's
+process. When the run times out with no population failed, the campaign writes the stack of every
+thread of the mini-app's process to `RUN/campaign-stacks.txt`.
 
 A population that fails cannot be recovered: its agents are not run elsewhere.
