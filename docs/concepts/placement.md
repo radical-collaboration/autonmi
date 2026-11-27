@@ -82,9 +82,11 @@ What each variable holds in a local pool's worker, for GPU 1 of a job:
 CUDA's comes first because Slurm can set both CUDA's and ROCr's, to the same list. On AMD GPUs ROCr's
 applies first, and HIP's and CUDA's are positions among the GPUs it leaves. HIP reads its own
 variable before CUDA's, and PyTorch's device count can ignore CUDA's when ROCr's is set, so every
-GPU's worker gets HIP's: its position among the GPUs ROCr's leaves. NVIDIA's CUDA ignores HIP's and
-ROCr's. Under Dragon, a worker of CPU simulations gets the three variables emptied as well. Other variables that Slurm may set, such as `GPU_DEVICE_ORDINAL` and
-`ZE_AFFINITY_MASK`, are left as they are.
+GPU's worker gets HIP's: its position among the GPUs ROCr's leaves. With both CUDA's and ROCr's set,
+that position assumes they hold the same list, as Slurm sets them. NVIDIA's CUDA ignores HIP's and
+ROCr's. Under Dragon, a worker of CPU simulations gets the three variables emptied as well. Other
+variables that Slurm may set, such as `GPU_DEVICE_ORDINAL` and `ZE_AFFINITY_MASK`, are left as they
+are.
 
 ### Rules
 

@@ -150,7 +150,8 @@ def _gpu_env(gpu: int | str) -> dict:
         raise ValueError(f"GPU {gpu} is not one of this job's: {name}={','.join(listed)}")
     if name == "ROCR_VISIBLE_DEVICES":
         return {name: entry, "HIP_VISIBLE_DEVICES": "0"}
-    # HIP's is a position among the GPUs that ROCr's leaves: the job's list when it is set, else all.
+    # HIP's is a position among the GPUs that ROCr's leaves: the job's list when it is set (the same
+    # list as CUDA's, as Slurm sets them), else every GPU.
     return {name: entry, "HIP_VISIBLE_DEVICES": str(gpu) if _visible("ROCR_VISIBLE_DEVICES") else entry}
 
 
@@ -314,8 +315,9 @@ class GpuPools(ProcessPoolExecutor):
     GPU's workers get its entry of that list in that variable, and `HIP_VISIBLE_DEVICES` set to the
     GPU's position among the GPUs that `ROCR_VISIBLE_DEVICES` leaves visible: on AMD GPUs HIP reads
     its own variable before CUDA's, as a position in ROCr's list, and PyTorch's device count can
-    ignore CUDA's when ROCr's is set. With `CUDA_VISIBLE_DEVICES=ROCR_VISIBLE_DEVICES=4,6`, as Slurm
-    can set them, GPU 1 gets CUDA's `6` and HIP's `1`; with ROCr's alone, ROCr's `6` and HIP's `0`.
+    ignore CUDA's when ROCr's is set. With both set, the position assumes they hold the same list, as
+    Slurm sets them: with `CUDA_VISIBLE_DEVICES=ROCR_VISIBLE_DEVICES=4,6`, GPU 1 gets CUDA's `6` and
+    HIP's `1`; with ROCr's alone, ROCr's `6` and HIP's `0`.
 
     Args:
         gpus: the GPU ids, at least one.

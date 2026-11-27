@@ -22,8 +22,8 @@ Each population gets one GPU and a pool of spawned workers that see only it, two
 On a machine without GPUs the ids are only labels: the example still runs, each worker with
 `CUDA_VISIBLE_DEVICES` set to its id. `simulation_gpus="all"` takes the GPUs the job sees, from
 `CUDA_VISIBLE_DEVICES` or `ROCR_VISIBLE_DEVICES`, else from PyTorch; it refuses to start where it
-finds none. On AMD GPUs the same settings work: [GPU ids](../concepts/placement.md#gpu-ids-and-their-variables)
-says which variables each worker gets.
+finds none. On AMD GPUs the same settings work:
+[GPU ids](../concepts/placement.md#gpu-ids-and-their-variables) says which variables each worker gets.
 
 The script needs the `if __name__ == "__main__":` guard. Each spawned worker imports the script's
 main module: without the guard it runs the campaign again before it takes a task. Here the campaign
