@@ -63,7 +63,7 @@ BROKEN = [
     ("changing_ids", (), "static", "agents() gives the same unique ids", "C4", "application"),
     ("unpicklable_definition", ("one",), "static", "the definition pickles", "C3", "application"),
     ("local_task_function", ("one",), "static", "task tools' functions live at a module's top level", "C3", "application"),
-    ("unpicklable_state", ("one", "suspended"), "suspended", "every agent ends done and finished", "C18", "application"),
+    ("unpicklable_state", ("one", "suspended"), "suspended", "every agent ends done", "C18", "application"),
     ("population_stub", ("one", "two"), "two vs one", "each agent's end and result are the same", "C6", "application"),
     ("not_rerunnable", ("one",), "one", "a completed task runs again for the same call", "C7", "application"),
     ("done_without_result", ("one",), "one", "every agent ends done and finished", "C18", "application"),
