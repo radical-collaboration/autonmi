@@ -2,8 +2,9 @@
 
 A campaign gives its populations three services: a fleet of model replicas, tool services that call
 the application's MCP servers, and a store. Locally the store is made with the campaign; under Dragon
-`start_services()` starts it. `start_services()` also starts the tool services; each population makes
-its own fleet.
+`start_services()` starts it. `start_services()` also starts the application's MCP servers and the
+tool services; each population makes its own fleet. `stop_services()` stops the tool services, then
+the MCP servers, and `close()` stops whatever is left.
 
 ## The model fleet
 
@@ -52,6 +53,12 @@ the agents:
 - a call that takes longer than 120 s fails;
 - locally a service is a thread on `queue.Queue`s; under Dragon a Dragon process on Dragon queues, on
   the mini-app's node, beside the MCP servers, which listen on 127.0.0.1.
+
+`start_services()` waits for every tool service to report that it is ready, and `stop_services()`
+for every one to report that it is done, each for at most `CampaignConfig.service_timeout_s` (120 s):
+past it they raise `TimeoutError`, and a service that fails makes them raise `RuntimeError`. As it
+stops, each service writes its stats into `RUN/services/toolservice-<k>.json` and its calls' times
+into `toolservice-<k>-times.npy`.
 
 An application without MCP servers returns `([], [])`, and no tool service starts.
 
