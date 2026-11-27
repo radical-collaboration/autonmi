@@ -359,6 +359,19 @@ def _no_gpu_variables(monkeypatch) -> None:
         monkeypatch.delenv(name, raising=False)
 
 
+def test_pools_refuse_no_worker_and_no_gpu():
+    from autonmi.pools import GpuPools, SpawnPool, _split_gpus
+
+    with pytest.raises(ValueError, match="at least one worker"):
+        SpawnPool(0)
+    with pytest.raises(ValueError, match="at least one GPU"):
+        GpuPools([])
+    with pytest.raises(ValueError, match="at least one slot"):
+        GpuPools([0], slots=0)
+    with pytest.raises(ValueError, match="no simulation GPUs"):
+        _split_gpus([], 0, 1)
+
+
 def test_gpu_pools_give_each_task_one_gpu_and_spread_them(monkeypatch):
     _no_gpu_variables(monkeypatch)
     from recovery_toy import simulate
