@@ -49,7 +49,7 @@ async def main(mode: str, report: Path, args: list[str]) -> dict:
         cfg = PopulationConfig(backend="dragon", workers=2, stagger_interval_s=0.0)
         cuda = False
     elif mode == "gpu":
-        cuda = bool(os.environ.get("AUTONMI_DRAGON_CUDA", "1") == "1") and _has_torch()
+        cuda = os.environ.get("AUTONMI_DRAGON_CUDA", "1") == "1" and _torch_sees_a_gpu()
         toy = recovery_toy.Toy(8, cuda=cuda)
         gpus = [int(g) for g in args[0].split(",")]
         cfg = PopulationConfig(backend="dragon", workers=0, gpus=gpus, gpu_slots=2, stagger_interval_s=0.0)
@@ -61,12 +61,13 @@ async def main(mode: str, report: Path, args: list[str]) -> dict:
     return {"rows": result.rows, "stats": result.stats, "cuda": cuda}
 
 
-def _has_torch() -> bool:
+def _torch_sees_a_gpu() -> bool:
+    """Whether PyTorch is here and sees a GPU: a CPU-only build sees none, in the workers too."""
     try:
-        import torch  # noqa: F401
+        import torch
     except ImportError:
         return False
-    return True
+    return torch.cuda.is_available()
 
 
 if __name__ == "__main__":
