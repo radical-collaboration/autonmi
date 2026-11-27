@@ -1,62 +1,71 @@
-"""Remote-side agents: each agent a session on Dragon's side, reached through RHAPSODY.
+"""Remote-side agents, each a session of an agent-sessions service. Experimental.
 
-Not implemented yet: this module holds the interface and the seams for the wiring. The design is
+Experimental and opt-in: outside AUTONMI's stability promise, it may change in any release. Local-side
+agents, the default, run in their population's process on Flowgentic's agent host and loop. With
+`PopulationConfig.remote`, each agent is a session of an `AgentSessions` service instead: a turn
+takes one message and makes the agent's model calls and tool calls where the session runs, and a
+`SessionRunner` takes the loop's place in the agent host. The design is
 `docs/concepts/remote-agents.md`.
 
-Local-side agents, the default, run in their population's process on Flowgentic's agent host and
-loop. The loop makes each model call through the population's fleet, and runs each tool call on
-AUTONMI's side. Remote-side agents (`PopulationConfig.remote`) are each a long-lived session of
-Dragon's Agent Batch Generator, reached through RHAPSODY. A session keeps the agent's conversation
-and runs its turns in order. A turn takes one message and makes the agent's model calls and tool
-calls on Dragon's side, until the model answers.
-
-The stack is AUTONMI, Flowgentic, AsyncFlow, RHAPSODY, Dragon: AUTONMI never calls Dragon.
-Flowgentic keeps the agent host, which starts the agents, caps the live ones and reports each one's
-end. A session runner takes the loop's place. The population's fleet has no model call to admit,
-since the sessions make them on Dragon's side. The design note's proposal puts Flowgentic there
-too: a fleet as the sessions' model client, and the population's tool runtime as an MCP server for
-its task tools.
-
-Until they are wired, `start_service` and `runner` raise `NotImplementedError`. A campaign given
-`remote` raises it from `start_services`, before it starts anything.
+RHAPSODY's agent sessions on Dragon's Agent Batch Generator (`dragon.ai.agent.batch`) are not wired
+yet: `start_service` raises `NotImplementedError`. Any other `AgentSessions` runs today.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+import asyncio
+import logging
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
 from typing import Any, Protocol
+
+from flowgentic.host import Agent, Finished
 
 from autonmi.agent import ToolAgent
 
-__all__ = ["AgentSessions", "RemoteAgents", "runner", "start_service"]
+__all__ = ["AgentSessions", "RemoteAgents", "SessionRunner", "Turn", "runner", "start_service"]
 
-_NOT_WIRED = "remote-side agents are not wired yet (docs/concepts/remote-agents.md): {what}"
+log = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
-class RemoteAgents:
-    """How a population's agents run on the remote side.
+class Turn:
+    """One turn's result, as an `AgentSessions` service returns it.
 
     Attributes:
-        pipeline: The service's inference pipelines that the sessions' model calls go to, by name:
-            each session uses that pipeline's replica on its own node.
-        timeout_s: Seconds per turn.
-        service: The service's handle, from `start_service`, which the campaign fills in. It pickles
-            into a population's process, as the tool services' Dragon queues do.
+        answer: The model's last reply, or None when the turn failed.
+        error: Why the turn failed, or None when it has an answer.
+        messages: The messages the turn added after the user's, in OpenAI Chat Completions JSON:
+            the model's replies, their tool calls, and the tools' results.
+        number: The turn's number in its session, from 0.
+        elapsed_s: Seconds the turn took, as the service measured them.
     """
 
-    pipeline: str = "default"
-    timeout_s: float = 600.0
-    service: Any = None
+    answer: str | None
+    error: str | None = None
+    messages: list[dict] = field(default_factory=list)
+    number: int = 0
+    elapsed_s: float = 0.0
+
+    @property
+    def model_calls(self) -> int:
+        """The model calls the turn made: one per model reply in `messages`."""
+        return sum(1 for m in self.messages if m.get("role") == "assistant")
+
+    @property
+    def tool_calls(self) -> int:
+        """The tool calls the model asked for in `messages`."""
+        return sum(len(m.get("tool_calls") or ()) for m in self.messages if m.get("role") == "assistant")
 
 
 class AgentSessions(Protocol):
-    """RHAPSODY's agent sessions: what the remote side offers, at RHAPSODY's boundary.
+    """A service of agent sessions, at RHAPSODY's boundary. Experimental.
 
     A session is one agent's conversation, which the service keeps from `open` to `close`. Its turns
     run one at a time, in the order they are sent. A turn takes one message, and makes the agent's
-    model calls and tool calls until the model answers or the turn's rounds run out. Messages are
-    OpenAI Chat Completions JSON.
+    model calls and tool calls until the model answers or the turn's rounds run out. A turn that
+    fails adds nothing to the conversation, and the session goes on. Under Dragon, the service must
+    pickle into each population's process.
     """
 
     async def open(
@@ -69,7 +78,7 @@ class AgentSessions(Protocol):
         max_rounds: int,
         timeout_s: float,
     ) -> str:
-        """Open a session for an agent, and return the session's id.
+        """Open a session for an agent.
 
         Args:
             agent_id: The agent's id, unique in the campaign.
@@ -78,71 +87,217 @@ class AgentSessions(Protocol):
             mcp_servers: The URLs of the MCP servers whose tools the agent may call. They must be
                 reachable from where the session runs.
             max_rounds: Model calls per turn, at most, each with the tool calls of its reply.
-            timeout_s: Seconds per turn.
+            timeout_s: Seconds per turn, at most.
+
+        Returns:
+            The session's id.
         """
         ...
 
-    async def send(self, session: str, message: str) -> dict:
-        """Run one turn with `message` as the user's, and return the turn's result.
-
-        A turn that fails adds nothing to the conversation, and the session goes on.
+    async def send(self, session: str, message: str) -> Turn:
+        """Run one turn of a session, with `message` as the user's.
 
         Returns:
-            `turn`, the turn's number in the session, from 0; `answer`, the model's last reply, or
-            None when the turn failed; `error`, why it failed, or None; `messages`, those the turn
-            added, the model's tool calls and their results included; and `elapsed_s`.
+            The turn's result. A turn that fails returns its error rather than raising it.
         """
         ...
 
     async def close(self, session: str) -> None:
-        """End the session and free what it holds."""
+        """End a session and free what it holds."""
         ...
 
 
-async def start_service(settings: RemoteAgents, runtime: Any) -> Any:
-    """Start the agent sessions' service for a campaign, under its runtime; return its handle.
+@dataclass(frozen=True)
+class RemoteAgents:
+    """How a population's agents run on the remote side. Experimental.
 
-    `Campaign.start_services` calls it first, so that a campaign that cannot run its agents on the
-    remote side has started nothing. The campaign hands the handle to every population in
-    `RemoteAgents.service`.
+    Attributes:
+        sessions: The service whose sessions run the agents.
+        pipeline: The inference pipelines the sessions' model calls go to, by name.
+        mcp_servers: The URLs of the MCP servers whose tools every session may call. They must be
+            reachable from where the sessions run, so not on 127.0.0.1 unless the sessions run there.
+        timeout_s: Seconds per turn: the service is asked to keep to it, and the runner fails an
+            agent whose turn has not returned by then.
+    """
 
-    TODO(Aymen): RHAPSODY's agent sessions on Dragon's Agent Batch Generator. A RHAPSODY backend with
-    `initialize()` and `shutdown()`, as RHAPSODY's vLLM inference backend has. It starts the
-    inference pipelines, one per node, and offers `AgentSessions` through a handle that pickles into
-    a population's process. With the design note's proposal, it also installs a Flowgentic fleet
-    client as the sessions' model client, through Dragon's factory hook, in every Batch process before
-    its first session.
+    sessions: AgentSessions
+    pipeline: str = "default"
+    mcp_servers: tuple[str, ...] = ()
+    timeout_s: float = 600.0
 
-    TODO(Andrew): start it here through RHAPSODY's API, and stop it in `Campaign.close`.
+    def __post_init__(self) -> None:
+        """Check the settings.
+
+        Raises:
+            ValueError: When `timeout_s` is not positive.
+        """
+        if not self.timeout_s > 0:
+            raise ValueError(f"timeout_s is {self.timeout_s}: a turn needs a positive time")
+        object.__setattr__(self, "mcp_servers", tuple(self.mcp_servers))
+
+
+class SessionRunner:
+    """Flowgentic's runner for remote-side agents: one session and one turn per agent. Experimental.
+
+    The agent host drives it as it drives the loop, so the host still starts the agents, caps the
+    live ones (and so the open sessions), and reports each one's end. `start` opens the agent's
+    session, sends the agent's input as one turn, and closes the session however the turn ends.
+    A turn with an answer finishes the agent, with the `Turn` as its output. A turn with an error,
+    an error from the service, or a turn that outlasts `timeout_s` fails the agent.
+
+    The agent's own tools are not given to the sessions: they call the settings' `mcp_servers`.
+    The agent's `nudge` is not used.
+    """
+
+    def __init__(self, settings: RemoteAgents, agent: ToolAgent) -> None:
+        """Make the runner for one population.
+
+        Args:
+            settings: The population's remote-side settings.
+            agent: The population's agent, whose system prompt and `max_model_calls` each session
+                gets.
+        """
+        self.settings = settings
+        self.agent = agent
+        self.opened = 0
+        self.closed = 0
+        self.close_errors = 0
+        self.turns = 0
+        self.turn_errors = 0
+        self.timeouts = 0
+        self.model_calls = 0
+        self.tool_calls = 0
+
+    async def start(self, agent: Agent) -> Finished:
+        """Run an agent's one turn in a session of its own.
+
+        Args:
+            agent: The agent the host starts. Its input is one user message: a string, or a single
+                user message in OpenAI Chat Completions JSON.
+
+        Returns:
+            `Finished`, with the turn as its output.
+
+        Raises:
+            ValueError: When the input is not one user message; no session is opened then.
+            RuntimeError: When the turn failed, with the service's error.
+            TimeoutError: When the turn had not returned after `timeout_s`.
+        """
+        message = _message(agent.input)
+        settings = self.settings
+        session = await settings.sessions.open(
+            agent.id,
+            pipeline=settings.pipeline,
+            system_prompt=self.agent.system_prompt,
+            mcp_servers=list(settings.mcp_servers),
+            max_rounds=self.agent.max_model_calls,
+            timeout_s=settings.timeout_s,
+        )
+        self.opened += 1
+        try:
+            try:
+                turn = await asyncio.wait_for(settings.sessions.send(session, message), settings.timeout_s)
+            except TimeoutError:
+                self.timeouts += 1
+                raise TimeoutError(f"the turn of agent {agent.id!r} gave no result in {settings.timeout_s} s") from None
+        finally:
+            await self._close(agent.id, session)
+        self.turns += 1
+        self.model_calls += turn.model_calls
+        self.tool_calls += turn.tool_calls
+        if turn.error is not None:
+            self.turn_errors += 1
+            raise RuntimeError(f"the turn of agent {agent.id!r} failed: {turn.error}")
+        return Finished(turn)
+
+    async def resume(self, agent: Agent, done: dict[str, Any]) -> Finished:
+        """Never called: a remote-side agent does not suspend on AUTONMI's side.
+
+        Raises:
+            RuntimeError: Always.
+        """
+        raise RuntimeError(f"agent {agent.id!r} is a remote-side agent, which does not suspend")
+
+    def stats(self) -> dict:
+        """Return the sessions opened and closed, the turns, and the model and tool calls they made."""
+        return {
+            "sessions_opened": self.opened,
+            "sessions_closed": self.closed,
+            "close_errors": self.close_errors,
+            "turns": self.turns,
+            "turn_errors": self.turn_errors,
+            "timeouts": self.timeouts,
+            "model_calls": self.model_calls,
+            "tool_calls": self.tool_calls,
+        }
+
+    async def _close(self, agent_id: str, session: str) -> None:
+        """Close a session; a failure to close is logged and counted, not raised over the turn's end."""
+        try:
+            await asyncio.wait_for(self.settings.sessions.close(session), self.settings.timeout_s)
+            self.closed += 1
+        except Exception as exc:  # noqa: BLE001 - the agent's end is the turn's, not the close's
+            self.close_errors += 1
+            log.warning("agent %r: its session %r did not close: %s: %s", agent_id, session, type(exc).__name__, exc)
+
+
+def runner(settings: RemoteAgents, agent: Any) -> SessionRunner:
+    """Return the agent host's runner for a population of remote-side agents.
+
+    Args:
+        settings: The population's remote-side settings.
+        agent: The population's agent, from the application's `build`.
+
+    Returns:
+        A `SessionRunner` over `settings.sessions`.
 
     Raises:
-        NotImplementedError: Always, until it is wired.
+        TypeError: When `agent` is not a `ToolAgent`: a scripted agent's code picks its steps on
+            AUTONMI's side.
     """
-    raise NotImplementedError(_NOT_WIRED.format(what="RHAPSODY's agent sessions"))
+    if not isinstance(agent, ToolAgent):
+        raise TypeError(f"remote-side agents are tool-calling agents (ToolAgent), not {type(agent).__name__}")
+    if agent.tools:
+        log.warning(
+            "remote-side agents call the MCP servers of their settings (RemoteAgents.mcp_servers); "
+            "the agent's own %d tools stay on this side, unused",
+            len(agent.tools),
+        )
+    return SessionRunner(settings, agent)
 
 
-def runner(settings: RemoteAgents, agent: ToolAgent) -> Any:
-    """Return the population's runner for remote-side agents, whose agents are sessions.
+async def start_service(runtime: Any) -> AgentSessions:
+    """Start RHAPSODY's agent sessions on Dragon's Agent Batch Generator, under a runtime.
 
-    The agent host drives it as it drives the loop: it starts the agents, caps the live ones and
-    reports each one's end. The population's fleet makes no call: the sessions make the model calls,
-    on Dragon's side. Tool-calling agents only: a scripted agent's code picks its steps on AUTONMI's
-    side.
+    Not wired yet. Until it is, give `RemoteAgents` an `AgentSessions` of your own.
 
-    TODO(Andrew): a Flowgentic runner (`flowgentic.host.Runner`) over `settings.service`. Its
-    `start(agent)`:
-
-    - opens the agent's session with `agent.system_prompt`, the URLs of the MCP servers behind its
-      MCP tools, and `agent.max_model_calls` as the turn's rounds;
-    - sends the agent's input as one turn, and returns `Finished` with the turn's messages, or fails
-      the agent with the turn's error;
-    - closes the session, however the agent ends.
-
-    It counts each agent's model calls and tool calls from the turn's messages, for the rows. With
-    the design note's proposal, the URL of the population's tool runtime, serving its task tools over
-    MCP, is among each session's MCP servers. Inline tools have no place on the remote side.
+    Args:
+        runtime: The campaign's runtime, whose Dragon nodes would run the sessions.
 
     Raises:
-        NotImplementedError: Always, until it is wired.
+        NotImplementedError: Always, until RHAPSODY's agent sessions are wired.
     """
-    raise NotImplementedError(_NOT_WIRED.format(what="Flowgentic's runner for agent sessions"))
+    # To wire, in RHAPSODY: a backend with initialize() and shutdown(), as its vLLM inference backend
+    # has, that starts Dragon's Agent Batch Generator and its inference pipelines, one per node, and
+    # whose handle pickles into a population's process. In AUTONMI: the AgentSessions over that
+    # backend, returned here, and its shutdown when the campaign closes.
+    raise NotImplementedError(
+        "RHAPSODY's agent sessions on Dragon's Agent Batch Generator (dragon.ai.agent.batch) are not "
+        "wired yet: give RemoteAgents an AgentSessions of your own (docs/concepts/remote-agents.md)"
+    )
+
+
+def _message(value: Any) -> str:
+    """Return an agent's input as the one user message a turn takes."""
+    if isinstance(value, str):
+        return value
+    if isinstance(value, Mapping) and "messages" in value:
+        value = value["messages"]
+    if isinstance(value, Sequence) and not isinstance(value, str) and len(value) == 1:
+        value = value[0]
+    if isinstance(value, Mapping) and value.get("role") == "user" and isinstance(value.get("content"), str):
+        return value["content"]
+    raise ValueError(
+        "a remote-side agent's input is one user message: a string, or a single user message with string "
+        f"content; not {type(value).__name__}"
+    )

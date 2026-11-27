@@ -42,7 +42,7 @@ configure the job scripts, the tests and debugging.
 | `reply_reserve` | 64 | tokens counted for each reply |
 | `stub_replicas` | 1 | replicas of the application's stub |
 | `model` | None | the model servers' `autonmi.models.ModelSettings` ([Model servers](../guides/model-servers.md)); None: the stub |
-| `remote` | None | remote-side agents' `autonmi.remote.RemoteAgents`, not wired yet ([Remote-side agents](../concepts/remote-agents.md)); None: local-side agents. Not with `model` |
+| `remote` | None | experimental: remote-side agents' `autonmi.remote.RemoteAgents`, each agent a session of its `sessions` ([Remote-side agents](../concepts/remote-agents.md)); None: local-side agents. Not with `model`; tool-calling agents only |
 | `retries` | 2 | runs again of a scripted agent's simulation whose worker died; scripted agents only |
 | `max_retries` | None | lost simulations the population runs again, at most, over all its agents; past it a lost simulation fails its agent; None: no cap. Scripted agents only: a population of tool-calling agents warns and ignores it |
 | `rhapsody_telemetry` | True | RHAPSODY's telemetry, checkpoint and `MiniApp` part for the population's engine |

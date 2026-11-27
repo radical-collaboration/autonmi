@@ -16,9 +16,7 @@ On a runtime of several nodes the campaign places it on a node (`host`): its bac
 its GPUs are that node's.
 
 The fleet is the application's stub, or (`model`) one Flowgentic `HTTPTransport` per vLLM server of
-the model job (`PopulationConfig.model`, `autonmi.models.ModelSettings`). With `remote`, the agents
-are to be sessions on Dragon's side, which make their model and tool calls there, and a session
-runner takes the loop's place (`autonmi.remote`, not wired yet).
+the model job (`PopulationConfig.model`, `autonmi.models.ModelSettings`).
 """
 
 from __future__ import annotations
@@ -111,8 +109,7 @@ class PopulationConfig:
     # population in a process of its own; locally the campaign configures it once, in its process)
     otel: Telemetry | None = None
     # None: local-side agents, in this population's process. Otherwise remote-side agents, each a
-    # session of RHAPSODY's agent sessions, which makes its model and tool calls on Dragon's side
-    # (`autonmi.remote`; not wired yet)
+    # session of `remote.sessions`, run by `autonmi.remote.SessionRunner` (experimental, opt-in)
     remote: RemoteAgents | None = None
 
     def __post_init__(self) -> None:
@@ -236,7 +233,7 @@ async def run_population(
                     agent.on_call(rec, reply)
 
             fleet.add_listener(on_call)
-            if cfg.remote is not None:  # each agent a session on Dragon's side, which makes its model and tool calls
+            if cfg.remote is not None:  # each agent a session, which makes its model and tool calls where it runs
                 from autonmi.remote import runner as session_runner
 
                 runner = session_runner(cfg.remote, agent)

@@ -165,20 +165,13 @@ class Campaign:
     async def start_services(self) -> None:
         """Start the store (under Dragon), the application's MCP servers and the tool services. First
         refuse what cannot run (`autonmi._placement.check_nodes`, `check_gpus`), so that nothing has
-        started then; with remote-side agents (`PopulationConfig.remote`), start their service before
-        the rest, and hand its handle to the populations."""
+        started then."""
         dragon = self.config.runtime == "dragon"
         if dragon:
             _placement.check_nodes(self.runtime.nodes, self.config.population.workers)
         _placement.check_gpus(
             self.config.simulation_gpus, self.config.population.gpus, self._population_hosts(), dragon
         )
-        remote = self.config.population.remote
-        if remote is not None:  # remote-side agents' service first: if it cannot start, nothing has
-            from autonmi.remote import start_service
-
-            handle = await start_service(remote, self.runtime)
-            self.config.population = replace(self.config.population, remote=replace(remote, service=handle))
         if self.config.runtime == "dragon":
             from autonmi.store import open_store
 
