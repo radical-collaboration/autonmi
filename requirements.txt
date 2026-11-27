@@ -1,4 +1,4 @@
-# AUTONMI's dependencies at the commits it is tested with, until they are released:
+# AUTONMI's dependencies at the versions it is tested with: releases, and commits where none is out yet.
 #   pip install -r requirements.txt -e '.[test]'
 # Dragon and RaDEX are not here: install them where you run under Dragon.
 mcp==2.3.0
@@ -8,9 +8,9 @@ mcp-types==2.3.0
 # kill_grace to exit before shutdown kills it; with rhapsody#164 (the Concurrent backend releases a
 # finished task) and its telemetry (the engines' checkpoints)
 rhapsody-py[telemetry] @ git+https://github.com/radical-cybertools/rhapsody@eac7ceb033e4cd7b7ed64e572461d77b8f68e812
-# Flowgentic 0.6.0, the tag v0.6.0 (not on PyPI): its loop, task tools on AsyncFlow, the runner API
+# Flowgentic 0.6.0, its release's wheel (not on PyPI): its loop, task tools on AsyncFlow, the runner API
 # (current_agent, activity, wait, per-call model arguments) and the telemetry reader (read_export)
-flowgentic[rhapsody,mcp] @ git+https://github.com/stride-research/flowgentic@22434ac9bb8e75b8b4aedd6256e57ecddd393a34
+flowgentic[mcp] @ https://github.com/stride-research/flowgentic/releases/download/v0.6.0/flowgentic-0.6.0-py3-none-any.whl
 # AsyncFlow main's merge of radical.asyncflow#139 (the joinable shutdown), as wfMiniAPI 0.2.0 pins it
 radical.asyncflow @ git+https://github.com/radical-cybertools/radical.asyncflow@3f18cc86596aaafa6a7efff20b7fefb8e11e9fc9
 # workflow-mini-apps main with #49 merged: MiniApp for runs of many engines (0.2.0 lacks it). The

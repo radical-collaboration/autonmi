@@ -91,6 +91,9 @@ markdown_extensions:
 
 plugins:
   - search
+  # The release's zipped site opens from the file system, without a server (.github/workflows/release.yml)
+  - offline:
+      enabled: !ENV [AUTONMI_DOCS_OFFLINE, false]
   - gen-files:
       scripts:
         - docs/generate_api_reference.py

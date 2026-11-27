@@ -55,6 +55,43 @@ The rules and their reasons are in `pyproject.toml`, under `[tool.ruff.lint]`. T
 - Add a line under "Unreleased" in `CHANGELOG.md` for anything a user would notice.
 - A maintainer reviews and merges.
 
+## Releases
+
+Versions follow SemVer 0.x: a minor release may break the API, and its changelog says what breaks and
+how to migrate; a patch release only fixes. The version lives in `pyproject.toml` alone. A release is a
+GitHub release, made by `.github/workflows/release.yml` from a `v*` tag: the wheel, the sdist, the
+documentation zipped (it opens without a server) and `requirements.txt`, with the changelog's section as
+its notes. Nothing goes to PyPI while the repository is private.
+
+1. A pull request from `release/vX.Y.Z`, or `release/vX.Y.ZrcN` for a release candidate:
+   - `version` in `pyproject.toml`: `X.Y.Z`, or `X.Y.ZrcN`.
+   - `CHANGELOG.md`: the open section becomes `## X.Y.Z - YYYY-MM-DD`; a release candidate's may stay
+     `## X.Y.Z - Unreleased`.
+   - `requirements.txt`: released versions, matching the ranges in `pyproject.toml`. A dependency still
+     at a commit is named in the changelog's section.
+2. CI passes on it, the release rehearsal included: it builds what the release attaches, checks the
+   version against the branch's name and the changelog, and keeps the files as an artifact.
+3. The gate, on a Slurm cluster with Dragon, with the rehearsal's files. A fresh environment installs
+   them, with Dragon and RaDEX:
+
+   ```bash
+   pip install -r requirements.txt 'autonmi-X.Y.Z-py3-none-any.whl[test]'
+   ```
+
+   Then, from a copy of the branch without `src/`, so that the installed wheel is what runs (the job
+   scripts put `src/` on `PYTHONPATH`), the suite passes (`python -m pytest -q -rs`), and so does
+   `jobs/submit framework-dragon`: the tests under Dragon and the conformance kit's Dragon run.
+4. Merge with a merge commit, then tag the merge commit and push the tag:
+
+   ```bash
+   git tag -a vX.Y.Z -m "AUTONMI X.Y.Z" <merge commit>
+   git push origin vX.Y.Z
+   ```
+
+   The release workflow makes the release; a pre-release version makes a pre-release.
+5. Check the release's page: four files, and the notes. A tag is never moved: a broken release is
+   followed by the next release candidate or patch.
+
 ## Naming
 
 - AUTONMI in prose; `autonmi` in code: packages, modules, `AUTONMI_*` settings, job names and branches.
