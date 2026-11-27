@@ -1,0 +1,221 @@
+{
+ "application": "tool-toy",
+ "populations": 2,
+ "nodes": [
+  "node1"
+ ],
+ "agents": 100,
+ "agents_by_end": {
+  "finished": 100
+ },
+ "simulations": 350,
+ "model_calls": 650,
+ "simulations_span_s": 1.618,
+ "simulations_per_s": 216.29,
+ "model_calls_per_s": 401.68,
+ "agent_seconds_by_state": {
+  "pending": 4.982,
+  "working": 0.759,
+  "tool_call": 10.17,
+  "model_queued": 0.018,
+  "model_request": 15.172,
+  "tool_wait": 103.131,
+  "done": 18.904
+ },
+ "flowgentic_export": {
+  "processes": 2,
+  "exports": 4,
+  "fleet_calls": 650,
+  "failed_calls": 0,
+  "requests": 650,
+  "retries": 0,
+  "outages": 0,
+  "agents_in_flight_at_last_export": 0,
+  "chat_spans": 53,
+  "chat_errors": 0,
+  "spans_sampled": true,
+  "input_tokens": 39200,
+  "output_tokens": 5200
+ },
+ "model_servers": {
+  "prompt_tokens": 39200,
+  "generation_tokens": 5200,
+  "requests": 650,
+  "prefix_cache_queries": 39200,
+  "prefix_cache_hits": 0,
+  "preemptions": 0,
+  "servers": 2,
+  "sample_errors": 0,
+  "comparable": true,
+  "not_comparable": []
+ },
+ "agent_states_over_time": {
+  "t_s": [
+   0.0,
+   0.0,
+   0.09,
+   0.1
+  ],
+  "working": [
+   0,
+   0,
+   0,
+   0
+  ],
+  "waiting": [
+   0,
+   0,
+   0,
+   0
+  ],
+  "model_request": [
+   0,
+   0,
+   0,
+   0
+  ],
+  "done": [
+   0,
+   0,
+   0,
+   0
+  ]
+ },
+ "per_population": [
+  {
+   "population": "p000",
+   "node": "node1",
+   "backend_nodes": [
+    "localhost"
+   ],
+   "telemetry_complete": true,
+   "tasks": {
+    "created": 175,
+    "completed": 175,
+    "failed": 0,
+    "canceled": 0,
+    "abandoned": 0,
+    "not_submitted": 0
+   },
+   "simulation_tasks": 175,
+   "simulations_counted_by_app": 175
+  },
+  {
+   "population": "p001",
+   "node": "node1",
+   "backend_nodes": [
+    "localhost"
+   ],
+   "telemetry_complete": true,
+   "tasks": {
+    "created": 175,
+    "completed": 175,
+    "failed": 0,
+    "canceled": 0,
+    "abandoned": 0,
+    "not_submitted": 0
+   },
+   "simulation_tasks": 175,
+   "simulations_counted_by_app": 175
+  }
+ ],
+ "checks": [
+  {
+   "name": "telemetry_complete",
+   "ok": true,
+   "detail": []
+  },
+  {
+   "name": "simulation_tasks_match_the_application",
+   "ok": true,
+   "detail": {
+    "engine": {
+     "p000": {
+      "completed": 175,
+      "failed": 0
+     },
+     "p001": {
+      "completed": 175,
+      "failed": 0
+     }
+    },
+    "recorded": {
+     "p000": {
+      "completed": 175,
+      "failed": 0
+     },
+     "p001": {
+      "completed": 175,
+      "failed": 0
+     }
+    },
+    "application": {
+     "p000": 175,
+     "p001": 175
+    },
+    "agents_whose_count_differs": null,
+    "left_out": null
+   }
+  },
+  {
+   "name": "fleet_calls_match_the_rows",
+   "ok": true,
+   "detail": {
+    "otel": 650,
+    "rows": 650,
+    "failed_calls": 0,
+    "requests": 650,
+    "retries": 0
+   }
+  },
+  {
+   "name": "tokens_match_the_servers",
+   "ok": true,
+   "detail": {
+    "prompt_tokens": {
+     "flowgentic": 39200,
+     "servers": 39200
+    },
+    "generated_tokens": {
+     "flowgentic": 5200,
+     "servers": 5200
+    },
+    "requests": {
+     "flowgentic": 650,
+     "servers": 650
+    },
+    "problems": []
+   }
+  },
+  {
+   "name": "every_sum_is_right",
+   "ok": true,
+   "detail": {
+    "wrong": []
+   }
+  },
+  {
+   "name": "every_agent_has_a_row",
+   "ok": true,
+   "detail": {
+    "rows": 100,
+    "agents": 100,
+    "missing": [],
+    "not_agents": []
+   }
+  },
+  {
+   "name": "every_done_agent_has_its_result",
+   "ok": true,
+   "detail": {
+    "done_without_result": [],
+    "count": 0,
+    "failed": [],
+    "cancelled": [],
+    "interrupted": []
+   }
+  }
+ ],
+ "exit_hint": 0,
+ "ok": true
+}

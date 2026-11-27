@@ -1,0 +1,102 @@
+{
+ "index": 0,
+ "agents": 50,
+ "wall_s": 1.574,
+ "outcomes": {
+  "done": 50
+ },
+ "errors": {},
+ "states": {
+  "agent_seconds": {
+   "pending": 2.476,
+   "working": 0.379,
+   "tool_call": 6.06,
+   "model_queued": 0.009,
+   "model_request": 6.865,
+   "tool_wait": 50.524,
+   "done": 9.333
+  },
+  "agent_seconds_by_category": {
+   "working": 6.439,
+   "waiting": 50.533,
+   "model_request": 6.865
+  },
+  "share_by_category": {
+   "working": 0.1009,
+   "waiting": 0.7916,
+   "model_request": 0.1075
+  }
+ },
+ "loop_lag": {
+  "samples": 13,
+  "max_ms": 59.6,
+  "time_weighted_p99_ms": 45.6,
+  "share_over_100ms": 0.0
+ },
+ "runner": {
+  "model_calls": 325,
+  "tool_calls": 275,
+  "tool_errors": 0,
+  "suspensions": 75,
+  "interrupts": 0,
+  "store_puts": 75,
+  "store_gets": 75,
+  "store_deletes": 25,
+  "delete_failures": 0
+ },
+ "tasks": {
+  "submitted": 175,
+  "repeats": 75,
+  "failed": 0,
+  "refused": 0,
+  "retained": 175
+ },
+ "fleet_calls": 325,
+ "model_outages": {
+  "outage_s": 1800.0,
+  "outages": {},
+  "down_s": {},
+  "gave_up": {},
+  "check_failures": {}
+ },
+ "lost_tasks": 0,
+ "lost_tasks_by_agent": {},
+ "pool_replaced": null,
+ "node": "node1",
+ "backend_nodes": [
+  "localhost"
+ ],
+ "telemetry": {
+  "checked": true,
+  "session_id": "asyncflow.session.63aaa1b1",
+  "checkpoint": "/tmp/pytest/test_under_dragon0/run/populations/p000/rhapsody/asyncflow.session.63aaa1b1.1795565887.telemetry.jsonl",
+  "telemetry_complete": true,
+  "ended_by": "normal",
+  "tasks": {
+   "created": 175,
+   "completed": 175,
+   "failed": 0,
+   "canceled": 0,
+   "abandoned": 0,
+   "not_submitted": 0
+  },
+  "events": {
+   "wfminiapi.Barrier": 1,
+   "wfminiapi.RunEnded": 1,
+   "wfminiapi.RunStarted": 1
+  },
+  "reasons": [],
+  "notes": [],
+  "run_id": "asyncflow.session.daf8ca85",
+  "part": "p000",
+  "parameters": {},
+  "completed_by_executable": {
+   "double_into_store": 175
+  },
+  "parts": {},
+  "components": {},
+  "checks": [],
+  "checks_pass": true,
+  "exit_hint": 0
+ }
+}
