@@ -157,31 +157,57 @@ class AgentDefinition(Protocol):
     knobs: Any
 
     def agents(self) -> Iterable[AgentSpec]:
-        """Every agent of the campaign, in order: the same agents, with unique ids, on every call."""
+        """Return every agent of the campaign, in order: the same agents, with unique ids, on every call."""
 
     def build(self, pop: PopulationContext) -> Any:
-        """The agent of one population: a `ToolAgent`, or an `autonmi.scripted.ScriptedAgent`. Called
-        once in the population's process, before any of its agents starts."""
+        """Build the agent of one population.
+
+        Called once in the population's process, before any of its agents starts.
+
+        Returns:
+            A `ToolAgent`, or an `autonmi.scripted.ScriptedAgent`.
+        """
 
     def stub(self, replica: int) -> Any:
-        """A stub model, as a Flowgentic transport, for runs without model servers. Its replies
-        depend on the agent (`flowgentic.host.current_agent()`) and the messages only."""
+        """Return a stub model, as a Flowgentic transport, for runs without model servers.
+
+        Its replies depend only on the agent (`flowgentic.host.current_agent()`) and the messages.
+
+        Args:
+            replica: Which of the population's stub replicas this is, from 0 to
+                `PopulationConfig.stub_replicas` - 1.
+        """
 
     def rows(self, pop: PopulationContext) -> list[dict]:
-        """One row per agent of the population, whatever its end, for the results and the checks.
+        """Return one row per agent of the population, whatever its end, for the results and the checks.
 
-        Each row carries `agent_id` and `finished` (the agent delivered its result: true only when
-        its status is done), and anything else the application keeps. It may carry `simulations`,
-        the application's own count of its agent's tasks that completed: the run checks it against
+        Called once in the population's process, once every agent has ended. Each row carries
+        `agent_id` and `finished` (the agent delivered its result: true only when its status is
+        done), and anything else the application keeps. It may carry `simulations`, the
+        application's own count of its agent's tasks that completed: the run checks it against
         AUTONMI's, agent by agent. AUTONMI adds `ROW_FIELDS`: `status`, `error`, `t_start`, `t_end`,
-        `suspensions`, `model_calls`, `model_wait_s`, `model_service_s`, and the agent's tasks by
-        how they ended (`TASK_COUNTS`, from the tool runtime's records); the application sets none of
-        these. Rows are written to
-        `<run>/app/agents-p<index>.jsonl`."""
+        `suspensions`, `model_calls`, `model_wait_s`, `model_service_s`, and the agent's tasks by how
+        they ended (`TASK_COUNTS`, from the tool runtime's records); the application sets none of
+        these. Rows are written to `<run>/app/agents-p<index>.jsonl`.
+        """
 
     def verify(self, rows: list[dict], store: Any) -> list[Check]:
-        """The application's checks on the whole campaign's rows; it does not raise."""
+        """Check the whole campaign's rows, in the mini-app's process at `Campaign.check()`.
+
+        It does not raise: a failure is a `Check` that did not pass.
+
+        Args:
+            rows: Every agent's row, population by population, with AUTONMI's fields.
+            store: The campaign's store, which the populations wrote to.
+        """
 
     def services(self, run_dir: Path, servers: int = 1) -> tuple[list, list[str]]:
-        """The application's MCP servers (`servers` of them), started: their processes and URLs
-        (none: `([], [])`)."""
+        """Start the application's MCP servers, in the mini-app's process at `Campaign.start_services()`.
+
+        Args:
+            run_dir: The directory for the servers' files, `<run>/services`.
+            servers: How many servers to start.
+
+        Returns:
+            The servers' processes and their URLs; `([], [])` for an application without MCP servers.
+        """
