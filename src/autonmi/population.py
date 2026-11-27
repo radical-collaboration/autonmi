@@ -114,9 +114,13 @@ class PopulationConfig:
             into `otel/p<index>/`. The campaign sets them under Dragon, where that process is the
             population's own. None: the population configures none; locally the campaign configures
             one for its process.
+        remote: Experimental and opt-in: remote-side agents (`autonmi.remote.RemoteAgents`), each a
+            session of its `sessions`, which `autonmi.remote.SessionRunner` runs in the loop's
+            place. Tool-calling agents only, and not with `model`. None: local-side agents, in the
+            population's process.
 
     Raises:
-        ValueError: `gpu_slots` is below 1.
+        ValueError: `gpu_slots` is below 1, or `remote` is set with `model`.
     """
 
     workers: int = 8
@@ -142,8 +146,6 @@ class PopulationConfig:
     max_live: int | None = None
     model: ModelSettings | None = None
     otel: Telemetry | None = None
-    # None: local-side agents, in this population's process. Otherwise remote-side agents, each a
-    # session of `remote.sessions`, run by `autonmi.remote.SessionRunner` (experimental, opt-in)
     remote: RemoteAgents | None = None
 
     def __post_init__(self) -> None:
@@ -191,13 +193,15 @@ async def run_population(
     """Run one population's agents to their end; write its rows and stats; return them.
 
     It builds the population's engine, its agent (`definition.build`, once), its fleet and its runner
-    (Flowgentic's `LoopRunner` for a `ToolAgent`, AUTONMI's own for a `ScriptedAgent`), and runs
-    every agent on Flowgentic's agent host. An agent's own failure ends that agent only: its row says
+    (Flowgentic's `LoopRunner` for a `ToolAgent`, AUTONMI's own for a `ScriptedAgent`, or with
+    `remote` the experimental `autonmi.remote.SessionRunner`), and runs every agent on Flowgentic's
+    agent host. An agent's own failure ends that agent only: its row says
     so, and nothing raises. Once every agent has ended, it writes `app/agents-p<index>.jsonl` (the rows)
     and `populations/p<index>/population.json` (the stats) under `run_dir`, where `<index>` has three
     digits. With RHAPSODY's telemetry its engine's checkpoint is in `populations/p<index>/rhapsody/`.
 
-    Whatever fails, it shuts down what it started, in order: the fleet's transports, the engine (with
+    Whatever fails, it shuts down what it started, in order: with `remote`, the sessions still
+    closing (`autonmi.remote.SessionRunner.aclose`); the fleet's transports, the engine (with
     its telemetry and its `MiniApp`), the OpenTelemetry export, the tool-service client, and last the
     Dragon queues it was handed, so that its process can exit.
 
@@ -227,7 +231,8 @@ async def run_population(
             population's node, or several GPUs for tool-calling agents. Flowgentic's fleet and host
             check `share`, the caps, `stub_replicas`, `reply_reserve`, `stagger_batch` and
             `gc_threshold` too.
-        TypeError: `reuse_event_loop` on a RHAPSODY whose Concurrent backend does not take it.
+        TypeError: `reuse_event_loop` on a RHAPSODY whose Concurrent backend does not take it, or
+            `remote` for scripted agents.
         RuntimeError: Under Dragon, the population runs on another node than its `host`, or with
             CPU workers on a RHAPSODY whose native backend cannot keep them to one node.
     """
