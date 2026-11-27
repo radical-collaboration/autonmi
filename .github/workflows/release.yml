@@ -1,0 +1,65 @@
+name: release
+
+# A `v*` tag releases: the wheel and the sdist, the documentation built strictly and zipped to open without
+# a server, and requirements.txt, attached to the tag's GitHub release, with the changelog's section as
+# its notes. A pre-release version (0.1.0rc1) makes a pre-release. The repository is private, so nothing
+# goes to PyPI or Pages. A pull request from a `release/vX.Y.Z` branch rehearses all of it but the
+# release, and keeps the files as an artifact. The checklist is in CONTRIBUTING.md, "Releases".
+
+on:
+  push:
+    tags: ["v*"]
+  pull_request:
+
+permissions:
+  contents: write  # gh release create
+
+jobs:
+  release:
+    if: github.event_name == 'push' || startsWith(github.head_ref, 'release/')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          pip install build -r docs/requirements.txt
+      - name: The tag, or in a rehearsal the branch's name after `release/`
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = push ]; then tag="$GITHUB_REF_NAME"; else tag="${GITHUB_HEAD_REF#release/}"; fi
+          echo "TAG=$tag" >> "$GITHUB_ENV"
+      - name: Build the wheel and the sdist
+        run: python -m build
+      - name: Notes, from CHANGELOG.md; the tag must name pyproject.toml's version
+        run: |
+          prerelease=$(python .github/release_notes.py "$TAG" "$GITHUB_REPOSITORY" notes.md)
+          echo "PRERELEASE=$prerelease" >> "$GITHUB_ENV"
+          cat notes.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Build the documentation and zip it
+        env:
+          AUTONMI_DOCS_OFFLINE: "true"
+          DISABLE_MKDOCS_2_WARNING: "true"
+          NO_MKDOCS_2_WARNING: "1"
+        run: |
+          site="autonmi-${TAG#v}-docs"
+          mkdocs build --strict --site-dir "$site"
+          zip -qr "dist/$site.zip" "$site"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ env.TAG }}
+          path: |
+            dist/
+            requirements.txt
+            notes.md
+          retention-days: 14
+      - name: Release
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$TAG" dist/* requirements.txt --verify-tag --title "AUTONMI ${TAG#v}" \
+            --notes-file notes.md $PRERELEASE

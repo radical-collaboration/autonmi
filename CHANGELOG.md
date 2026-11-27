@@ -2,10 +2,11 @@
 
 AUTONMI's notable changes, newest first, in the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## Unreleased
+## 0.1.0 - Unreleased
 
 ### Added
 
+- Releases: a `v*` tag builds the wheel, the sdist and the documentation (zipped, to open without a server) and attaches them, with `requirements.txt`, to the tag's GitHub release. CONTRIBUTING.md has the checklist.
 - Lint rules for ruff, with a ratchet for the files written before them, and a blocking `lint` job in CI.
 - pre-commit hooks: ruff, ruff-format, and checks for private keys, large files, trailing whitespace and final newlines.
 - A `pyright` job in CI, in basic mode, that fails when its error count rises above 53.
@@ -21,6 +22,7 @@ AUTONMI's notable changes, newest first, in the format of [Keep a Changelog](htt
 
 ### Changed
 
+- The dependencies have upper bounds: RHAPSODY and AsyncFlow below 0.9, Flowgentic below 0.7, wfMiniAPI below 0.4. Flowgentic 0.6.0 installs from its release's wheel, without its `rhapsody` extra, which caps RHAPSODY below 0.8.
 - One environment. The framework's dependencies are the base ones; `requirements.txt` replaces `requirements-ci.txt`, `requirements-framework.txt` and `requirements-live.txt`, and installs wfMiniAPI from its commit, without a clone. The `framework` and `demo` extras are gone; `pytest-cov` is in the `test` extra.
 - `import autonmi` imports the names it exports at once.
 - CI: one `tests` job replaces `unit`, `framework` and `live`.
