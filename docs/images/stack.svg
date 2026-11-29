@@ -34,9 +34,9 @@
   <text x="90" y="316" font-size="15" fill="#444">the campaign: populations of agents, placed on nodes and GPUs;</text>
   <text x="90" y="337" font-size="15" fill="#444">the run's rows, records and checks</text>
 
-  <!-- workflow-mini-apps -->
+  <!-- Workflow Mini-Apps -->
   <rect x="760" y="260" width="400" height="90" rx="8" fill="none" stroke="#111" stroke-width="2"/>
-  <text x="780" y="290" font-size="18" font-weight="bold" fill="#111">workflow-mini-apps <tspan font-weight="normal" font-size="15" fill="#666">· optional per run</tspan></text>
+  <text x="780" y="290" font-size="18" font-weight="bold" fill="#111">Workflow Mini-Apps <tspan font-weight="normal" font-size="15" fill="#666">· optional per run</tspan></text>
   <text x="780" y="316" font-size="15" fill="#444">MiniApp: assembles a run of many engines,</text>
   <text x="780" y="337" font-size="15" fill="#444">and verifies it</text>
   <path d="M622,305 H756" fill="none" stroke="#555" stroke-width="1.6" marker-end="url(#ag)"/>

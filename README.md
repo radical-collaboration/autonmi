@@ -15,7 +15,7 @@ OpenClaw, are planned.
 AUTONMI runs populations of agents as nodes of an AsyncFlow application's graph, at HPC scale. An
 application gives an agent definition. AUTONMI runs its agents in populations on Flowgentic's agent
 host, on RHAPSODY, RaDEX and Dragon. Each population has an AsyncFlow engine of its own for its
-agents' simulations. A run in a workflow mini-app checks itself across Flowgentic's telemetry, the
+agents' simulations. A run in a mini-app checks itself across Flowgentic's telemetry, the
 application's records and, when it samples them, the model servers' counters.
 
 ## Where AUTONMI sits
@@ -38,7 +38,7 @@ layer. Another tool that implements the interface can take its place, today or a
 | Execution backend | RHAPSODY's backend interface, which AsyncFlow takes | RHAPSODY's Concurrent backend locally, its native Dragon backend under Dragon | After some work: a population picks one of these two by name (`PopulationConfig.backend`). RHAPSODY's other backends, such as Dask's, need a way to be picked. Locally, the simulations' executor fits today: any `concurrent.futures.Executor` (`PopulationConfig.executor`) |
 | Runtime | Processes, queues, and placement on nodes and GPUs | Dragon; threads in one process locally | After more work: a campaign's runtime is `local` or `dragon` (`CampaignConfig.runtime`), and AUTONMI starts processes, queues and the store, and places them, with Dragon's own calls |
 
-workflow-mini-apps is fixed too, but a run can go without its `MiniApp` (`app=None`). Remote-side
+Workflow Mini-Apps is fixed too, but a run can go without its `MiniApp` (`app=None`). Remote-side
 agents, which run as sessions of an agent runtime such as `dragon.ai.agent.batch`, are experimental
 and not in 0.1.0.
 <!-- --8<-- [end:stack] -->
@@ -84,7 +84,7 @@ a pool of threads or processes, and the store is a dictionary.
 
 Experimental: the API will change. Tested locally, and under Dragon on one node and across nodes, on
 CPUs and GPUs. `requirements.txt` pins the versions of Flowgentic, AsyncFlow, RHAPSODY and
-workflow-mini-apps it is tested with. The LangGraph demo it grew from lives in the `autonmi-demo`
+Workflow Mini-Apps it is tested with. The LangGraph demo it grew from lives in the `autonmi-demo`
 repository.
 
 ## Install
@@ -97,7 +97,7 @@ uv pip install -r requirements.txt -e '.[test]'
 ```
 
 [Getting started](docs/getting-started.md#install) says what the requirements pin, and how to add the
-clone of workflow-mini-apps that the conformance kit's shape check needs.
+clone of `workflow-mini-apps` that the conformance kit's shape check needs.
 
 ## Example
 

@@ -1,7 +1,7 @@
 # Telemetry and checks
 
 A run checks itself. Each component of its telemetry is verified alone, then the components are
-checked against each other, and the run's `MiniApp` (workflow-mini-apps) records the verdict in one
+checked against each other, and the run's `MiniApp` (Workflow Mini-Apps) records the verdict in one
 report. The same report can be rebuilt offline from the run's files.
 
 ## What records the run
@@ -58,7 +58,7 @@ Both can be rebuilt from the run's files:
 
 ```bash
 python -m autonmi.assemble RUN_DIR             # the summary; exit status 0 when every check passes
-python -m wfMiniAPI.verify RUN_DIR/launcher    # workflow-mini-apps' own verifier, on the same report
+python -m wfMiniAPI.verify RUN_DIR/launcher    # Workflow Mini-Apps' own verifier, on the same report
 ```
 
 The checks across components name their verifiers by import path (such as

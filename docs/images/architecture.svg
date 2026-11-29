@@ -27,7 +27,7 @@
     <text x="280" y="208" font-size="13" text-anchor="end">runs the conformance kit</text>
     <text x="600" y="190" font-weight="bold" text-anchor="middle">an application</text>
     <text x="600" y="208" font-size="13" text-anchor="middle">implements the agent contract</text>
-    <text x="990" y="190" font-weight="bold" text-anchor="middle">workflow-mini-apps' MiniApp</text>
+    <text x="990" y="190" font-weight="bold" text-anchor="middle">Workflow Mini-Apps' MiniApp</text>
     <text x="990" y="208" font-size="13" text-anchor="middle">calls the run's verifiers</text>
   </g>
   <path d="M310,176 V426" fill="none" stroke="#555" stroke-width="1.6" marker-end="url(#ag)"/>
@@ -77,7 +77,7 @@
   <text x="986" y="316" font-size="12" font-family="Menlo, monospace" fill="#888">assemble.py</text>
   <text x="986" y="338" font-size="14" fill="#444">the run's verifiers</text>
   <text x="986" y="356" font-size="14" fill="#444">and its summary</text>
-  <text x="986" y="374" font-size="13" fill="#1f5fbf">workflow-mini-apps</text>
+  <text x="986" y="374" font-size="13" fill="#1f5fbf">Workflow Mini-Apps</text>
   <path d="M968,328 H944" fill="none" stroke="#555" stroke-width="1.6" marker-end="url(#ag)"/>
 
   <!-- Orchestration -->
@@ -86,14 +86,14 @@
   <text x="76" y="474" font-size="12" font-family="Menlo, monospace" fill="#888">campaign.py</text>
   <text x="76" y="496" font-size="14" fill="#444">splits the agents into populations, adds each to the</text>
   <text x="76" y="514" font-size="14" fill="#444">mini-app's graph, starts the services, registers checks</text>
-  <text x="76" y="532" font-size="13" fill="#1f5fbf">AsyncFlow · RHAPSODY · workflow-mini-apps · Flowgentic</text>
+  <text x="76" y="532" font-size="13" fill="#1f5fbf">AsyncFlow · RHAPSODY · Workflow Mini-Apps · Flowgentic</text>
 
   <rect x="640" y="430" width="500" height="112" rx="6" fill="none" stroke="#444" stroke-width="1.5"/>
   <text x="656" y="456" font-size="16" font-weight="bold" fill="#222">population runner</text>
   <text x="656" y="474" font-size="12" font-family="Menlo, monospace" fill="#888">population.py · one per population</text>
   <text x="656" y="496" font-size="14" fill="#444">Flowgentic's host, with its loop or the script runner,</text>
   <text x="656" y="514" font-size="14" fill="#444">fleet and tool runtime, on the population's own engine</text>
-  <text x="656" y="532" font-size="13" fill="#1f5fbf">AsyncFlow · Flowgentic · RHAPSODY · workflow-mini-apps</text>
+  <text x="656" y="532" font-size="13" fill="#1f5fbf">AsyncFlow · Flowgentic · RHAPSODY · Workflow Mini-Apps</text>
 
   <path d="M502,486 H636" fill="none" stroke="#555" stroke-width="1.6" marker-end="url(#ag)"/>
   <text x="569" y="478" font-size="13" fill="#555" text-anchor="middle">runs each population</text>
@@ -165,7 +165,7 @@
     <text x="430" y="950"><tspan font-weight="bold">OpenAI-compatible HTTP</tspan> · the model servers</text>
     <text x="430" y="974"><tspan font-weight="bold">MCP</tspan> · the application's MCP servers</text>
     <text x="810" y="926"><tspan font-weight="bold">OpenTelemetry</tspan> · its SDK, set once per process</text>
-    <text x="810" y="950"><tspan font-weight="bold">workflow-mini-apps</tspan> · MiniApp: parts, checks</text>
+    <text x="810" y="950"><tspan font-weight="bold">Workflow Mini-Apps</tspan> · MiniApp: parts, checks</text>
     <text x="810" y="974"><tspan font-weight="bold">the run directory</tspan> · a filesystem the nodes share</text>
   </g>
   </g>

@@ -99,7 +99,7 @@ Each run's directory is then checked: one row per agent with `agent_id` and `fin
 AUTONMI adds set by the application; under the stub, every agent ends done and finished; `simulations`
 equal to the agent's completed tasks; each population's engine ran exactly its agents' tasks;
 Flowgentic's export complete, its successful calls equal to the rows'; no agent in flight at the end;
-the run's `MiniApp` report complete, and workflow-mini-apps' offline verifier agreeing; the
+the run's `MiniApp` report complete, and Workflow Mini-Apps' offline verifier agreeing; the
 application's checks and AUTONMI's; a completed task runs again with the same arguments; nothing of an
 ended agent left in the store; and each agent's end and result the same in every run.
 
