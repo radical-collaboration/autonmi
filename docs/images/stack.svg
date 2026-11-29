@@ -1,11 +1,11 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="1086" viewBox="0 0 1200 1086" font-family="Helvetica Neue, Helvetica, Arial, sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="950" viewBox="0 0 1200 950" font-family="Helvetica Neue, Helvetica, Arial, sans-serif">
   <title>Where AUTONMI sits: the systems it runs on, and which of them another tool can replace</title>
   <defs>
     <marker id="ag" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" orient="auto-start-reverse">
       <path d="M0,0 L10,5 L0,10 z" fill="#555"/>
     </marker>
   </defs>
-  <rect width="1200" height="1086" fill="#ffffff"/>
+  <rect width="1200" height="950" fill="#ffffff"/>
 
   <!-- Title and key -->
   <text x="40" y="46" font-size="26" font-weight="bold" fill="#111">Where AUTONMI sits</text>
@@ -22,91 +22,95 @@
   <text x="894" y="132" font-size="15" fill="#444">uses</text>
 
   <!-- Your application -->
-  <rect x="40" y="160" width="560" height="70" rx="8" fill="none" stroke="#888" stroke-width="1.3"/>
-  <text x="60" y="188" font-size="18" font-weight="bold" fill="#222">Your application</text>
-  <text x="60" y="214" font-size="15" fill="#444">an agent definition (agents, tools, checks) and a mini-app script</text>
+  <rect x="70" y="160" width="550" height="70" rx="8" fill="none" stroke="#888" stroke-width="1.3"/>
+  <text x="90" y="188" font-size="18" font-weight="bold" fill="#222">Your application</text>
+  <text x="90" y="214" font-size="15" fill="#444">an agent definition (agents, tools, checks) and a mini-app script</text>
 
-  <path d="M200,232 V256" fill="none" stroke="#555" stroke-width="1.6" marker-end="url(#ag)"/>
+  <path d="M230,232 V256" fill="none" stroke="#555" stroke-width="1.6" marker-end="url(#ag)"/>
 
   <!-- AUTONMI -->
-  <rect x="40" y="260" width="560" height="90" rx="10" fill="none" stroke="#111" stroke-width="2.2"/>
-  <text x="60" y="290" font-size="21" font-weight="bold" fill="#111">AUTONMI <tspan font-weight="normal" font-size="16" fill="#666">· this package</tspan></text>
-  <text x="60" y="316" font-size="15" fill="#444">the campaign: populations of agents, placed on nodes and GPUs;</text>
-  <text x="60" y="337" font-size="15" fill="#444">the run's rows, records and checks</text>
+  <rect x="70" y="260" width="550" height="90" rx="10" fill="none" stroke="#111" stroke-width="2.2"/>
+  <text x="90" y="290" font-size="21" font-weight="bold" fill="#111">AUTONMI <tspan font-weight="normal" font-size="16" fill="#666">· this package</tspan></text>
+  <text x="90" y="316" font-size="15" fill="#444">the campaign: populations of agents, placed on nodes and GPUs;</text>
+  <text x="90" y="337" font-size="15" fill="#444">the run's rows, records and checks</text>
 
   <!-- workflow-mini-apps -->
-  <rect x="710" y="260" width="450" height="90" rx="8" fill="none" stroke="#111" stroke-width="2"/>
-  <text x="730" y="290" font-size="18" font-weight="bold" fill="#111">workflow-mini-apps <tspan font-weight="normal" font-size="15" fill="#666">· optional per run</tspan></text>
-  <text x="730" y="316" font-size="15" fill="#444">MiniApp: assembles a run of many engines,</text>
-  <text x="730" y="337" font-size="15" fill="#444">and verifies it</text>
-  <path d="M602,305 H706" fill="none" stroke="#555" stroke-width="1.6" marker-end="url(#ag)"/>
-  <text x="654" y="297" font-size="14" fill="#555" text-anchor="middle">checks</text>
+  <rect x="760" y="260" width="400" height="90" rx="8" fill="none" stroke="#111" stroke-width="2"/>
+  <text x="780" y="290" font-size="18" font-weight="bold" fill="#111">workflow-mini-apps <tspan font-weight="normal" font-size="15" fill="#666">· optional per run</tspan></text>
+  <text x="780" y="316" font-size="15" fill="#444">MiniApp: assembles a run of many engines,</text>
+  <text x="780" y="337" font-size="15" fill="#444">and verifies it</text>
+  <path d="M622,305 H756" fill="none" stroke="#555" stroke-width="1.6" marker-end="url(#ag)"/>
+  <text x="689" y="297" font-size="14" fill="#555" text-anchor="middle">checks</text>
 
-  <path d="M200,352 V376" fill="none" stroke="#555" stroke-width="1.6" marker-end="url(#ag)"/>
+  <!-- AUTONMI uses the runtime directly: processes, queues, placement -->
+  <path d="M68,305 H48 V884 H66" fill="none" stroke="#555" stroke-width="1.6" marker-end="url(#ag)"/>
+  <text transform="translate(40,620) rotate(-90)" font-size="14" fill="#555" text-anchor="middle">processes, queues, placement</text>
+
+  <path d="M230,352 V376" fill="none" stroke="#555" stroke-width="1.6" marker-end="url(#ag)"/>
 
   <!-- Flowgentic: one layer -->
-  <rect x="40" y="380" width="560" height="312" rx="10" fill="none" stroke="#111" stroke-width="2.2"/>
-  <text x="60" y="410" font-size="21" font-weight="bold" fill="#111">Flowgentic <tspan font-weight="normal" font-size="16" fill="#666">· agents, model calls, tools</tspan></text>
-  <text x="60" y="438" font-size="15" fill="#444">runs the agents, and caps how many are live</text>
-  <text x="60" y="487" font-size="15" fill="#444">admits and routes their model calls</text>
-  <text x="60" y="567" font-size="15" fill="#444">keeps the state of agents that wait</text>
-  <text x="60" y="647" font-size="15" fill="#444">runs their tools: MCP tools on MCP servers,</text>
-  <text x="60" y="668" font-size="15" fill="#444">task tools as AsyncFlow tasks</text>
+  <rect x="70" y="380" width="550" height="176" rx="10" fill="none" stroke="#111" stroke-width="2.2"/>
+  <text x="90" y="410" font-size="21" font-weight="bold" fill="#111">Flowgentic <tspan font-weight="normal" font-size="16" fill="#666">· agents, model calls, tools</tspan></text>
+  <text x="90" y="438" font-size="15" fill="#444">runs the agents, and caps how many are live</text>
+  <text x="90" y="464" font-size="15" fill="#444">admits and routes their model calls</text>
+  <text x="90" y="490" font-size="15" fill="#444">keeps the state of agents that wait</text>
+  <text x="90" y="516" font-size="15" fill="#444">runs their tools: MCP tools on MCP servers,</text>
+  <text x="90" y="537" font-size="15" fill="#444">task tools as AsyncFlow tasks</text>
 
   <!-- Model servers -->
-  <rect x="710" y="446" width="450" height="72" rx="8" fill="none" stroke="#1f5fbf" stroke-width="2"/>
-  <text x="730" y="469" font-size="17" font-weight="bold" fill="#1f5fbf">Model servers <tspan font-weight="normal" font-size="15">· OpenAI-compatible HTTP</tspan></text>
-  <text x="730" y="491" font-size="15" fill="#444">e.g. vLLM, in a job of its own</text>
-  <text x="730" y="510" font-size="14" fill="#777">or the application's stub, for tests</text>
-  <path d="M602,482 H706" fill="none" stroke="#555" stroke-width="1.6" marker-end="url(#ag)"/>
-  <text x="654" y="474" font-size="14" fill="#555" text-anchor="middle">model calls</text>
+  <rect x="760" y="371" width="400" height="72" rx="8" fill="none" stroke="#1f5fbf" stroke-width="2"/>
+  <text x="780" y="394" font-size="17" font-weight="bold" fill="#1f5fbf">Model servers <tspan font-weight="normal" font-size="15">· OpenAI-compatible HTTP</tspan></text>
+  <text x="780" y="416" font-size="15" fill="#444">e.g. vLLM, in a job of its own</text>
+  <text x="780" y="435" font-size="14" fill="#777">or the application's stub, for tests</text>
+  <path d="M622,459 H666 V407 H756" fill="none" stroke="#555" stroke-width="1.6" marker-end="url(#ag)"/>
+  <text x="709" y="400" font-size="13" fill="#555" text-anchor="middle">model calls</text>
 
   <!-- Store -->
-  <rect x="710" y="526" width="450" height="72" rx="8" fill="none" stroke="#1f5fbf" stroke-width="2" stroke-dasharray="6 4"/>
-  <text x="730" y="549" font-size="17" font-weight="bold" fill="#1f5fbf">Store <tspan font-weight="normal" font-size="15">· Flowgentic's KeyValueStore</tspan></text>
-  <text x="730" y="571" font-size="15" fill="#444">e.g. RaDEX, on Dragon's distributed dictionary</text>
-  <text x="730" y="590" font-size="14" fill="#777">AUTONMI opens RaDEX, or a dictionary locally</text>
-  <path d="M602,562 H706" fill="none" stroke="#555" stroke-width="1.6" marker-end="url(#ag)"/>
-  <text x="654" y="554" font-size="14" fill="#555" text-anchor="middle">state</text>
+  <rect x="760" y="449" width="400" height="72" rx="8" fill="none" stroke="#1f5fbf" stroke-width="2" stroke-dasharray="6 4"/>
+  <text x="780" y="472" font-size="17" font-weight="bold" fill="#1f5fbf">Store <tspan font-weight="normal" font-size="15">· Flowgentic's KeyValueStore</tspan></text>
+  <text x="780" y="494" font-size="15" fill="#444">e.g. RaDEX, on Dragon's distributed dictionary</text>
+  <text x="780" y="513" font-size="14" fill="#777">AUTONMI opens RaDEX, or a dictionary locally</text>
+  <path d="M622,485 H756" fill="none" stroke="#555" stroke-width="1.6" marker-end="url(#ag)"/>
+  <text x="709" y="478" font-size="13" fill="#555" text-anchor="middle">state</text>
 
   <!-- MCP servers -->
-  <rect x="710" y="606" width="450" height="72" rx="8" fill="none" stroke="#1f5fbf" stroke-width="2"/>
-  <text x="730" y="629" font-size="17" font-weight="bold" fill="#1f5fbf">MCP servers <tspan font-weight="normal" font-size="15">· MCP, by URL</tspan></text>
-  <text x="730" y="651" font-size="15" fill="#444">the application's own</text>
-  <text x="730" y="670" font-size="14" fill="#777">called through AUTONMI's tool services</text>
-  <path d="M602,642 H706" fill="none" stroke="#555" stroke-width="1.6" marker-end="url(#ag)"/>
-  <text x="654" y="634" font-size="14" fill="#555" text-anchor="middle">MCP calls</text>
+  <rect x="760" y="527" width="400" height="72" rx="8" fill="none" stroke="#1f5fbf" stroke-width="2"/>
+  <text x="780" y="550" font-size="17" font-weight="bold" fill="#1f5fbf">MCP servers <tspan font-weight="normal" font-size="15">· MCP, by URL</tspan></text>
+  <text x="780" y="572" font-size="15" fill="#444">the application's own</text>
+  <text x="780" y="591" font-size="14" fill="#777">called through AUTONMI's tool services</text>
+  <path d="M622,511 H666 V563 H756" fill="none" stroke="#555" stroke-width="1.6" marker-end="url(#ag)"/>
+  <text x="709" y="556" font-size="13" fill="#555" text-anchor="middle">MCP calls</text>
 
-  <path d="M200,694 V722" fill="none" stroke="#555" stroke-width="1.6" marker-end="url(#ag)"/>
-  <text x="212" y="714" font-size="14" fill="#555">task tools</text>
+  <path d="M230,558 V586" fill="none" stroke="#555" stroke-width="1.6" marker-end="url(#ag)"/>
+  <text x="242" y="578" font-size="14" fill="#555">task tools</text>
 
   <!-- AsyncFlow -->
-  <rect x="40" y="726" width="560" height="90" rx="10" fill="none" stroke="#111" stroke-width="2.2"/>
-  <text x="60" y="756" font-size="21" font-weight="bold" fill="#111">AsyncFlow <tspan font-weight="normal" font-size="16" fill="#666">· graphs of tasks</tspan></text>
-  <text x="60" y="782" font-size="15" fill="#444">the campaign's graph, with a node per population;</text>
-  <text x="60" y="803" font-size="15" fill="#444">an engine per population, where each task tool is a task</text>
+  <rect x="70" y="590" width="550" height="90" rx="10" fill="none" stroke="#111" stroke-width="2.2"/>
+  <text x="90" y="620" font-size="21" font-weight="bold" fill="#111">AsyncFlow <tspan font-weight="normal" font-size="16" fill="#666">· graphs of tasks</tspan></text>
+  <text x="90" y="646" font-size="15" fill="#444">the campaign's graph, with a node per population;</text>
+  <text x="90" y="667" font-size="15" fill="#444">an engine per population, where each task tool is a task</text>
 
-  <path d="M200,818 V842" fill="none" stroke="#555" stroke-width="1.6" marker-end="url(#ag)"/>
-  <text x="212" y="836" font-size="14" fill="#555">tasks</text>
+  <path d="M230,682 V706" fill="none" stroke="#555" stroke-width="1.6" marker-end="url(#ag)"/>
+  <text x="242" y="700" font-size="14" fill="#555">tasks</text>
 
   <!-- Execution backend -->
-  <rect x="40" y="846" width="560" height="96" rx="8" fill="none" stroke="#1f5fbf" stroke-width="2" stroke-dasharray="6 4"/>
-  <text x="60" y="874" font-size="18" font-weight="bold" fill="#1f5fbf">Execution backend <tspan font-weight="normal" font-size="15">· RHAPSODY's backend interface</tspan></text>
-  <text x="60" y="899" font-size="15" fill="#444">e.g. RHAPSODY: Concurrent locally, native Dragon on HPC</text>
-  <text x="60" y="922" font-size="14" fill="#777">a population picks one of these two by name</text>
+  <rect x="70" y="710" width="550" height="96" rx="8" fill="none" stroke="#1f5fbf" stroke-width="2" stroke-dasharray="6 4"/>
+  <text x="90" y="738" font-size="18" font-weight="bold" fill="#1f5fbf">Execution backend <tspan font-weight="normal" font-size="15">· RHAPSODY's backend interface</tspan></text>
+  <text x="90" y="763" font-size="15" fill="#444">e.g. RHAPSODY: Concurrent locally, native Dragon on HPC</text>
+  <text x="90" y="786" font-size="14" fill="#777">a population picks one of these two by name</text>
 
-  <path d="M200,944 V968" fill="none" stroke="#555" stroke-width="1.6" marker-end="url(#ag)"/>
-  <text x="212" y="962" font-size="14" fill="#555">processes</text>
+  <path d="M230,808 V832" fill="none" stroke="#555" stroke-width="1.6" marker-end="url(#ag)"/>
+  <text x="242" y="826" font-size="14" fill="#555">processes</text>
 
   <!-- Runtime -->
-  <rect x="40" y="972" width="560" height="96" rx="8" fill="none" stroke="#1f5fbf" stroke-width="2" stroke-dasharray="6 4"/>
-  <text x="60" y="1000" font-size="18" font-weight="bold" fill="#1f5fbf">Runtime <tspan font-weight="normal" font-size="15">· processes, queues, placement on nodes</tspan></text>
-  <text x="60" y="1025" font-size="15" fill="#444">e.g. Dragon across nodes; threads in one process locally</text>
-  <text x="60" y="1048" font-size="14" fill="#777">a campaign's runtime is one of these two</text>
+  <rect x="70" y="836" width="550" height="96" rx="8" fill="none" stroke="#1f5fbf" stroke-width="2" stroke-dasharray="6 4"/>
+  <text x="90" y="864" font-size="18" font-weight="bold" fill="#1f5fbf">Runtime <tspan font-weight="normal" font-size="15">· processes, queues, placement on nodes</tspan></text>
+  <text x="90" y="889" font-size="15" fill="#444">e.g. Dragon across nodes; threads in one process locally</text>
+  <text x="90" y="912" font-size="14" fill="#777">a campaign's runtime is one of these two</text>
 
   <!-- Remote-side agents: not in this release -->
-  <rect x="710" y="972" width="450" height="96" rx="8" fill="none" stroke="#999" stroke-width="1.4" stroke-dasharray="5 4"/>
-  <text x="730" y="1000" font-size="17" font-weight="bold" fill="#666">Remote-side agents <tspan font-weight="normal" font-size="15" fill="#777">· not in 0.1.0</tspan></text>
-  <text x="730" y="1025" font-size="15" fill="#777">experimental: agents as sessions of an agent</text>
-  <text x="730" y="1048" font-size="15" fill="#777">runtime, such as <tspan font-family="Menlo, monospace" font-size="14">dragon.ai.agent.batch</tspan></text>
+  <rect x="760" y="836" width="400" height="96" rx="8" fill="none" stroke="#999" stroke-width="1.4" stroke-dasharray="5 4"/>
+  <text x="780" y="864" font-size="17" font-weight="bold" fill="#666">Remote-side agents <tspan font-weight="normal" font-size="15" fill="#777">· not in 0.1.0</tspan></text>
+  <text x="780" y="889" font-size="15" fill="#777">experimental: agents as sessions of an agent</text>
+  <text x="780" y="912" font-size="15" fill="#777">runtime, such as <tspan font-family="Menlo, monospace" font-size="14">dragon.ai.agent.batch</tspan></text>
 </svg>
