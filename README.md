@@ -1,7 +1,16 @@
 # AUTONMI
 
-AUTONMI (AUtonomous Task OrchestratioN MIddleware) is layered middleware for running very large numbers of AI agents alongside HPC simulations. At the top (L3), agents written in frameworks such as LangGraph or OpenClaw drive a workflow and communicate with each other via distributed A2A. FlowGentic (L2) connects those agents to the execution layer: it translates their requests and handles proxying, load balancing, and batching. RHAPSODY (L1) runs the work at scale. It handles both conventional execution (processes and MPI) and distributed model serving. Dragon-HPC is the runtime underneath for distributed execution and communication. RaDEX spans all three layers and provides in-memory distributed data exchange among agents, workflows, and the runtime.
-
+AUTONMI (AUtonomous Task OrchestratioN MIddleware) is layered middleware for running very large
+numbers of AI agents alongside HPC simulations. At the top (L3), an application's agents drive its
+workflow: each agent calls a model and runs tools, such as simulations. Flowgentic (L2) connects
+those agents to the execution layer: its agent host starts them and caps how many are live, its
+fleet admits and routes their model calls across the model servers, and its tool runtime turns their
+tool calls into tasks, which AsyncFlow runs on an engine per population. RHAPSODY (L1) runs those
+tasks at scale. Dragon is the runtime underneath for distributed execution and communication. RaDEX,
+on Dragon's distributed dictionary, is the in-memory store that agents and simulations share across
+nodes: it holds the agents' state and the simulations' results. In 0.1.0 each agent runs on its own:
+agents that talk to each other over A2A, and agents written in frameworks such as LangGraph or
+OpenClaw, are planned.
 
 AUTONMI runs populations of agents as nodes of an AsyncFlow application's graph, at HPC scale. An
 application gives an agent definition. AUTONMI runs its agents in populations on Flowgentic's agent
