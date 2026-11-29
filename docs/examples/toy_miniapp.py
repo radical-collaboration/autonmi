@@ -1,4 +1,4 @@
-"""The toy application as a workflow mini-app: the script owns the engine, its telemetry and MiniApp.
+"""The toy application as a mini-app: the script owns the engine, its telemetry and MiniApp.
 
 Run it with a new run directory: `python docs/examples/toy_miniapp.py runs/toy-miniapp`.
 """

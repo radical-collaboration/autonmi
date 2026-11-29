@@ -1,0 +1,172 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="1012" viewBox="0 0 1200 1012" font-family="Helvetica Neue, Helvetica, Arial, sans-serif">
+  <title>AUTONMI's architecture: its components by module, and the interfaces at its edge</title>
+  <defs>
+    <marker id="ag" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#555"/>
+    </marker>
+  </defs>
+  <rect width="1200" height="1012" fill="#ffffff"/>
+
+  <!-- Title and key -->
+  <text x="40" y="46" font-size="26" font-weight="bold" fill="#111">AUTONMI's architecture</text>
+  <text x="40" y="76" font-size="16" fill="#666">AUTONMI's own components, by module, inside its boundary. Other systems appear only as interfaces at the edge:</text>
+  <text x="40" y="98" font-size="16" fill="#666">above it, what uses AUTONMI; below it, what AUTONMI uses.</text>
+
+  <rect x="40" y="118" width="30" height="18" rx="3" fill="none" stroke="#444" stroke-width="1.5"/>
+  <text x="80" y="132" font-size="15" fill="#444">a component, with its module</text>
+  <path d="M330,127 H374" fill="none" stroke="#555" stroke-width="1.6" marker-end="url(#ag)"/>
+  <text x="384" y="132" font-size="15" fill="#444">uses</text>
+  <text x="470" y="132" font-size="15" font-weight="bold" fill="#1f5fbf">blue <tspan font-weight="normal" fill="#444">an interface at AUTONMI's edge, and what each component needs from it</tspan></text>
+
+  <g transform="translate(0,12)">
+  <!-- What uses AUTONMI -->
+  <g font-size="14" fill="#1f5fbf">
+    <text x="310" y="152" font-weight="bold" text-anchor="middle">a mini-app's script</text>
+    <text x="310" y="170" font-size="13" text-anchor="middle">Campaign, CampaignConfig</text>
+    <text x="280" y="190" font-weight="bold" text-anchor="end">an application's author</text>
+    <text x="280" y="208" font-size="13" text-anchor="end">runs the conformance kit</text>
+    <text x="600" y="190" font-weight="bold" text-anchor="middle">an application</text>
+    <text x="600" y="208" font-size="13" text-anchor="middle">implements the agent contract</text>
+    <text x="990" y="190" font-weight="bold" text-anchor="middle">Workflow Mini-Apps' MiniApp</text>
+    <text x="990" y="208" font-size="13" text-anchor="middle">calls the run's verifiers</text>
+  </g>
+  <path d="M310,176 V426" fill="none" stroke="#555" stroke-width="1.6" marker-end="url(#ag)"/>
+  <path d="M270,214 V268" fill="none" stroke="#555" stroke-width="1.6" marker-end="url(#ag)"/>
+  <path d="M600,214 V268" fill="none" stroke="#555" stroke-width="1.6" marker-end="url(#ag)"/>
+  <path d="M950,214 L922,268" fill="none" stroke="#555" stroke-width="1.6" marker-end="url(#ag)"/>
+  <path d="M1030,214 L1054,268" fill="none" stroke="#555" stroke-width="1.6" marker-end="url(#ag)"/>
+
+  <!-- AUTONMI's boundary -->
+  <rect x="40" y="228" width="1120" height="662" rx="10" fill="none" stroke="#111" stroke-width="2.2"/>
+  <text x="1140" y="880" font-size="18" font-weight="bold" fill="#111" text-anchor="end">AUTONMI <tspan font-weight="normal" font-size="15" fill="#666">· the autonmi package</tspan></text>
+
+  <!-- Groups -->
+  <g font-size="12" font-weight="bold" fill="#888" letter-spacing="1.2">
+    <text x="60" y="262">APPLICATION INTERFACE</text>
+    <text x="720" y="262">RECORDS AND CHECKS</text>
+    <text x="60" y="420">ORCHESTRATION</text>
+    <text x="60" y="578">RESOURCES</text>
+    <text x="60" y="736">SERVICES</text>
+  </g>
+
+  <!-- Application interface -->
+  <rect x="60" y="272" width="240" height="112" rx="6" fill="none" stroke="#444" stroke-width="1.5"/>
+  <text x="76" y="298" font-size="16" font-weight="bold" fill="#222">conformance kit</text>
+  <text x="76" y="316" font-size="12" font-family="Menlo, monospace" fill="#888">conformance/</text>
+  <text x="76" y="338" font-size="14" fill="#444">checks an application against</text>
+  <text x="76" y="356" font-size="14" fill="#444">the contract, in a campaign</text>
+  <text x="76" y="374" font-size="13" fill="#1f5fbf">AsyncFlow · RHAPSODY</text>
+
+  <rect x="340" y="272" width="340" height="112" rx="6" fill="none" stroke="#444" stroke-width="1.5"/>
+  <text x="356" y="298" font-size="16" font-weight="bold" fill="#222">agent contract</text>
+  <text x="356" y="316" font-size="12" font-family="Menlo, monospace" fill="#888">agent.py · scripted.py</text>
+  <text x="356" y="338" font-size="14" fill="#444">AgentDefinition, ToolAgent; ScriptedAgent,</text>
+  <text x="356" y="356" font-size="14" fill="#444">its actions, and the runner that plays them</text>
+  <text x="356" y="374" font-size="13" fill="#1f5fbf">Flowgentic: tools, host steps, fleet</text>
+
+  <!-- Records and checks -->
+  <rect x="720" y="272" width="220" height="112" rx="6" fill="none" stroke="#444" stroke-width="1.5"/>
+  <text x="736" y="298" font-size="16" font-weight="bold" fill="#222">telemetry</text>
+  <text x="736" y="316" font-size="12" font-family="Menlo, monospace" fill="#888">telemetry.py</text>
+  <text x="736" y="338" font-size="14" fill="#444">OpenTelemetry into the run</text>
+  <text x="736" y="356" font-size="14" fill="#444">directory; its verifiers</text>
+  <text x="736" y="374" font-size="13" fill="#1f5fbf">OpenTelemetry · Flowgentic</text>
+
+  <rect x="970" y="272" width="170" height="112" rx="6" fill="none" stroke="#444" stroke-width="1.5"/>
+  <text x="986" y="298" font-size="16" font-weight="bold" fill="#222">assembly</text>
+  <text x="986" y="316" font-size="12" font-family="Menlo, monospace" fill="#888">assemble.py</text>
+  <text x="986" y="338" font-size="14" fill="#444">the run's verifiers</text>
+  <text x="986" y="356" font-size="14" fill="#444">and its summary</text>
+  <text x="986" y="374" font-size="13" fill="#1f5fbf">Workflow Mini-Apps</text>
+  <path d="M968,328 H944" fill="none" stroke="#555" stroke-width="1.6" marker-end="url(#ag)"/>
+
+  <!-- Orchestration -->
+  <rect x="60" y="430" width="440" height="112" rx="6" fill="none" stroke="#444" stroke-width="1.5"/>
+  <text x="76" y="456" font-size="16" font-weight="bold" fill="#222">Campaign</text>
+  <text x="76" y="474" font-size="12" font-family="Menlo, monospace" fill="#888">campaign.py</text>
+  <text x="76" y="496" font-size="14" fill="#444">splits the agents into populations, adds each to the</text>
+  <text x="76" y="514" font-size="14" fill="#444">mini-app's graph, starts the services, registers checks</text>
+  <text x="76" y="532" font-size="13" fill="#1f5fbf">AsyncFlow · RHAPSODY · Workflow Mini-Apps · Flowgentic</text>
+
+  <rect x="640" y="430" width="500" height="112" rx="6" fill="none" stroke="#444" stroke-width="1.5"/>
+  <text x="656" y="456" font-size="16" font-weight="bold" fill="#222">population runner</text>
+  <text x="656" y="474" font-size="12" font-family="Menlo, monospace" fill="#888">population.py · one per population</text>
+  <text x="656" y="496" font-size="14" fill="#444">Flowgentic's host, with its loop or the script runner,</text>
+  <text x="656" y="514" font-size="14" fill="#444">fleet and tool runtime, on the population's own engine</text>
+  <text x="656" y="532" font-size="13" fill="#1f5fbf">AsyncFlow · Flowgentic · RHAPSODY · Workflow Mini-Apps</text>
+
+  <path d="M502,486 H636" fill="none" stroke="#555" stroke-width="1.6" marker-end="url(#ag)"/>
+  <text x="569" y="478" font-size="13" fill="#555" text-anchor="middle">runs each population</text>
+
+  <path d="M230,386 V426" fill="none" stroke="#555" stroke-width="1.6" marker-end="url(#ag)"/>
+  <path d="M450,428 V388" fill="none" stroke="#555" stroke-width="1.6" marker-end="url(#ag)"/>
+  <path d="M660,428 V388" fill="none" stroke="#555" stroke-width="1.6" marker-end="url(#ag)"/>
+  <path d="M830,428 V388" fill="none" stroke="#555" stroke-width="1.6" marker-end="url(#ag)"/>
+
+  <!-- Resources -->
+  <rect x="60" y="588" width="240" height="112" rx="6" fill="none" stroke="#444" stroke-width="1.5"/>
+  <text x="76" y="614" font-size="16" font-weight="bold" fill="#222">runtime</text>
+  <text x="76" y="632" font-size="12" font-family="Menlo, monospace" fill="#888">_runtime.py</text>
+  <text x="76" y="654" font-size="14" fill="#444">local or Dragon: the store,</text>
+  <text x="76" y="672" font-size="14" fill="#444">queues, processes, teardown</text>
+  <text x="76" y="690" font-size="13" fill="#1f5fbf">Dragon · RHAPSODY</text>
+
+  <rect x="380" y="588" width="340" height="112" rx="6" fill="none" stroke="#444" stroke-width="1.5"/>
+  <text x="396" y="614" font-size="16" font-weight="bold" fill="#222">placement</text>
+  <text x="396" y="632" font-size="12" font-family="Menlo, monospace" fill="#888">_placement.py</text>
+  <text x="396" y="654" font-size="14" fill="#444">populations on nodes, simulations on GPUs;</text>
+  <text x="396" y="672" font-size="14" fill="#444">the native backend's settings</text>
+  <text x="396" y="690" font-size="13" fill="#1f5fbf">Dragon · RHAPSODY</text>
+
+  <rect x="800" y="588" width="240" height="112" rx="6" fill="none" stroke="#444" stroke-width="1.5"/>
+  <text x="816" y="614" font-size="16" font-weight="bold" fill="#222">executors</text>
+  <text x="816" y="632" font-size="12" font-family="Menlo, monospace" fill="#888">pools.py</text>
+  <text x="816" y="654" font-size="14" fill="#444">process pools, one per GPU;</text>
+  <text x="816" y="672" font-size="14" fill="#444">tells when a worker died</text>
+  <text x="816" y="690" font-size="13" fill="#1f5fbf">Flowgentic: task tools</text>
+
+  <path d="M180,544 V584" fill="none" stroke="#555" stroke-width="1.6" marker-end="url(#ag)"/>
+  <path d="M450,544 V584" fill="none" stroke="#555" stroke-width="1.6" marker-end="url(#ag)"/>
+  <path d="M680,544 V584" fill="none" stroke="#555" stroke-width="1.6" marker-end="url(#ag)"/>
+  <path d="M920,544 V584" fill="none" stroke="#555" stroke-width="1.6" marker-end="url(#ag)"/>
+
+  <!-- Services -->
+  <rect x="60" y="746" width="360" height="112" rx="6" fill="none" stroke="#444" stroke-width="1.5"/>
+  <text x="76" y="772" font-size="16" font-weight="bold" fill="#222">tool services</text>
+  <text x="76" y="790" font-size="12" font-family="Menlo, monospace" fill="#888">_toolservice.py · mcp.py</text>
+  <text x="76" y="812" font-size="14" fill="#444">the populations' MCP calls, over queues;</text>
+  <text x="76" y="830" font-size="14" fill="#444">helpers for the application's servers</text>
+  <text x="76" y="848" font-size="13" fill="#1f5fbf">MCP · Flowgentic's tool service</text>
+
+  <rect x="460" y="746" width="360" height="112" rx="6" fill="none" stroke="#444" stroke-width="1.5"/>
+  <text x="476" y="772" font-size="16" font-weight="bold" fill="#222">store access</text>
+  <text x="476" y="790" font-size="12" font-family="Menlo, monospace" fill="#888">store.py</text>
+  <text x="476" y="812" font-size="14" fill="#444">the store by its spec, RaDEX or memory,</text>
+  <text x="476" y="830" font-size="14" fill="#444">opened once per process</text>
+  <text x="476" y="848" font-size="13" fill="#1f5fbf">Flowgentic's KeyValueStore</text>
+
+  <rect x="860" y="746" width="280" height="112" rx="6" fill="none" stroke="#444" stroke-width="1.5"/>
+  <text x="876" y="772" font-size="16" font-weight="bold" fill="#222">model servers</text>
+  <text x="876" y="790" font-size="12" font-family="Menlo, monospace" fill="#888">models.py · vllm.py</text>
+  <text x="876" y="812" font-size="14" fill="#444">finds the servers; the fleet's</text>
+  <text x="876" y="830" font-size="14" fill="#444">transports; vLLM's counters</text>
+  <text x="876" y="848" font-size="13" fill="#1f5fbf">OpenAI-compatible HTTP · Flowgentic</text>
+
+  <path d="M340,544 V742" fill="none" stroke="#555" stroke-width="1.6" marker-end="url(#ag)"/>
+  <path d="M760,544 V742" fill="none" stroke="#555" stroke-width="1.6" marker-end="url(#ag)"/>
+  <path d="M1090,544 V742" fill="none" stroke="#555" stroke-width="1.6" marker-end="url(#ag)"/>
+
+  <!-- What AUTONMI uses -->
+  <g font-size="14" fill="#1f5fbf">
+    <text x="40" y="926"><tspan font-weight="bold">AsyncFlow</tspan> · engines, blocks, function tasks</text>
+    <text x="40" y="950"><tspan font-weight="bold">Flowgentic</tspan> · host, loop, fleet, tools, stores</text>
+    <text x="40" y="974"><tspan font-weight="bold">RHAPSODY</tspan> · backends, DragonDataBackend, telemetry</text>
+    <text x="430" y="926"><tspan font-weight="bold">Dragon</tspan> · processes, queues, policies, nodes</text>
+    <text x="430" y="950"><tspan font-weight="bold">OpenAI-compatible HTTP</tspan> · the model servers</text>
+    <text x="430" y="974"><tspan font-weight="bold">MCP</tspan> · the application's MCP servers</text>
+    <text x="810" y="926"><tspan font-weight="bold">OpenTelemetry</tspan> · its SDK, set once per process</text>
+    <text x="810" y="950"><tspan font-weight="bold">Workflow Mini-Apps</tspan> · MiniApp: parts, checks</text>
+    <text x="810" y="974"><tspan font-weight="bold">the run directory</tspan> · a filesystem the nodes share</text>
+  </g>
+  </g>
+</svg>

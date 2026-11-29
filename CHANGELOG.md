@@ -24,6 +24,7 @@ RHAPSODY 0.8.0, AsyncFlow 0.8.0 and wfMiniAPI 0.3.0 are not released yet, so `re
 - Google-style docstrings for `autonmi.models`, `autonmi.telemetry`, `autonmi.vllm`, `autonmi.store` and `autonmi.mcp`, in the API reference: the model settings' fields, the units and shape of the servers' counters, and that `autonmi.telemetry.configure` sets the process's OpenTelemetry providers once per process.
 - `autonmi.pools`' API reference says what a dead worker costs under each executor, how GPUs are numbered and pinned, and why a script on spawned pools needs the `if __name__ == "__main__":` guard. The placement page lists what each GPU variable holds in a local worker.
 - `AgentDefinition`'s methods state their contract in the API reference: when and in which process AUTONMI calls each, and what `services` must return. Ruff's docstring rules hold in every module of `autonmi`.
+- Three diagrams, in the README and the documentation: where AUTONMI sits among the systems it runs on, with the seams where another tool fits (model servers, MCP servers, the store, the execution backend, the runtime); AUTONMI's architecture, its components by module and the interfaces at its edge; and how a campaign runs across nodes. The README's opening says what 0.1.0 runs; agents that talk to each other over A2A, and agents in other frameworks, are planned.
 
 ### Changed
 
