@@ -10,15 +10,20 @@
 Both are Flowgentic `KeyValueStore`s, so Flowgentic's loop keeps the agents' state in them, and both
 hold float64 tensors (`put_tensor`, `get_tensor`). Their `get` raises `KeyError` for a missing key
 without a default, and deleting a missing key is not an error.
+
+Code on an event loop calls a store with `await awaited(store, "put", key, value)`: a call made on
+the loop that waits, as for a manager on a slow node, holds every agent of the process.
 """
 
 from __future__ import annotations
 
+import asyncio
 import threading
+from typing import Any
 
 from flowgentic.store import MemoryStore, RadexStore
 
-__all__ = ["forget_store", "open_store"]
+__all__ = ["awaited", "forget_store", "open_store"]
 
 _stores: dict[str, MemoryStore | RadexStore] = {}
 _stores_lock = threading.Lock()
@@ -58,3 +63,24 @@ def forget_store(spec: str) -> None:
     """
     with _stores_lock:
         _stores.pop(spec, None)
+
+
+async def awaited(store: Any, name: str, *args: Any) -> Any:
+    """Return `store.<name>(*args)`, called off the event loop.
+
+    It awaits the store's own async call (`a<name>`, as Flowgentic's `RadexStore` has after 0.7.0),
+    which waits only for the manager that holds the key; else it runs the call on a thread. A
+    `MemoryStore`, whose calls never wait, is called on the loop.
+
+    Args:
+        store: A store from `open_store`, or another Flowgentic `KeyValueStore`.
+        name: The call: `get`, `put`, `delete`, `contains`, `get_tensor` or `put_tensor`.
+        *args: The call's arguments.
+    """
+    acall = getattr(store, "a" + name, None)
+    if acall is not None:
+        return await acall(*args)
+    call = getattr(store, name)
+    if isinstance(store, MemoryStore):
+        return call(*args)
+    return await asyncio.to_thread(call, *args)

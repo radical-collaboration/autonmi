@@ -23,6 +23,7 @@ from typing import TYPE_CHECKING, Any, Literal
 from flowgentic.host import AgentState, Finished, Suspended, activity, wait
 
 from autonmi.pools import lost
+from autonmi.store import awaited
 
 if TYPE_CHECKING:
     import asyncio
@@ -304,10 +305,10 @@ class _ScriptRunner:
         return await self._run(agent.id, state, None, {"calls": 0, "sims": 0, "ids": []})
 
     async def resume(self, agent: Agent, done: dict) -> Step:
-        saved = self.store.get(self.key(agent.id), None)
+        saved = await awaited(self.store, "get", self.key(agent.id), None)
         if saved is None:
             raise RuntimeError(f"agent {agent.id!r} has no saved state")
-        self.store.delete(self.key(agent.id))
+        await awaited(self.store, "delete", self.key(agent.id))
         tool = self.agent.simulate
         calls = [tuple(c) for c in saved["calls"]]
         runs = dict(saved.get("runs") or {})
@@ -315,7 +316,8 @@ class _ScriptRunner:
         # the tasks it waited on, by their keys: they have ended, and the runtime gives them back
         jobs = [self.runtime.submit(tool, agent.id, c, args, scope=s) for c, args, s in calls]
         if self._run_lost_again(agent.id, calls, jobs, runs, decided):
-            self.store.put(self.key(agent.id), {**saved, "calls": calls, "runs": runs, "decided": decided})
+            again = {**saved, "calls": calls, "runs": runs, "decided": decided}
+            await awaited(self.store, "put", self.key(agent.id), again)
             self.suspensions += 1
             return Suspended(tuple((c, self.runtime.key(agent.id, c, s)) for c, _, s in calls))
         values = self._values(jobs, calls, runs, decided)
@@ -488,7 +490,8 @@ class _ScriptRunner:
             count["sims"] += 1
             self.simulations += 1
         if suspends and not all(job.done() for job in jobs):
-            self.store.put(self.key(agent_id), {"state": state, "calls": calls, "many": many, "count": count})
+            saved = {"state": state, "calls": calls, "many": many, "count": count}
+            await awaited(self.store, "put", self.key(agent_id), saved)
             self.suspensions += 1
             return Suspended(tuple((c, self.runtime.key(agent_id, c, s)) for c, _, s in calls))
         runs: dict = {}

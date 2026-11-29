@@ -221,6 +221,60 @@ def test_a_process_has_one_store_per_spec_until_it_forgets_it():
         open_store("disk:/tmp/x")
 
 
+def test_awaited_keeps_the_store_s_calls_off_the_event_loop():
+    from flowgentic.store import MemoryStore
+
+    from autonmi.store import awaited
+
+    class Slow:
+        """A store whose calls wait, without async calls: they go to a thread."""
+
+        def __init__(self):
+            self.d = {}
+
+        def put(self, key, value):
+            self.d[key] = value
+
+        def get(self, key, default=None):
+            threads.add(threading.current_thread().name)
+            time.sleep(0.3)
+            return self.d.get(key, default)
+
+    class Async(MemoryStore):
+        """A store with async calls, as Flowgentic's RadexStore has: they are awaited."""
+
+        async def aput(self, key, value):
+            awaited_calls.append(key)
+            self.put(key, value)
+
+    threads: set[str] = set()
+    awaited_calls: list[str] = []
+
+    async def main():
+        slow, quick = Slow(), Async()
+        slow.put("k", 1)
+        ticks = 0
+
+        async def tick():
+            nonlocal ticks
+            while True:
+                ticks += 1
+                await asyncio.sleep(0.01)
+
+        ticker = asyncio.create_task(tick())
+        assert await awaited(slow, "get", "k") == 1  # the loop runs on meanwhile
+        ticker.cancel()
+        await awaited(quick, "put", "a", 2)
+        assert quick.get("a") == 2 and awaited_calls == ["a"]
+        memory = MemoryStore()
+        await awaited(memory, "put", "m", 3)  # on the loop: a MemoryStore never waits
+        assert await awaited(memory, "get", "m") == 3
+        return ticks
+
+    assert asyncio.run(main()) >= 10
+    assert threads and threading.main_thread().name not in threads
+
+
 # --- the tool service ----------------------------------------------------------------------------
 
 

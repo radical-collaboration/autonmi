@@ -31,6 +31,7 @@ from autonmi import _placement, pools
 from autonmi.agent import TASK_COUNTS, AgentDefinition, AgentSpec, PopulationContext
 from autonmi.models import ModelSettings, _model_recovery, _model_transports
 from autonmi.scripted import ScriptedAgent, _ScriptRunner
+from autonmi.store import awaited
 from autonmi.telemetry import Telemetry
 
 if TYPE_CHECKING:
@@ -523,7 +524,8 @@ class _Nudged:
         messages = [*out.messages, {"role": "user", "content": text}]
         # the state LoopRunner saves when an agent suspends; resume() reads it, goes on from its
         # model-call count with the runner's token, and deletes it when the agent ends
-        self._runner.store.put(self._runner.key(agent.id), {"messages": messages, "model_calls": out.model_calls})
+        state = {"messages": messages, "model_calls": out.model_calls}
+        await awaited(self._runner.store, "put", self._runner.key(agent.id), state)
         return await self.resume(agent, {})
 
 
