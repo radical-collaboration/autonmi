@@ -141,6 +141,8 @@ class PopulationConfig:
     max_live: int | None = None
     model: ModelSettings | None = None
     otel: Telemetry | None = None
+    # PROTOTYPE (A2A in populations): a2a-hpc in the population (autonmi._a2a_proto); the campaign fills it in
+    a2a: dict | None = None
 
     def __post_init__(self) -> None:
         if self.gpu_slots < 1:
@@ -341,9 +343,14 @@ async def run_population(
                 if agent.nudge is not None:
                     runner = _Nudged(runner, agent.nudge)
             outcomes: dict[str, dict] = {}
+            own_ids = {s.id for s in specs}
+            served: Counter = Counter()  # PROTOTYPE (A2A in populations): runs that answered calls, by how they ended
 
             def on_done(result: AgentResult, output: Any) -> None:
                 fleet.agent_done(result.id)
+                if result.id not in own_ids:  # a run that answered an A2A call: not one of agents()
+                    served[result.status] += 1
+                    return
                 outcomes[result.id] = {
                     "status": result.status,
                     "error": result.error,
@@ -354,14 +361,24 @@ async def run_population(
                 if agent.on_done is not None:
                     agent.on_done(result, output)
 
+            live = max(1, min(cfg.max_live or len(specs), len(specs)))
+            a2a_stats = None
             host = AgentHost(
                 runner,
-                max_live_agents=max(1, min(cfg.max_live or len(specs), len(specs))),
+                # PROTOTYPE (A2A in populations): served runs take slots too; serve_slots more keep them from waiting
+                # behind the population's own agents, which hold theirs while they wait for a reply
+                max_live_agents=live + (cfg.a2a.get("serve_slots", 0) if cfg.a2a else 0),
                 stagger=Stagger(batch=cfg.stagger_batch, interval_s=cfg.stagger_interval_s),
                 collector=Collector(threshold=cfg.gc_threshold),
                 on_done=on_done,
             )
-            report = await host.run(Agent(s.id, s.input) for s in specs)
+            if cfg.a2a is None:
+                report = await host.run(Agent(s.id, s.input) for s in specs)
+            else:
+                from autonmi import _a2a_proto
+
+                report, a2a_stats = await _a2a_proto.serve_and_run(host, specs, index, cfg.a2a, pop, store)
+                a2a_stats["served"] = dict(served)
             rows = definition.rows(pop)
             for row in rows:  # what every application's rows carry: the agent's end, its model calls and tasks
                 row.update(outcomes.get(row["agent_id"], {}))
@@ -373,8 +390,10 @@ async def run_population(
                 "index": index,
                 "agents": len(specs),
                 "wall_s": round(time.time() - t0, 3),
-                "outcomes": report.outcomes,
+                # served mode: the host's outcomes count the served runs too; these are the population's own
+                "outcomes": dict(Counter(o["status"] for o in outcomes.values())) if cfg.a2a else report.outcomes,
                 "errors": report.errors,
+                "a2a": a2a_stats,
                 "states": report.states,
                 "loop_lag": report.loop_lag,
                 "runner": runner.stats(),

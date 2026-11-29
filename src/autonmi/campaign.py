@@ -392,7 +392,12 @@ class Campaign:
         """
         n = self.config.populations
         parts = _split(list(self.definition.agents()), n)
-        pcfg = replace(self.config.population, share=1.0 / n)
+        a2a = self.config.population.a2a
+        if a2a is not None:  # PROTOTYPE (A2A in populations): the split, the job's security material, the owners
+            from autonmi import _a2a_proto
+
+            parts, a2a = _a2a_proto.prepare(parts, a2a, self.run_dir, self.store)
+        pcfg = replace(self.config.population, share=1.0 / n, a2a=a2a)
         hosts = self._population_hosts()
         gpus = self._population_gpus(hosts)
         pcfgs = [replace(pcfg, host=hosts[i], gpus=gpus[i] if gpus is not None else pcfg.gpus) for i in range(n)]
