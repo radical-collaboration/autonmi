@@ -72,6 +72,9 @@ class CampaignConfig:
             waiting for them.
         store_managers: Under Dragon, RaDEX's managers on every node.
         store_manager_gib: Under Dragon, each RaDEX manager's memory in GiB, at most 2.
+        store_timeout_s: Under Dragon, the seconds each of a RaDEX manager's sends and receives may
+            take. A manager whose reply waits on a slow client gives up on it after this long and
+            serves its other clients. None: they wait as long as it takes, Dragon's default.
         simulation_gpus: The simulations' GPUs on each node, as the job numbers them on that node,
             shared among the populations on the node. None: CPUs. `"all"`: every GPU the job has on
             each node, when the model servers run in a job of their own. A list: the same GPUs on
@@ -93,6 +96,7 @@ class CampaignConfig:
     cancel_grace_s: float = 60.0
     store_managers: int = 4
     store_manager_gib: float = 2.0
+    store_timeout_s: float | None = 30.0
     simulation_gpus: list[int] | str | dict[str, list[int] | str] | None = None
 
 
@@ -185,7 +189,11 @@ class Campaign:
         from autonmi._runtime import DragonRuntime, LocalRuntime
 
         if config.runtime == "dragon":
-            self.runtime = DragonRuntime(managers=config.store_managers, manager_gib=config.store_manager_gib)
+            self.runtime = DragonRuntime(
+                managers=config.store_managers,
+                manager_gib=config.store_manager_gib,
+                timeout_s=config.store_timeout_s,
+            )
         else:
             self.runtime = LocalRuntime()
         # the framework's store (`autonmi.store`): in memory locally; under Dragon, RaDEX, started

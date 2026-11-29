@@ -85,11 +85,13 @@ class DragonRuntime:
     Args:
         managers: RaDEX's managers on each node.
         manager_gib: each manager's memory, in GiB, at most 2.
+        timeout_s: the seconds each of a manager's sends and receives may take; None waits forever.
 
     Attributes:
         kind: `"dragon"`.
         managers: RaDEX's managers on each node.
         manager_gib: each manager's memory, in GiB.
+        timeout_s: the managers' timeout, in seconds, or None.
         data: RHAPSODY's `DragonDataBackend` once `start_store` has run, else None.
         procs: the processes `start` started.
 
@@ -99,11 +101,12 @@ class DragonRuntime:
 
     kind = "dragon"
 
-    def __init__(self, managers: int = 4, manager_gib: float = 2.0) -> None:
+    def __init__(self, managers: int = 4, manager_gib: float = 2.0, timeout_s: float | None = 30.0) -> None:
         if manager_gib > 2.0:
             raise ValueError("RaDEX managers stay at 2 GiB or less until Dragon fixes the put cost")
         self.managers = managers  # per node
         self.manager_gib = manager_gib
+        self.timeout_s = timeout_s
         self.data = None
         self.procs: list = []
         self._nodes: list[str] | None = None
@@ -135,7 +138,11 @@ class DragonRuntime:
         return Policy(placement=Policy.Placement.HOST_NAME, host_name=host)
 
     async def start_store(self) -> str:
-        """Start RaDEX's dictionary, `managers` managers on every node, and return its spec (`radex:<descriptor>`)."""
+        """Start RaDEX's dictionary, `managers` managers on every node, and return its spec (`radex:<descriptor>`).
+
+        The managers get `timeout_s`: without one, Dragon's managers wait forever on a send, so one
+        client that stops reading, as on a slow or stuck node, stops its managers for every client.
+        """
         from rhapsody.backends.data.dragon import DragonDataBackend
 
         n = len(self.nodes)
@@ -144,6 +151,7 @@ class DragonRuntime:
             managers_per_node=self.managers,
             n_nodes=n,
             total_mem=int(n * self.managers * self.manager_gib * GiB),
+            timeout=self.timeout_s,
         )
         await self.data.start()
         return "radex:" + self.data.endpoints[0].serialize()

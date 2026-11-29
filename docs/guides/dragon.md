@@ -22,6 +22,8 @@ python -m dragon -s examples/miniapp.py --runtime dragon --populations 2 --worke
 - `--model openai` calls model servers in a job of their own: see [Model servers](model-servers.md).
   Without it the stub model answers.
 - The store is `CampaignConfig.store_managers` RaDEX managers (4) of `store_manager_gib` (2 GiB) each.
+  Each manager gives up on a send or a receive after `store_timeout_s` (30 s) and goes on with its
+  other clients: a client that stops reading, as on a slow node, cannot hold a manager forever.
 - `--kill-grace` is how long a population's process may take to exit after its result before RHAPSODY
   kills it (RHAPSODY's default is 2 s).
 
