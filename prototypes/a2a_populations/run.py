@@ -72,7 +72,7 @@ async def main(a: argparse.Namespace) -> dict:
             "two_hosts": a.two_hosts,
             "loop": a.loop,
             "endpoint": {"timings": a.timings, "push_connections_per_receiver": a.push_connections},
-            "client": {"timings": a.timings, "connections_per_endpoint": a.connections},
+            "client": {"timings": a.timings, "connections_per_endpoint": a.connections, "connect_timeout_s": a.connect_timeout_s},
         }
         if a.profile:
             a2a["profile_dir"] = str(Path(a.run_dir).resolve() / "profiles")
@@ -165,6 +165,7 @@ def parse(argv: list[str]) -> argparse.Namespace:
     p.add_argument("--profile", action="store_true", help="cProfile each population's agents phase")
     p.add_argument("--connections", type=int, default=64, help="client connections per endpoint")
     p.add_argument("--push-connections", type=int, default=16, help="endpoint push connections per receiver")
+    p.add_argument("--connect-timeout-s", type=float, default=10.0, help="client connect and TLS handshake timeout")
     p.add_argument("--workers", type=int, default=1)
     p.add_argument("--timeout-s", type=float, default=900)
     return p.parse_args(argv)
