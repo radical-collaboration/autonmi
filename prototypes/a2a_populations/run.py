@@ -56,7 +56,12 @@ async def main(a: argparse.Namespace) -> dict:
             "linger": not a.no_linger,
             "serve_slots": a.serve_slots,
             "deadline_s": a.deadline_s,
+            "endpoint": {"timings": a.timings, "push_connections_per_receiver": a.push_connections},
+            "client": {"timings": a.timings, "connections_per_endpoint": a.connections},
         }
+        if a.profile:
+            a2a["profile_dir"] = str(Path(a.run_dir).resolve() / "profiles")
+            Path(a2a["profile_dir"]).mkdir(parents=True, exist_ok=True)
     pcfg = PopulationConfig(workers=a.workers, stagger_interval_s=0.0, rhapsody_telemetry=False, a2a=a2a, max_live=a.max_live)
     run_dir = Path(a.run_dir)
     if a.runtime == "dragon":
@@ -132,6 +137,10 @@ def parse(argv: list[str]) -> argparse.Namespace:
     p.add_argument("--deadline-s", type=float, default=None)
     p.add_argument("--no-tls", action="store_true", help="TLS and the token off")
     p.add_argument("--no-linger", action="store_true")
+    p.add_argument("--timings", action="store_true", help="a2a-hpc's phase timings, endpoint and client")
+    p.add_argument("--profile", action="store_true", help="cProfile each population's agents phase")
+    p.add_argument("--connections", type=int, default=64, help="client connections per endpoint")
+    p.add_argument("--push-connections", type=int, default=16, help="endpoint push connections per receiver")
     p.add_argument("--workers", type=int, default=1)
     p.add_argument("--timeout-s", type=float, default=900)
     return p.parse_args(argv)

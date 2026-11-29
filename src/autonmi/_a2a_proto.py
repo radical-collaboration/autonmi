@@ -158,10 +158,19 @@ async def serve_and_run(host: Any, specs: list, index: int, a2a: dict, pop: Any,
         stats["receiver"] = client.completions.url if client.completions is not None else None
         pop.state["a2a_call"] = call_agent_tool(client, deadline_s=a2a.get("deadline_s"))
         cpu_ready = time.process_time()
+        profile = None
+        if a2a.get("profile_dir"):  # cProfile over the agents' phase, one file per population
+            import cProfile
+
+            profile = cProfile.Profile()
+            profile.enable()
         futures = [host.submit(Agent(s.id, s.input)) for s in specs]
         await asyncio.gather(*futures)
         t["own_done"] = time.time()
         cpu_own = time.process_time()
+        if profile is not None:
+            profile.disable()
+            profile.dump_stats(os.path.join(a2a["profile_dir"], f"p{index:03d}.pstats"))
         store.put(DONE.format(index), time.time())
         if a2a.get("linger", True):
             try:
@@ -179,6 +188,7 @@ async def serve_and_run(host: Any, specs: list, index: int, a2a: dict, pop: Any,
                 "push_rescued": client.push_rescued,
                 "push_received": client.completions.received if client.completions is not None else None,
                 "push_rejected": client.completions.rejected if client.completions is not None else None,
+                "timings": client.timings.summary() if client.timings is not None else None,
             }
             await client.close()
         summary = await ep.stop()  # stops the servers, then drains and stops the host
