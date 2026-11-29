@@ -12,14 +12,14 @@ uv venv --python 3.12
 uv pip install -r requirements.txt -e '.[test]'
 ```
 
-`requirements.txt` pins what is not released yet:
+`requirements.txt` pins what is not released yet, or not on PyPI:
 
 | Package | Pinned at | Why |
 |---|---|---|
-| Flowgentic | tag `v0.7.0` (not on PyPI) | the agent loop, task tools on AsyncFlow, the runner API, the telemetry reader |
-| AsyncFlow | a commit of `main` | the joinable shutdown |
-| RHAPSODY | a commit of `main` | the native Dragon backend, and the telemetry of each engine |
-| workflow-mini-apps | a commit of `main` | `MiniApp` for runs of many engines |
+| Flowgentic | tag `v0.7.0`'s wheel (not on PyPI) | the agent loop, task tools on AsyncFlow, the runner API, the telemetry reader |
+| AsyncFlow | `dc72a8b`, the head of `release/v0.8.0`, which declares 0.8.0 (not released yet) | the joinable shutdown |
+| RHAPSODY | `0335400`, the head of `release/v0.8.0`, which declares 0.8.0 (not released yet) | the native Dragon backend with `hosts=`, and the telemetry of each engine |
+| workflow-mini-apps | `e7ab056`, the head of `release/v0.3.0`, which declares 0.3.0 (not released yet) | `MiniApp` for runs of many engines |
 | `opentelemetry-sdk`, `cloudpickle` | released | the OpenTelemetry export; simulations on spawned processes |
 
 The conformance kit's check of a mini-app script's shape needs workflow-mini-apps from a clone, as CI
@@ -27,7 +27,7 @@ installs it. Without one, that check is skipped:
 
 ```bash
 git clone https://github.com/radical-cybertools/workflow-mini-apps ../workflow-mini-apps
-git -C ../workflow-mini-apps checkout 57a886ac81ccc3c805ea9f0b64b1da262e02ceb3
+git -C ../workflow-mini-apps checkout e7ab056f46a94646d14813e95a96f8a01a280a62
 uv pip install --no-deps -e ../workflow-mini-apps
 ```
 
