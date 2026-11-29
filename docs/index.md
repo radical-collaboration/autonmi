@@ -17,11 +17,20 @@ them, the model servers' counters.
 | [Dragon](https://github.com/DragonHPC/dragon) | The runtime on one node or several: processes, queues, placement on nodes and GPUs |
 | [workflow-mini-apps](https://github.com/radical-cybertools/workflow-mini-apps) | `MiniApp`: assembles and verifies a run of many engines |
 
+## Where AUTONMI sits
+
+![Where AUTONMI sits: the systems it runs on, and the seams where another tool fits](images/stack.svg)
+
+--8<-- "README.md:stack"
+
 ## Architecture
 
-![AUTONMI's architecture: the layers it is built on, and the seams where other tools fit](images/architecture.svg)
+![AUTONMI's architecture: its components by module, and the interfaces at its edge](images/architecture.svg)
 
 --8<-- "README.md:architecture"
+
+How a campaign runs, step by step and process by process, is the third diagram, in
+[The mini-app](concepts/miniapp.md#how-a-campaign-runs).
 
 ## Status
 
