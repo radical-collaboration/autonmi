@@ -3,19 +3,20 @@
 # Dragon and RaDEX are not here: install them where you run under Dragon.
 mcp==2.3.0
 mcp-types==2.3.0
-# RHAPSODY main at its merge of rhapsody#121 (eac7ceb), the native Dragon backend: a function task
-# that runs as its own Dragon process is reported on its result, not on its process's exit, and gets
-# kill_grace to exit before shutdown kills it; with rhapsody#164 (the Concurrent backend releases a
-# finished task) and its telemetry (the engines' checkpoints)
-rhapsody-py[telemetry] @ git+https://github.com/radical-cybertools/rhapsody@eac7ceb033e4cd7b7ed64e572461d77b8f68e812
+# RHAPSODY 0.8.0 is not released yet: the head of its release/v0.8.0 (0335400), which declares 0.8.0.
+# AUTONMI needs its native Dragon backend, with hosts= to keep a population's workers on its node, and
+# the telemetry of each engine.
+rhapsody-py[telemetry] @ git+https://github.com/radical-cybertools/rhapsody@03354007d82c70f583112b9f895d2e1e348a3cd7
 # Flowgentic 0.7.0, its release's wheel (not on PyPI): its loop, task tools on AsyncFlow, the runner API
 # (current_agent, activity, wait, per-call model arguments) and the telemetry reader (read_export)
 flowgentic[mcp] @ https://github.com/stride-research/flowgentic/releases/download/v0.7.0/flowgentic-0.7.0-py3-none-any.whl#sha256=4dfb57939b3e7cd3b8a700a90c2aa645a584034880b9c62f755810ed351a5aea
-# AsyncFlow main's merge of radical.asyncflow#139 (the joinable shutdown), as wfMiniAPI 0.2.0 pins it
-radical.asyncflow @ git+https://github.com/radical-cybertools/radical.asyncflow@3f18cc86596aaafa6a7efff20b7fefb8e11e9fc9
-# workflow-mini-apps main with #49 merged: MiniApp for runs of many engines (0.2.0 lacks it). The
-# conformance kit's shape check needs a clone of it instead (CONTRIBUTING.md, "Tests").
-wfMiniAPI @ git+https://github.com/radical-cybertools/workflow-mini-apps@57a886ac81ccc3c805ea9f0b64b1da262e02ceb3
+# AsyncFlow 0.8.0 is not released yet: the head of its release/v0.8.0 (dc72a8b), which declares 0.8.0.
+# AUTONMI needs its joinable shutdown.
+radical.asyncflow @ git+https://github.com/radical-cybertools/radical.asyncflow@dc72a8b6139c2cb48c2ee7d89488712ffa874f7e
+# wfMiniAPI 0.3.0 is not released yet: the head of workflow-mini-apps' release/v0.3.0 (e7ab056), which
+# declares 0.3.0. AUTONMI needs its MiniApp for runs of many engines. The conformance kit's shape check
+# needs a clone of it instead (CONTRIBUTING.md, "Tests").
+wfMiniAPI @ git+https://github.com/radical-cybertools/workflow-mini-apps@e7ab056f46a94646d14813e95a96f8a01a280a62
 opentelemetry-sdk>=1.30
 # simulations on spawned processes (PopulationConfig.executor): RHAPSODY's process pools pickle with it
 cloudpickle>=3

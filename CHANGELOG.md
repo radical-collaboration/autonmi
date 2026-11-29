@@ -4,6 +4,8 @@ AUTONMI's notable changes, newest first, in the format of [Keep a Changelog](htt
 
 ## 0.1.0 - Unreleased
 
+RHAPSODY 0.8.0, AsyncFlow 0.8.0 and wfMiniAPI 0.3.0 are not released yet, so `requirements.txt` installs commits that declare those versions: RHAPSODY `0335400` and AsyncFlow `dc72a8b`, the heads of their `release/v0.8.0` branches, and workflow-mini-apps `e7ab056`, the head of its `release/v0.3.0`. Flowgentic 0.7.0 installs from its release's wheel.
+
 ### Added
 
 - Releases: a `v*` tag builds the wheel, the sdist and the documentation (zipped, to open without a server) and attaches them, with `requirements.txt`, to the tag's GitHub release. CONTRIBUTING.md has the checklist.
@@ -25,7 +27,8 @@ AUTONMI's notable changes, newest first, in the format of [Keep a Changelog](htt
 
 ### Changed
 
-- The dependencies have upper bounds: RHAPSODY and AsyncFlow below 0.9, Flowgentic below 0.8, wfMiniAPI below 0.4. Flowgentic 0.7.0 installs from its release's wheel, without its `rhapsody` extra, which caps RHAPSODY below 0.8.
+- The dependencies are ranges within the minor releases AUTONMI is tested with: RHAPSODY 0.8, AsyncFlow 0.8, Flowgentic 0.7 and wfMiniAPI 0.3. Flowgentic 0.7.0 installs from its release's wheel, without its `rhapsody` extra, which caps RHAPSODY below 0.8.
+- Populations with CPU workers run on several nodes: RHAPSODY's native backend now has `hosts=` (rhapsody#169), which keeps each population's workers on its node. With an older RHAPSODY the campaign refuses to start them.
 - Flowgentic 0.7 replaces 0.6 (`flowgentic[mcp]>=0.7,<0.8`), so a2a-hpc installs in AUTONMI's environment. AUTONMI uses none of what 0.7.0 adds yet.
 - One environment. The framework's dependencies are the base ones; `requirements.txt` replaces `requirements-ci.txt`, `requirements-framework.txt` and `requirements-live.txt`, and installs wfMiniAPI from its commit, without a clone. The `framework` and `demo` extras are gone; `pytest-cov` is in the `test` extra.
 - `import autonmi` imports the names it exports at once.
