@@ -1,0 +1,134 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="1060" viewBox="0 0 1200 1060" font-family="Helvetica Neue, Helvetica, Arial, sans-serif">
+  <title>How an AUTONMI campaign runs</title>
+  <defs>
+    <marker id="ab" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#1f5fbf"/>
+    </marker>
+    <marker id="ag" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#555"/>
+    </marker>
+  </defs>
+  <rect width="1200" height="1060" fill="#ffffff"/>
+
+  <!-- Title -->
+  <text x="40" y="46" font-size="26" font-weight="bold" fill="#111">How a campaign runs</text>
+  <text x="40" y="76" font-size="16" fill="#666">Under Dragon, across nodes. Blue arrows are one agent's calls; grey ones are the campaign's.</text>
+  <text x="40" y="98" font-size="16" fill="#666">Locally the same parts run in the mini-app's process. The numbers are the steps listed at the bottom.</text>
+
+  <!-- Mini-app process -->
+  <rect x="40" y="118" width="1120" height="150" rx="10" fill="none" stroke="#111" stroke-width="2.2"/>
+  <text x="60" y="148" font-size="20" font-weight="bold" fill="#111">Mini-app process <tspan font-weight="normal" font-size="16" fill="#666">· on the runtime's first node</tspan></text>
+
+  <rect x="60" y="164" width="330" height="88" rx="5" fill="none" stroke="#888" stroke-width="1.2"/>
+  <text x="78" y="190" font-size="16" font-weight="bold" fill="#222">mini-app script</text>
+  <text x="78" y="214" font-size="15" fill="#444">owns the AsyncFlow engine</text>
+  <text x="78" y="236" font-size="15" fill="#444">and the run's MiniApp</text>
+
+  <rect x="410" y="164" width="730" height="88" rx="5" fill="none" stroke="#444" stroke-width="1.5"/>
+  <text x="428" y="190" font-size="16" font-weight="bold" fill="#222">Campaign</text>
+  <text x="428" y="214" font-size="15" fill="#444">splits the agents into populations; starts each one as a task of the engine</text>
+  <text x="428" y="236" font-size="15" fill="#444">gathers their rows and stats; check() verifies the run</text>
+
+  <!-- Nodes: one drawn, more behind it -->
+  <rect x="56" y="336" width="750" height="618" rx="10" fill="#ffffff" stroke="#bbb" stroke-width="1.2"/>
+  <rect x="48" y="328" width="750" height="618" rx="10" fill="#ffffff" stroke="#999" stroke-width="1.2"/>
+  <rect x="40" y="320" width="750" height="618" rx="10" fill="#ffffff" stroke="#111" stroke-width="2.2"/>
+  <text x="60" y="350" font-size="20" font-weight="bold" fill="#111">Each node <tspan font-weight="normal" font-size="16" fill="#666">· one or more populations</tspan></text>
+
+  <!-- Population -->
+  <rect x="60" y="366" width="710" height="458" rx="8" fill="none" stroke="#444" stroke-width="1.5"/>
+  <text x="80" y="394" font-size="18" font-weight="bold" fill="#222">Population p000 <tspan font-weight="normal" font-size="15" fill="#666">· a Dragon process</tspan></text>
+
+  <rect x="80" y="410" width="670" height="76" rx="5" fill="none" stroke="#888" stroke-width="1.2"/>
+  <text x="98" y="438" font-size="16" font-weight="bold" fill="#222">Flowgentic agent host</text>
+  <text x="98" y="464" font-size="15" fill="#444">starts the agents in waves, and keeps at most max_live of them live</text>
+
+  <rect x="80" y="516" width="290" height="76" rx="5" fill="none" stroke="#888" stroke-width="1.2"/>
+  <text x="98" y="544" font-size="16" font-weight="bold" fill="#222">loop</text>
+  <text x="98" y="570" font-size="15" fill="#444">each agent's turns and calls</text>
+
+  <rect x="430" y="516" width="320" height="76" rx="5" fill="none" stroke="#888" stroke-width="1.2"/>
+  <text x="448" y="544" font-size="16" font-weight="bold" fill="#222">fleet</text>
+  <text x="448" y="570" font-size="15" fill="#444">admits each call within the caps</text>
+  <path d="M372,554 H426" fill="none" stroke="#1f5fbf" stroke-width="2" marker-end="url(#ab)"/>
+
+  <rect x="80" y="622" width="670" height="76" rx="5" fill="none" stroke="#888" stroke-width="1.2"/>
+  <text x="98" y="650" font-size="16" font-weight="bold" fill="#222">tool runtime</text>
+  <text x="98" y="676" font-size="15" fill="#444">a task tool becomes a task of the engine below; an MCP tool goes to a tool service</text>
+  <path d="M225,594 V618" fill="none" stroke="#1f5fbf" stroke-width="2" marker-end="url(#ab)"/>
+
+  <rect x="80" y="728" width="290" height="76" rx="5" fill="none" stroke="#888" stroke-width="1.2"/>
+  <text x="98" y="756" font-size="16" font-weight="bold" fill="#222">AsyncFlow engine <tspan font-weight="normal" font-size="15" fill="#666">· its own</tspan></text>
+  <text x="98" y="782" font-size="15" fill="#444">on RHAPSODY's native backend</text>
+  <path d="M225,700 V724" fill="none" stroke="#1f5fbf" stroke-width="2" marker-end="url(#ab)"/>
+
+  <rect x="430" y="728" width="320" height="76" rx="5" fill="none" stroke="#888" stroke-width="1.2"/>
+  <text x="448" y="756" font-size="16" font-weight="bold" fill="#222">rows and stats</text>
+  <text x="448" y="782" font-size="15" fill="#444">once every agent has ended</text>
+
+  <!-- Workers -->
+  <rect x="60" y="854" width="710" height="64" rx="5" fill="none" stroke="#888" stroke-width="1.2"/>
+  <text x="80" y="880" font-size="16" font-weight="bold" fill="#222">worker processes <tspan font-weight="normal" font-size="15" fill="#666">· the node's CPUs and GPUs</tspan></text>
+  <text x="80" y="904" font-size="15" fill="#444">run the simulations, as tasks of the population's engine</text>
+  <path d="M225,806 V850" fill="none" stroke="#1f5fbf" stroke-width="2" marker-end="url(#ab)"/>
+
+  <!-- Services, beside the population -->
+  <rect x="850" y="410" width="310" height="76" rx="8" fill="none" stroke="#444" stroke-width="1.5"/>
+  <text x="868" y="434" font-size="16" font-weight="bold" fill="#222">Store <tspan font-weight="normal" font-size="15" fill="#666">· RaDEX</tspan></text>
+  <text x="868" y="456" font-size="14" fill="#444">Dragon's distributed dictionary,</text>
+  <text x="868" y="476" font-size="14" fill="#777">with managers on every node</text>
+
+  <rect x="850" y="516" width="310" height="76" rx="8" fill="none" stroke="#444" stroke-width="1.5"/>
+  <text x="868" y="540" font-size="16" font-weight="bold" fill="#222">Model servers <tspan font-weight="normal" font-size="15" fill="#666">· e.g. vLLM</tspan></text>
+  <text x="868" y="562" font-size="14" fill="#444">OpenAI-compatible HTTP,</text>
+  <text x="868" y="582" font-size="14" fill="#777">in a job of their own</text>
+
+  <rect x="850" y="622" width="310" height="76" rx="8" fill="none" stroke="#444" stroke-width="1.5"/>
+  <text x="868" y="646" font-size="16" font-weight="bold" fill="#222">Tool services</text>
+  <text x="868" y="668" font-size="14" fill="#444">on the mini-app's node, beside</text>
+  <text x="868" y="688" font-size="14" fill="#777">the application's MCP servers</text>
+
+  <rect x="850" y="728" width="310" height="76" rx="8" fill="none" stroke="#444" stroke-width="1.5"/>
+  <text x="868" y="752" font-size="16" font-weight="bold" fill="#222">Run directory</text>
+  <text x="868" y="774" font-size="14" fill="#444">on a filesystem the nodes share</text>
+  <text x="868" y="794" font-size="14" fill="#777">rows, stats, OpenTelemetry records</text>
+
+  <!-- Calls to the services -->
+  <path d="M752,448 H846" fill="none" stroke="#1f5fbf" stroke-width="2" stroke-dasharray="6 4" marker-start="url(#ab)" marker-end="url(#ab)"/>
+  <path d="M752,554 H846" fill="none" stroke="#1f5fbf" stroke-width="2" marker-end="url(#ab)"/>
+  <path d="M752,660 H846" fill="none" stroke="#1f5fbf" stroke-width="2" marker-end="url(#ab)"/>
+  <path d="M752,766 H846" fill="none" stroke="#555" stroke-width="1.6" marker-end="url(#ag)"/>
+
+  <!-- Start, and the result back -->
+  <path d="M600,254 V362" fill="none" stroke="#555" stroke-width="1.6" marker-end="url(#ag)"/>
+  <path d="M700,362 V256" fill="none" stroke="#555" stroke-width="1.6" marker-end="url(#ag)"/>
+  <text x="622" y="299" font-size="14" fill="#555">start</text>
+  <text x="722" y="299" font-size="14" fill="#555">rows and stats</text>
+
+  <!-- Step numbers on the arrows -->
+  <g font-size="13" font-weight="bold" text-anchor="middle">
+    <circle cx="600" cy="294" r="11" fill="#fff" stroke="#555" stroke-width="1.4"/><text x="600" y="299" fill="#555">1</text>
+    <circle cx="816" cy="554" r="11" fill="#fff" stroke="#1f5fbf" stroke-width="1.4"/><text x="816" y="559" fill="#1f5fbf">2</text>
+    <circle cx="252" cy="606" r="11" fill="#fff" stroke="#1f5fbf" stroke-width="1.4"/><text x="252" y="611" fill="#1f5fbf">3</text>
+    <circle cx="816" cy="448" r="11" fill="#fff" stroke="#1f5fbf" stroke-width="1.4"/><text x="816" y="453" fill="#1f5fbf">4</text>
+    <circle cx="816" cy="660" r="11" fill="#fff" stroke="#1f5fbf" stroke-width="1.4"/><text x="816" y="665" fill="#1f5fbf">5</text>
+    <circle cx="816" cy="766" r="11" fill="#fff" stroke="#555" stroke-width="1.4"/><text x="816" y="771" fill="#555">6</text>
+    <circle cx="700" cy="294" r="11" fill="#fff" stroke="#555" stroke-width="1.4"/><text x="700" y="299" fill="#555">6</text>
+  </g>
+
+  <!-- The steps -->
+  <g font-size="15" fill="#444">
+    <circle cx="52" cy="984" r="11" fill="#fff" stroke="#555" stroke-width="1.4"/><text x="52" y="989" font-size="13" font-weight="bold" text-anchor="middle" fill="#555">1</text>
+    <text x="72" y="989">start: a task of the mini-app's engine, run as a Dragon process</text>
+    <circle cx="52" cy="1012" r="11" fill="#fff" stroke="#1f5fbf" stroke-width="1.4"/><text x="52" y="1017" font-size="13" font-weight="bold" text-anchor="middle" fill="#1f5fbf">2</text>
+    <text x="72" y="1017">a model turn: the loop, the fleet, a model server</text>
+    <circle cx="52" cy="1040" r="11" fill="#fff" stroke="#1f5fbf" stroke-width="1.4"/><text x="52" y="1045" font-size="13" font-weight="bold" text-anchor="middle" fill="#1f5fbf">3</text>
+    <text x="72" y="1045">a task tool: a task of the population's engine, on a worker</text>
+    <circle cx="632" cy="984" r="11" fill="#fff" stroke="#1f5fbf" stroke-width="1.4"/><text x="632" y="989" font-size="13" font-weight="bold" text-anchor="middle" fill="#1f5fbf">4</text>
+    <text x="652" y="989">a waiting agent's state, saved and read back</text>
+    <circle cx="632" cy="1012" r="11" fill="#fff" stroke="#1f5fbf" stroke-width="1.4"/><text x="632" y="1017" font-size="13" font-weight="bold" text-anchor="middle" fill="#1f5fbf">5</text>
+    <text x="652" y="1017">an MCP tool, through a tool service</text>
+    <circle cx="632" cy="1040" r="11" fill="#fff" stroke="#555" stroke-width="1.4"/><text x="632" y="1045" font-size="13" font-weight="bold" text-anchor="middle" fill="#555">6</text>
+    <text x="652" y="1045">rows and stats: into the run, and back to the campaign</text>
+  </g>
+</svg>

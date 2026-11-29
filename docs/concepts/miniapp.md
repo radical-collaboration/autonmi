@@ -6,6 +6,12 @@ owns the shutdown. AUTONMI does not take over the script. A `Campaign` adds the 
 populations of agents to the engine's graph, one node each, and registers what the run must check
 with the `MiniApp`.
 
+## How a campaign runs
+
+![How a campaign runs under Dragon: populations as Dragon processes across nodes, and their calls to the store, the model servers and the tool services](../images/execution.svg)
+
+--8<-- "README.md:execution"
+
 ## A campaign's life
 
 ```python

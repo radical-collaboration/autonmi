@@ -17,6 +17,12 @@ them, the model servers' counters.
 | [Dragon](https://github.com/DragonHPC/dragon) | The runtime on one node or several: processes, queues, placement on nodes and GPUs |
 | [workflow-mini-apps](https://github.com/radical-cybertools/workflow-mini-apps) | `MiniApp`: assembles and verifies a run of many engines |
 
+## Architecture
+
+![AUTONMI's architecture: the layers it is built on, and the seams where other tools fit](images/architecture.svg)
+
+--8<-- "README.md:architecture"
+
 ## Status
 
 Experimental: the API will change.

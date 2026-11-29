@@ -22,6 +22,7 @@ AUTONMI's notable changes, newest first, in the format of [Keep a Changelog](htt
 - Google-style docstrings for `autonmi.models`, `autonmi.telemetry`, `autonmi.vllm`, `autonmi.store` and `autonmi.mcp`, in the API reference: the model settings' fields, the units and shape of the servers' counters, and that `autonmi.telemetry.configure` sets the process's OpenTelemetry providers once per process.
 - `autonmi.pools`' API reference says what a dead worker costs under each executor, how GPUs are numbered and pinned, and why a script on spawned pools needs the `if __name__ == "__main__":` guard. The placement page lists what each GPU variable holds in a local worker.
 - `AgentDefinition`'s methods state their contract in the API reference: when and in which process AUTONMI calls each, and what `services` must return. Ruff's docstring rules hold in every module of `autonmi`.
+- Two diagrams, in the README and the documentation: AUTONMI's architecture, with the layers it is built on and the seams where another tool fits (model servers, MCP servers, the store, the execution backend, the runtime), and how a campaign runs across nodes.
 
 ### Changed
 

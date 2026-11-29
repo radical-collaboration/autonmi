@@ -1,6 +1,6 @@
 # AUTONMI
 
-AUTONMI (AUtonomous Task OrchestratioN MIddleware) is layered middleware for running very large numbers of AI agents alongside HPC simulations. At the top (L3), agents written in frameworks such as LangGraph or OpenClaw drive a workflow and communicate with each other via distributed A2A. FlowGentic (L2) connects those agents to the execution layer: it translates their requests and handles proxying, load balancing, and batching. RHAPSODY (L1) runs the work at scale. It handles both conventional execution (processes and MPI) and distributed model serving. Dragon-HPC is the runtime underneath for distributed execution and communication. RaDEX spans all three layers and provides in-memory distributed data exchange among agents, workflows, and the runtime. 
+AUTONMI (AUtonomous Task OrchestratioN MIddleware) is layered middleware for running very large numbers of AI agents alongside HPC simulations. At the top (L3), agents written in frameworks such as LangGraph or OpenClaw drive a workflow and communicate with each other via distributed A2A. FlowGentic (L2) connects those agents to the execution layer: it translates their requests and handles proxying, load balancing, and batching. RHAPSODY (L1) runs the work at scale. It handles both conventional execution (processes and MPI) and distributed model serving. Dragon-HPC is the runtime underneath for distributed execution and communication. RaDEX spans all three layers and provides in-memory distributed data exchange among agents, workflows, and the runtime.
 
 
 AUTONMI runs populations of agents as nodes of an AsyncFlow application's graph, at HPC scale. An
@@ -8,6 +8,53 @@ application gives an agent definition. AUTONMI runs its agents in populations on
 host, on RHAPSODY, RaDEX and Dragon. Each population has an AsyncFlow engine of its own for its
 agents' simulations. A run in a workflow mini-app checks itself across Flowgentic's telemetry, the
 application's records and, when it samples them, the model servers' counters.
+
+## Architecture
+
+![AUTONMI's architecture: the layers it is built on, and the seams where other tools fit](docs/images/architecture.svg)
+
+<!-- --8<-- [start:architecture] -->
+AUTONMI is built on Flowgentic and AsyncFlow, which are fixed. The layers in blue are seams, each
+named by its interface. The tool in each seam is the one AUTONMI ships and tests, an example of the
+layer. Another tool that implements the interface can take its place, today or after the work below.
+
+| Seam | Interface | What AUTONMI ships | Another tool |
+|---|---|---|---|
+| Model servers | OpenAI-compatible HTTP, with `/health` to wait for a server | vLLM, in a job of its own (`jobs/model.sh`); the application's stub, for tests | Fits today: any server that speaks the API. Only vLLM is tested, and the servers' counters (`autonmi.vllm`) are vLLM's |
+| MCP servers | MCP, by URL | The application's own (`AgentDefinition.services`) | Fits today |
+| Store | Flowgentic's `KeyValueStore`, with tensors | RaDEX under Dragon; a dictionary in the process locally | After some work: `autonmi.store.open_store` opens these two only |
+| Execution backend | RHAPSODY's backend interface, which AsyncFlow takes | RHAPSODY's Concurrent backend locally, its native Dragon backend under Dragon | After some work: a population picks one of these two by name (`PopulationConfig.backend`). RHAPSODY's other backends, such as Dask's, need a way to be picked. Locally, the simulations' executor fits today: any `concurrent.futures.Executor` (`PopulationConfig.executor`) |
+| Runtime | Processes, queues, and placement on nodes and GPUs | Dragon; threads in one process locally | After more work: a campaign's runtime is `local` or `dragon` (`CampaignConfig.runtime`), and AUTONMI starts processes, queues and the store, and places them, with Dragon's own calls |
+
+workflow-mini-apps is fixed too, but a run can go without its `MiniApp` (`app=None`). Remote-side
+agents, which run as sessions of an agent runtime such as `dragon.ai.agent.batch`, are experimental
+and not in 0.1.0.
+<!-- --8<-- [end:architecture] -->
+
+## How a campaign runs
+
+![How a campaign runs under Dragon: populations as Dragon processes across nodes, and their calls to the store, the model servers and the tool services](docs/images/execution.svg)
+
+<!-- --8<-- [start:execution] -->
+1. **Start.** The campaign splits the agents into populations, and adds each one to the mini-app's
+   AsyncFlow engine as a task. Under Dragon, RHAPSODY's native backend starts each population as a
+   Dragon process on its node.
+2. **A model turn.** In each population, Flowgentic's agent host starts the agents in waves, and its
+   loop runs each one. A model call goes through the population's fleet, which admits it within the
+   caps, to a model server.
+3. **A task tool.** A task tool, such as a simulation, becomes a task of the population's own
+   AsyncFlow engine, which runs it on a worker process of the node, on its CPUs or a GPU.
+4. **A waiting agent.** An agent can suspend while its tasks run: its state goes to the store, and it
+   resumes with its tasks' values.
+5. **An MCP tool.** An MCP call goes through a tool service, on the mini-app's node, to the
+   application's MCP servers.
+6. **Rows and stats.** Once every agent has ended, each population writes its rows and stats into the
+   run directory and returns them to the campaign. `check()` then verifies the run.
+
+Locally the same parts run in the mini-app's process: each population is an AsyncFlow block of the
+mini-app's engine, with an engine of its own on RHAPSODY's Concurrent backend; the simulations run on
+a pool of threads or processes, and the store is a dictionary.
+<!-- --8<-- [end:execution] -->
 
 ## Status
 
