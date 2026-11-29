@@ -8,9 +8,9 @@ mcp-types==2.3.0
 # kill_grace to exit before shutdown kills it; with rhapsody#164 (the Concurrent backend releases a
 # finished task) and its telemetry (the engines' checkpoints)
 rhapsody-py[telemetry] @ git+https://github.com/radical-cybertools/rhapsody@eac7ceb033e4cd7b7ed64e572461d77b8f68e812
-# Flowgentic 0.6.0, its release's wheel (not on PyPI): its loop, task tools on AsyncFlow, the runner API
+# Flowgentic 0.7.0, its release's wheel (not on PyPI): its loop, task tools on AsyncFlow, the runner API
 # (current_agent, activity, wait, per-call model arguments) and the telemetry reader (read_export)
-flowgentic[mcp] @ https://github.com/stride-research/flowgentic/releases/download/v0.6.0/flowgentic-0.6.0-py3-none-any.whl#sha256=7d871819de5d7b1e86844d2a81753ab2605bfd1b769d7a72986165b856d2f4cd
+flowgentic[mcp] @ https://github.com/stride-research/flowgentic/releases/download/v0.7.0/flowgentic-0.7.0-py3-none-any.whl#sha256=4dfb57939b3e7cd3b8a700a90c2aa645a584034880b9c62f755810ed351a5aea
 # AsyncFlow main's merge of radical.asyncflow#139 (the joinable shutdown), as wfMiniAPI 0.2.0 pins it
 radical.asyncflow @ git+https://github.com/radical-cybertools/radical.asyncflow@3f18cc86596aaafa6a7efff20b7fefb8e11e9fc9
 # workflow-mini-apps main with #49 merged: MiniApp for runs of many engines (0.2.0 lacks it). The

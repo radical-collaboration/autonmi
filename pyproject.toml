@@ -15,7 +15,7 @@ requires-python = ">=3.12"
 # still declare 0.7.0, 0.7.0 and 0.2.0: the lower bounds rise with those releases.
 dependencies = [
     "numpy>=2.0",
-    "flowgentic[mcp]>=0.6,<0.7",
+    "flowgentic[mcp]>=0.7,<0.8",
     "radical.asyncflow>=0.7,<0.9",
     "wfMiniAPI>=0.2,<0.4",
     "rhapsody-py[telemetry]>=0.7,<0.9",
