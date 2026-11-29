@@ -16,7 +16,7 @@ uv pip install -r requirements.txt -e '.[test]'
 
 | Package | Pinned at | Why |
 |---|---|---|
-| Flowgentic | tag `v0.6.0` (not on PyPI) | the agent loop, task tools on AsyncFlow, the runner API, the telemetry reader |
+| Flowgentic | tag `v0.7.0` (not on PyPI) | the agent loop, task tools on AsyncFlow, the runner API, the telemetry reader |
 | AsyncFlow | a commit of `main` | the joinable shutdown |
 | RHAPSODY | a commit of `main` | the native Dragon backend, and the telemetry of each engine |
 | workflow-mini-apps | a commit of `main` | `MiniApp` for runs of many engines |

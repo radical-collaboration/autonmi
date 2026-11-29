@@ -25,7 +25,8 @@ AUTONMI's notable changes, newest first, in the format of [Keep a Changelog](htt
 
 ### Changed
 
-- The dependencies have upper bounds: RHAPSODY and AsyncFlow below 0.9, Flowgentic below 0.7, wfMiniAPI below 0.4. Flowgentic 0.6.0 installs from its release's wheel, without its `rhapsody` extra, which caps RHAPSODY below 0.8.
+- The dependencies have upper bounds: RHAPSODY and AsyncFlow below 0.9, Flowgentic below 0.8, wfMiniAPI below 0.4. Flowgentic 0.7.0 installs from its release's wheel, without its `rhapsody` extra, which caps RHAPSODY below 0.8.
+- Flowgentic 0.7 replaces 0.6 (`flowgentic[mcp]>=0.7,<0.8`), so a2a-hpc installs in AUTONMI's environment. AUTONMI uses none of what 0.7.0 adds yet.
 - One environment. The framework's dependencies are the base ones; `requirements.txt` replaces `requirements-ci.txt`, `requirements-framework.txt` and `requirements-live.txt`, and installs wfMiniAPI from its commit, without a clone. The `framework` and `demo` extras are gone; `pytest-cov` is in the `test` extra.
 - `import autonmi` imports the names it exports at once.
 - CI: one `tests` job replaces `unit`, `framework` and `live`.

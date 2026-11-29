@@ -318,8 +318,8 @@ def on_dragon_gpus(agent: Any, gpus: list[int], host: str | None = None) -> tupl
 
     For a scripted agent with several GPUs the variants are its simulation's tool on each GPU, for its
     runner to choose from at each call; else None. A tool-calling agent's runner (Flowgentic's
-    `LoopRunner`) cannot choose per call: it takes one GPU per population until Flowgentic can place
-    each call.
+    `LoopRunner`) does not choose per call: it takes one GPU per population. AUTONMI does not use
+    Flowgentic 0.7.0's placement of each call (`ToolRuntime(place=...)`) yet.
 
     Args:
         agent: a `ScriptedAgent` or a `ToolAgent`.

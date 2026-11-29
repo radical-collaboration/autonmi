@@ -57,7 +57,7 @@ populations, each gets every P-th GPU; with fewer, each gets one GPU that others
   that names the host and the GPU), so RHAPSODY's native backend runs them on pool workers started for
   that GPU, which see only it. A population of scripted agents may have several GPUs: each new run
   goes to the GPU with the fewest of its runs in flight. A population of tool-calling agents takes
-  one, until Flowgentic can place each call.
+  one: AUTONMI does not use Flowgentic 0.7.0's placement of each call (`ToolRuntime(place=...)`) yet.
 - **Simulations on CPUs see no GPU** when they run in processes of their own (under Dragon, or on a
   process pool): each task empties the GPU variables in its worker first, since Dragon gives its CPU
   workers every GPU of the job. On a thread pool they run in the agents' process, which AUTONMI leaves
