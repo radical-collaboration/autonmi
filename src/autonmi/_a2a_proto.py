@@ -56,7 +56,9 @@ def prepare(parts: list[list], a2a: dict, run_dir: Any, store: Any) -> tuple[lis
 
         from a2a_hpc.security import mint
 
+        t = time.perf_counter()
         a2a["material_dir"] = str(mint(Path(run_dir) / "a2a" / "sec").dir)
+        a2a["mint_s"] = round(time.perf_counter() - t, 4)
     return parts, a2a
 
 
@@ -86,7 +88,9 @@ async def _await_all(store: Any, key: str, n: int, timeout_s: float, poll_s: flo
         if len(got) == n:
             return [got[i] for i in range(n)]
         if time.monotonic() > end:
-            raise TimeoutError(f"{key}: {len(got)} of {n} after {timeout_s} s; missing {sorted(set(range(n)) - set(got))[:10]}")
+            raise TimeoutError(
+                f"{key}: {len(got)} of {n} after {timeout_s} s; missing {sorted(set(range(n)) - set(got))[:10]}"
+            )
         await asyncio.sleep(poll_s)
 
 
@@ -118,10 +122,15 @@ def _served_agents(host: Any, own: set[str], max_waiting: int | None):
     return Agents(host, accepts=own.__contains__, max_waiting=max_waiting)
 
 
-async def serve_and_run(host: Any, specs: list, index: int, a2a: dict, pop: Any, store: Any) -> tuple[Any, dict]:
+async def serve_and_run(
+    host: Any, specs: list, index: int, a2a: dict, pop: Any, store: Any, serve_host: Any = None
+) -> tuple[Any, dict]:
     """Run the population's agents on `host` as a server behind an a2a-hpc endpoint (the module's docstring).
 
-    Returns the host's report and the a2a section of the population's stats.
+    With `serve_host`, the endpoint serves calls on that host instead, and the population's own agents
+    run on `host` as a batch (`host.run`), so that served runs never wait for a slot behind them.
+
+    Returns the report of the host the own agents ran on, and the a2a section of the population's stats.
     """
     from a2a_hpc.adapters.flowgentic import call_agent_tool
     from a2a_hpc.client import AgentClient
@@ -136,14 +145,23 @@ async def serve_and_run(host: Any, specs: list, index: int, a2a: dict, pop: Any,
     n = a2a["populations"]
     own = {s.id for s in specs}
     settings = _settings(a2a, index)
-    agents = _served_agents(host, own, a2a.get("max_waiting"))
+    agents = _served_agents(serve_host or host, own, a2a.get("max_waiting"))
     ep = Endpoint(settings, agents=agents)
-    await ep.start()  # starts the host (FlowgenticAgents.start) on this event loop
+    await ep.start()  # starts the serving host (FlowgenticAgents.start) on this event loop
     t["endpoint_up"] = time.time()
     me = {"name": ep.cfg.name, "http": ep.http_url, "host": socket.gethostname(), "pid": os.getpid()}
     store.put(READY.format(index), me)
     client = None
-    stats: dict = {"endpoint": me, "placement": a2a["placement"], "tls": a2a["tls"], "jwt": a2a["jwt"]}
+    own_report = None
+    stats: dict = {
+        "endpoint": me,
+        "placement": a2a["placement"],
+        "tls": a2a["tls"],
+        "jwt": a2a["jwt"],
+        "two_hosts": serve_host is not None,
+        "loop": type(asyncio.get_running_loop()).__module__,
+        "mint_s": a2a.get("mint_s"),
+    }
     try:
         entries = await _await_all(store, READY, n, a2a.get("ready_timeout_s", 300))
         t["all_ready"] = time.time()
@@ -164,8 +182,10 @@ async def serve_and_run(host: Any, specs: list, index: int, a2a: dict, pop: Any,
 
             profile = cProfile.Profile()
             profile.enable()
-        futures = [host.submit(Agent(s.id, s.input)) for s in specs]
-        await asyncio.gather(*futures)
+        if serve_host is None:
+            await asyncio.gather(*(host.submit(Agent(s.id, s.input)) for s in specs))
+        else:
+            own_report = await host.run(Agent(s.id, s.input) for s in specs)
         t["own_done"] = time.time()
         cpu_own = time.process_time()
         if profile is not None:
@@ -202,4 +222,4 @@ async def serve_and_run(host: Any, specs: list, index: int, a2a: dict, pop: Any,
         "linger_and_stop": round(cpu_end - cpu_own, 3),
         "total": round(cpu_end - cpu0, 3),
     }
-    return agents.report, stats
+    return (own_report if own_report is not None else agents.report), stats

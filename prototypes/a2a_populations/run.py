@@ -32,7 +32,14 @@ def _quantiles(xs: list[float]) -> dict:
     def q(p: float) -> float:
         return round(xs[min(len(xs) - 1, int(p * len(xs)))] * 1e3, 3)
 
-    return {"n": len(xs), "mean_ms": round(statistics.fmean(xs) * 1e3, 3), "p50_ms": q(0.5), "p90_ms": q(0.9), "p99_ms": q(0.99), "max_ms": round(xs[-1] * 1e3, 3)}
+    return {
+        "n": len(xs),
+        "mean_ms": round(statistics.fmean(xs) * 1e3, 3),
+        "p50_ms": q(0.5),
+        "p90_ms": q(0.9),
+        "p99_ms": q(0.99),
+        "max_ms": round(xs[-1] * 1e3, 3),
+    }
 
 
 async def main(a: argparse.Namespace) -> dict:
@@ -45,7 +52,13 @@ async def main(a: argparse.Namespace) -> dict:
 
     cloudpickle.register_pickle_by_value(a2a_toy)  # the population processes need not find the module
     toy = a2a_toy.A2AToy(
-        a.agents, a.populations, callers=a.callers, calls=a.calls, delay_s=a.delay_s, shift=a.shift, quiet=tuple(a.quiet)
+        a.agents,
+        a.populations,
+        callers=a.callers,
+        calls=a.calls,
+        delay_s=a.delay_s,
+        shift=a.shift,
+        quiet=tuple(a.quiet),
     )
     a2a = None
     if a.a2a != "off":
@@ -56,13 +69,17 @@ async def main(a: argparse.Namespace) -> dict:
             "linger": not a.no_linger,
             "serve_slots": a.serve_slots,
             "deadline_s": a.deadline_s,
+            "two_hosts": a.two_hosts,
+            "loop": a.loop,
             "endpoint": {"timings": a.timings, "push_connections_per_receiver": a.push_connections},
             "client": {"timings": a.timings, "connections_per_endpoint": a.connections},
         }
         if a.profile:
             a2a["profile_dir"] = str(Path(a.run_dir).resolve() / "profiles")
             Path(a2a["profile_dir"]).mkdir(parents=True, exist_ok=True)
-    pcfg = PopulationConfig(workers=a.workers, stagger_interval_s=0.0, rhapsody_telemetry=False, a2a=a2a, max_live=a.max_live)
+    pcfg = PopulationConfig(
+        workers=a.workers, stagger_interval_s=0.0, rhapsody_telemetry=False, a2a=a2a, max_live=a.max_live
+    )
     run_dir = Path(a.run_dir)
     if a.runtime == "dragon":
         from radical.asyncflow import WorkflowEngine
@@ -77,7 +94,12 @@ async def main(a: argparse.Namespace) -> dict:
         backend = await ConcurrentExecutionBackend()
     flow = await WorkflowEngine.create(backend=backend, work_dir=str(run_dir))
     config = CampaignConfig(
-        run_dir=str(run_dir), runtime=a.runtime, populations=a.populations, telemetry=None, population=pcfg, timeout_s=a.timeout_s
+        run_dir=str(run_dir),
+        runtime=a.runtime,
+        populations=a.populations,
+        telemetry=None,
+        population=pcfg,
+        timeout_s=a.timeout_s,
     )
     campaign = Campaign(flow, toy, config)
     t = {}
@@ -137,6 +159,8 @@ def parse(argv: list[str]) -> argparse.Namespace:
     p.add_argument("--deadline-s", type=float, default=None)
     p.add_argument("--no-tls", action="store_true", help="TLS and the token off")
     p.add_argument("--no-linger", action="store_true")
+    p.add_argument("--two-hosts", action="store_true", help="a second host per population for served runs")
+    p.add_argument("--loop", choices=("asyncio", "uvloop"), default="asyncio", help="the populations' event loop")
     p.add_argument("--timings", action="store_true", help="a2a-hpc's phase timings, endpoint and client")
     p.add_argument("--profile", action="store_true", help="cProfile each population's agents phase")
     p.add_argument("--connections", type=int, default=64, help="client connections per endpoint")
@@ -150,7 +174,12 @@ if __name__ == "__main__":
     args = parse(sys.argv[1:])
     report = Path(args.run_dir) / "report.json"
     try:
-        out = asyncio.run(main(args))
+        if args.loop == "uvloop" and args.runtime == "local":  # local populations run on the driver's loop
+            import uvloop
+
+            out = uvloop.run(main(args))
+        else:
+            out = asyncio.run(main(args))
     except BaseException as exc:  # noqa: BLE001 - the report carries the error
         out = {"argv": sys.argv[1:], "error": "".join(traceback.format_exception(exc))[-6000:]}
     report.parent.mkdir(parents=True, exist_ok=True)

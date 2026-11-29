@@ -562,6 +562,28 @@ class Campaign:
             cfg = pcfgs[index]
             return await run_population(definition, index, specs, run_dir, cfg, None, store_spec, service, part=ref)
 
+        if pcfg.a2a and pcfg.a2a.get("loop") == "uvloop":
+            # PROTOTYPE (A2A in populations): RHAPSODY runs a coroutine function with asyncio.run in the
+            # population's process. This one, marked a coroutine function, sets uvloop's policy there
+            # first and returns the coroutine, so asyncio.run makes a uvloop loop.
+            import inspect
+
+            def population_uvloop(
+                index: int,
+                specs: list[AgentSpec],
+                service: tuple | None,
+                ref: Any,
+                task_description: dict = {"process_template": {}},  # noqa: B006 - AsyncFlow reads the default
+            ):
+                import uvloop
+
+                asyncio.set_event_loop_policy(uvloop.EventLoopPolicy())
+                cfg = pcfgs[index]
+                return run_population(definition, index, specs, run_dir, cfg, None, store_spec, service, part=ref)
+
+            inspect.markcoroutinefunction(population_uvloop)
+            population = self.flow.function_task(population_uvloop)
+
         return await self._all_or_none(
             [
                 # AsyncFlow types a decorated task as its decorator, so pyright misreads the call

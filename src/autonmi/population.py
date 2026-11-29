@@ -363,21 +363,36 @@ async def run_population(
 
             live = max(1, min(cfg.max_live or len(specs), len(specs)))
             a2a_stats = None
+            two_hosts = bool(cfg.a2a and cfg.a2a.get("two_hosts"))
+            serve_slots = cfg.a2a.get("serve_slots", 0) if cfg.a2a else 0
             host = AgentHost(
                 runner,
                 # PROTOTYPE (A2A in populations): served runs take slots too; serve_slots more keep them from waiting
                 # behind the population's own agents, which hold theirs while they wait for a reply
-                max_live_agents=live + (cfg.a2a.get("serve_slots", 0) if cfg.a2a else 0),
+                max_live_agents=live + (0 if two_hosts else serve_slots),
                 stagger=Stagger(batch=cfg.stagger_batch, interval_s=cfg.stagger_interval_s),
                 collector=Collector(threshold=cfg.gc_threshold),
                 on_done=on_done,
+            )
+            # PROTOTYPE (A2A in populations): with two_hosts, served runs have a host of their own, with
+            # serve_slots slots, so that they never queue behind the population's own agents
+            serve_host = (
+                AgentHost(
+                    runner,
+                    max_live_agents=max(1, serve_slots),
+                    stagger=None,
+                    collector=Collector(threshold=cfg.gc_threshold),
+                    on_done=on_done,
+                )
+                if two_hosts
+                else None
             )
             if cfg.a2a is None:
                 report = await host.run(Agent(s.id, s.input) for s in specs)
             else:
                 from autonmi import _a2a_proto
 
-                report, a2a_stats = await _a2a_proto.serve_and_run(host, specs, index, cfg.a2a, pop, store)
+                report, a2a_stats = await _a2a_proto.serve_and_run(host, specs, index, cfg.a2a, pop, store, serve_host)
                 a2a_stats["served"] = dict(served)
             rows = definition.rows(pop)
             for row in rows:  # what every application's rows carry: the agent's end, its model calls and tasks
