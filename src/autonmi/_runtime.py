@@ -41,6 +41,21 @@ GiB = 1024**3
 STORE_TIMEOUT_S = 10.0
 
 
+def _timed_out(exc: BaseException | None) -> bool:
+    """Return whether a timeout is among `exc` and the exceptions that led to it.
+
+    Dragon's own timeouts (`dragon.fli.DragonFLITimeoutError`, `DDictTimeoutError`) come wrapped in
+    DDict's and RHAPSODY's `RuntimeError`s, as their causes or contexts.
+    """
+    seen: set[int] = set()
+    while exc is not None and id(exc) not in seen:
+        if isinstance(exc, TimeoutError) or "Timeout" in type(exc).__name__:
+            return True
+        seen.add(id(exc))
+        exc = exc.__cause__ or exc.__context__
+    return False
+
+
 class LocalRuntime:
     """Components in threads of this process, a memory store and `queue.Queue`s, on one node.
 
@@ -169,8 +184,13 @@ class DragonRuntime:
         call that long for all of them. A start that takes more than half of it is logged as a
         warning.
 
+        A start that fails leaves what it started of the store, the orchestrator and the managers
+        that started, running until the Dragon runtime ends: RHAPSODY keeps no handle to them, and
+        `stop` cannot end them. Under Dragon 0.15 they end with the runtime, which exits normally.
+
         Raises:
-            TimeoutError: The start failed after `timeout_s` or more, as when it took too long.
+            TimeoutError: The start timed out: Dragon bounds it with `timeout_s`. Dragon's own error is
+                its cause.
             rhapsody.backends.data.base.DataBackendStartupError: It failed otherwise.
         """
         from rhapsody.backends.data.dragon import DragonDataBackend
@@ -187,11 +207,11 @@ class DragonRuntime:
         try:
             await self.data.start()
         except Exception as exc:
-            took = time.monotonic() - t0
-            if self.timeout_s is not None and took >= self.timeout_s:
+            if self.timeout_s is not None and _timed_out(exc):
                 raise TimeoutError(
-                    f"RaDEX's store failed to start after {took:.1f} s, with {self.managers} managers on each of "
-                    f"{n} nodes. Dragon bounds the start with store_timeout_s ({self.timeout_s} s): raise it"
+                    f"RaDEX's store did not start within store_timeout_s ({self.timeout_s} s), with "
+                    f"{self.managers} managers on each of {n} nodes; it failed after {time.monotonic() - t0:.1f} s. "
+                    "Dragon bounds the start with store_timeout_s: raise it"
                 ) from exc
             raise
         took = time.monotonic() - t0

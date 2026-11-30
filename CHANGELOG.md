@@ -22,7 +22,7 @@ AUTONMI's notable changes, newest first, in the format of [Keep a Changelog](htt
 - A release's notes install from PyPI.
 - Building AUTONMI needs setuptools 77 or later.
 - The sdist leaves out the tests, which need the rest of the repository: run them from a clone.
-- Under Dragon the store has a timeout, `CampaignConfig.store_timeout_s` (10 s), Dragon's DDict `timeout`: each of a manager's sends and receives waits at most that long, so a manager whose reply waits on a client that stopped reading, as on a slow node, gives up on it and answers its other clients. Before, the managers waited forever (Dragon's default, still `store_timeout_s=None`). The clients' own timeout stays 30 s. Dragon bounds the store's start with the same timeout: a start that takes longer fails, and `Campaign.start_services` raises `TimeoutError`; a start that takes more than half of it is logged as a warning (the guide "Run under Dragon", "The store's timeout").
+- Under Dragon the store has a timeout, `CampaignConfig.store_timeout_s` (10 s), Dragon's DDict `timeout`: each of a manager's sends and receives waits at most that long, so a manager whose reply waits on a client that stopped reading, as on a slow node, gives up on it and answers its other clients. Before, the managers waited forever (Dragon's default, still `store_timeout_s=None`). The clients' own timeout stays 30 s. Dragon bounds the store's start with the same timeout: a start that takes longer fails, `Campaign.start_services` raises `TimeoutError`, and what the start had started of the store runs until the Dragon runtime ends; a start that takes more than half of it is logged as a warning (the guide "Run under Dragon", "The store's timeout").
 
 ## 0.1.0 - 2026-11-30
 

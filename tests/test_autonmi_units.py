@@ -540,43 +540,50 @@ def test_under_dragon_a_campaign_refuses_a_store_timeout_that_is_not_a_positive_
         Campaign(None, _toy(), cfg)
 
 
-def test_a_store_start_that_takes_its_timeout_says_so(monkeypatch, caplog):
-    """Dragon bounds the store's start with its timeout: a start that fails after it raises
-    `TimeoutError` naming `store_timeout_s`, one that fails sooner raises its own error, and one that
-    takes more than half of it is logged as a warning."""
+def test_a_store_start_that_times_out_says_so(monkeypatch, caplog):
+    """Dragon bounds the store's start with its timeout: a start that fails on a timeout, which DDict
+    and RHAPSODY wrap, raises `TimeoutError` naming `store_timeout_s`; one that fails otherwise, even
+    after the timeout, raises its own error; one that takes more than half of it is logged as a
+    warning."""
     import rhapsody.backends.data.dragon as data
     from rhapsody.backends.data.base import DataBackendStartupError
 
     from autonmi._runtime import DragonRuntime
 
+    class DragonFLITimeoutError(Exception):
+        """Named as Dragon's, which the start's error has as its root."""
+
     class FakeData:
         endpoints = (SimpleNamespace(serialize=lambda: "descriptor"),)
-        wait_s, fails = 0.0, False
+        wait_s, root = 0.0, None
 
         def __init__(self, **kwargs) -> None:
             pass
 
         async def start(self) -> None:
             await asyncio.sleep(self.wait_s)
-            if self.fails:
-                raise DataBackendStartupError("DragonDataBackend failed to construct DDict: ...")
+            if self.root is not None:  # as DDict and RHAPSODY wrap Dragon's error: a context, then a cause
+                ddict = RuntimeError("There is an exception __setstate__ of ddict.")
+                ddict.__context__ = self.root("Time out while receiving bytes.")
+                raise DataBackendStartupError("DragonDataBackend failed to construct DDict: ...") from ddict
 
     monkeypatch.setattr(data, "DragonDataBackend", FakeData)
 
-    def start(wait_s: float, fails: bool) -> str:
-        FakeData.wait_s, FakeData.fails = wait_s, fails
+    def start(wait_s: float, root: type[Exception] | None) -> str:
+        FakeData.wait_s, FakeData.root = wait_s, root
         rt = DragonRuntime(timeout_s=0.2)
         rt._nodes = ["n0"]
         return asyncio.run(rt.start_store())
 
-    with pytest.raises(TimeoutError, match=r"store_timeout_s \(0.2 s\): raise it") as err:
-        start(0.25, fails=True)
-    assert isinstance(err.value.__cause__, DataBackendStartupError)
+    for root in (DragonFLITimeoutError, TimeoutError):
+        with pytest.raises(TimeoutError, match=r"did not start within store_timeout_s \(0.2 s\)") as err:
+            start(0.0, root)
+        assert isinstance(err.value.__cause__, DataBackendStartupError)
     with pytest.raises(DataBackendStartupError):
-        start(0.0, fails=True)
+        start(0.25, ValueError)  # past the timeout, but not a timeout
     with caplog.at_level("INFO", logger="autonmi._runtime"):
-        assert start(0.0, fails=False) == "radex:descriptor"
-        assert start(0.15, fails=False) == "radex:descriptor"
+        assert start(0.0, None) == "radex:descriptor"
+        assert start(0.15, None) == "radex:descriptor"
     levels = [(r.levelname, "more than half of store_timeout_s" in r.getMessage()) for r in caplog.records]
     assert levels == [("INFO", False), ("WARNING", True)]
 

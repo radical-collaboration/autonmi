@@ -61,7 +61,10 @@ gives it to every manager, and to the client that creates the store, and it boun
   `start_services` that long for all of them; past it, `start_services` raises `TimeoutError`. Dragon
   has no separate bound for the start. Under Dragon 0.15 it took 0.9 to 1.2 s on one node and 1.2 to
   1.9 s on three, with 4 or 8 managers on each. A start that takes more than half of the timeout is
-  logged as a warning: on a larger allocation, raise `store_timeout_s` if it does.
+  logged as a warning: on a larger allocation, raise `store_timeout_s` if it does. A start that fails
+  leaves the store's orchestrator, and the managers that had started, running until the Dragon runtime
+  ends, which then stops them: RHAPSODY keeps no handle to them. A new start in the same runtime works
+  beside them.
 
 It does not change the clients' own timeout: Flowgentic's `RadexStore` waits 30 s for each of its
 operations. The managers' 10 s are shorter, so that a manager stuck on one client frees itself before
