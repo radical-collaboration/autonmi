@@ -4,14 +4,17 @@ AUTONMI's notable changes, newest first, in the format of [Keep a Changelog](htt
 
 ## Unreleased
 
+### Added
+
+- `autonmi.store.awaited(store, name, *args)`: a store's call, awaited off the event loop (the store's own async call when it has one, as Flowgentic's `RadexStore` has after 0.7.0). The nudge of an agent that ended without its result, and scripted agents' suspensions, now await the store: a call made on the loop that waited for a slow node's manager held every agent of the population.
+- `CampaignConfig.store_timeout_s` (30 s): under Dragon, the store's managers give up on a send or a receive after it. Dragon's default waits forever, so one slow or stuck client stopped its managers for every other client.
+
 ## 0.1.0 - 2026-11-30
 
 AsyncFlow 0.8.0 and wfMiniAPI 0.3.0 are not released yet, so `requirements.txt` installs commits that declare those versions: AsyncFlow `dc72a8b`, the head of its `release/v0.8.0` branch, and workflow-mini-apps `e7ab056`, the head of its `release/v0.3.0`. RHAPSODY 0.8.0 installs from PyPI, and Flowgentic 0.7.0 from its release's wheel.
 
 ### Added
 
-- `autonmi.store.awaited(store, name, *args)`: a store's call, awaited off the event loop (the store's own async call when it has one, as Flowgentic's `RadexStore` has after 0.7.0). The nudge of an agent that ended without its result, and scripted agents' suspensions, now await the store: a call made on the loop that waited for a slow node's manager held every agent of the population.
-- `CampaignConfig.store_timeout_s` (30 s): under Dragon, the store's managers give up on a send or a receive after it. Dragon's default waits forever, so one slow or stuck client stopped its managers for every other client.
 - Releases: a `v*` tag builds the wheel, the sdist and the documentation (zipped, to open without a server) and attaches them, with `requirements.txt`, to the tag's GitHub release. CONTRIBUTING.md has the checklist.
 - Lint rules for ruff, with a ratchet for the files written before them, and a blocking `lint` job in CI.
 - pre-commit hooks: ruff, ruff-format, and checks for private keys, large files, trailing whitespace and final newlines.
