@@ -58,20 +58,25 @@ The rules and their reasons are in `pyproject.toml`, under `[tool.ruff.lint]`. T
 ## Releases
 
 Versions follow SemVer 0.x: a minor release may break the API, and its changelog says what breaks and
-how to migrate; a patch release only fixes. The version lives in `pyproject.toml` alone. A release is a
-GitHub release, made by `.github/workflows/release.yml` from a `v*` tag: the wheel, the sdist, the
-documentation zipped (it opens without a server) and `requirements.txt`, with the changelog's section as
-its notes. Nothing goes to PyPI while the repository is private.
+how to migrate; a patch release only fixes. The version lives in `pyproject.toml` alone.
+
+A `v*` tag releases, by `.github/workflows/release.yml`. It builds the wheel and the sdist once, uploads
+them to TestPyPI, installs the wheel from there in a fresh environment, and uploads the same files to
+PyPI. Then it makes the GitHub release: the wheel, the sdist, the documentation zipped (it opens without a
+server) and `requirements.txt`, with the changelog's section as its notes. The uploads use PyPI's Trusted
+Publishing, so no token is stored anywhere, and carry attestations of where they were built.
 
 1. A pull request from `release/vX.Y.Z`, or `release/vX.Y.ZrcN` for a release candidate:
    - `version` in `pyproject.toml`: `X.Y.Z`, or `X.Y.ZrcN`.
    - `CHANGELOG.md`: the open section (`## Unreleased`, or `## X.Y.Z - Unreleased` once a release
      candidate has named it) becomes `## X.Y.Z - YYYY-MM-DD`, with a new, empty `## Unreleased` above it;
      for a release candidate it becomes `## X.Y.Z - Unreleased`.
-   - `requirements.txt`: released versions, matching the ranges in `pyproject.toml`. A dependency still
-     at a commit is named in the changelog's section.
-2. CI passes on it, the release rehearsal included: it builds what the release attaches, checks the
-   version against the branch's name and the changelog, and keeps the files as an artifact.
+   - `requirements.txt`: releases on PyPI, matching the ranges in `pyproject.toml`. `pip install autonmi`
+     resolves those ranges on PyPI, so every dependency must be there.
+2. CI passes on it, the release rehearsal included: it builds what the release attaches, checks the wheel
+   and the sdist as PyPI does (`twine check --strict`), checks the version against the branch's name and
+   the changelog, installs the wheel in a fresh environment with its dependencies from PyPI, and keeps
+   the files as artifacts. Nothing is uploaded.
 3. The gate, on a Slurm cluster with Dragon, with the rehearsal's files and a copy of the branch without
    `src/`: the job scripts put `src/` on `PYTHONPATH`, so without it the installed wheel is what runs. In
    a fresh environment with Dragon and RaDEX:
@@ -96,9 +101,45 @@ its notes. Nothing goes to PyPI while the repository is private.
    git push origin vX.Y.Z
    ```
 
-   The release workflow makes the release; a pre-release version makes a pre-release.
-5. Check the release's page: four files, and the notes. A tag is never moved: a broken release is
-   followed by the next release candidate or patch.
+   The release workflow makes the release; a pre-release version makes a pre-release, on PyPI too.
+5. The workflow's jobs, in order, each after the one before passes:
+   - `build`: the rehearsal's steps, on the tag.
+   - `testpypi`: uploads the wheel and the sdist to TestPyPI, in the `testpypi` environment.
+   - `testpypi-install`: downloads the wheel from TestPyPI, checks that it is the one `build` made, installs
+     it in a fresh environment with its dependencies from PyPI (a package on TestPyPI can be anyone's), and
+     imports `autonmi` at the tag's version.
+   - `pypi`: uploads the same files to PyPI, in the `pypi` environment. When the environment requires a
+     reviewer, the job waits for one: before you approve, check the TestPyPI upload yourself, in a fresh
+     environment:
+
+     ```bash
+     python -m venv /tmp/autonmi-X.Y.Z && cd /tmp/autonmi-X.Y.Z
+     bin/pip download --no-deps --index-url https://test.pypi.org/simple/ autonmi==X.Y.Z
+     bin/pip install autonmi-X.Y.Z-py3-none-any.whl   # its dependencies from PyPI
+     bin/python -c "import autonmi; print(autonmi.__version__)"
+     ```
+
+   - `github-release`: makes the GitHub release.
+6. Check the pages: on PyPI, the version, the README with its images, and the files' provenance; on
+   GitHub, the release's four files and its notes. A tag is never moved, and PyPI never takes a version
+   twice: a broken release is yanked on PyPI and followed by the next release candidate or patch.
+
+### Setting up PyPI and TestPyPI, once
+
+A maintainer with admin rights on the repository, and accounts on [PyPI](https://pypi.org) and
+[TestPyPI](https://test.pypi.org) (two separate accounts), does this before the first release to PyPI.
+
+1. On PyPI, under "Your account", "Publishing", add a pending publisher for GitHub: the project name
+   `autonmi`, the owner `radical-collaboration`, the repository `autonmi`, the workflow `release.yml` and
+   the environment `pypi`. A pending publisher does not reserve the name: the first upload creates the
+   project, with its publisher.
+2. On TestPyPI, the same, with the environment `testpypi`.
+3. On GitHub, under the repository's "Settings", "Environments", create `testpypi` and `pypi`. On both,
+   allow deployments from tags matching `v*` only; on `pypi`, add the maintainers who approve uploads as
+   required reviewers. GitHub's Free plan gives these rules to public repositories only: a private
+   repository of a Free organization cannot set them.
+4. After the first release, add the other maintainers to the project on PyPI and TestPyPI
+   ("Collaborators").
 
 ## Naming
 
