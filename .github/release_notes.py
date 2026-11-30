@@ -1,8 +1,8 @@
 """Write a release's notes from CHANGELOG.md, and check that the tag names pyproject.toml's version.
 
-Usage: `python .github/release_notes.py <tag> <repository> <notes file>`, from the repository's root, after
-`python -m build` has written the wheel into `dist/`. The release workflow (.github/workflows/release.yml)
-runs it. It prints `--prerelease` when the version is a pre-release (`0.1.0rc1`), and nothing otherwise.
+Usage: `python .github/release_notes.py <tag> <notes file>`, from the repository's root. The release
+workflow (.github/workflows/release.yml) runs it. It prints `--prerelease` when the version is a
+pre-release (`0.1.0rc1`), and nothing otherwise.
 
 A release's section in CHANGELOG.md is `## X.Y.Z - YYYY-MM-DD`; a pre-release of X.Y.Z takes the same
 section, which may still read `## X.Y.Z - Unreleased`. It exits with a message when the version is not
@@ -18,15 +18,13 @@ from pathlib import Path
 from packaging.version import Version
 
 
-def notes(tag: str, repository: str, pyproject: str, changelog: str, wheel: str) -> tuple[str, bool]:
+def notes(tag: str, pyproject: str, changelog: str) -> tuple[str, bool]:
     """Return the release's notes and whether it is a pre-release.
 
     Args:
         tag: the release's tag, `v` and the version.
-        repository: `owner/name`, for the install lines.
         pyproject: the text of pyproject.toml.
         changelog: the text of CHANGELOG.md.
-        wheel: the wheel's file name, for the install lines.
 
     Raises:
         ValueError: the version is not a release or a pre-release in normal form, the tag does not name
@@ -45,14 +43,15 @@ def notes(tag: str, repository: str, pyproject: str, changelog: str, wheel: str)
         dated = "Unreleased or a date" if release.is_prerelease else "a date, YYYY-MM-DD"
         raise ValueError(f"CHANGELOG.md has no section, or an empty one, '## {release.base_version} - ' with {dated}")
     install = f"""\
-Install, with the GitHub CLI while the repository is private:
+Install from PyPI:
 
 ```bash
-gh release download {tag} --repo {repository} --pattern '*.whl' --pattern requirements.txt
-pip install -r requirements.txt {wheel}
+pip install autonmi=={version}
 ```
 
-Dragon and RaDEX are not in the requirements: install them where you run under Dragon. The documentation
+`requirements.txt`, below, pins the dependencies at the versions this release was tested with:
+`pip install -r requirements.txt autonmi=={version}`. Runs under Dragon also need Dragon
+(`pip install dragonhpc`) and RaDEX, which installs from its source: it is not on PyPI. The documentation
 is `autonmi-{version}-docs.zip`: unzip it and open `index.html`.
 """
     return f"{install}\n{section[1].strip()}\n", release.is_prerelease
@@ -60,12 +59,9 @@ is `autonmi-{version}-docs.zip`: unzip it and open `index.html`.
 
 def main() -> None:
     """Write the notes file named on the command line, and print `--prerelease` for a pre-release."""
-    tag, repository, out = sys.argv[1:]
-    wheel = next(Path("dist").glob("*.whl")).name
+    tag, out = sys.argv[1:]
     try:
-        text, prerelease = notes(
-            tag, repository, Path("pyproject.toml").read_text(), Path("CHANGELOG.md").read_text(), wheel
-        )
+        text, prerelease = notes(tag, Path("pyproject.toml").read_text(), Path("CHANGELOG.md").read_text())
     except ValueError as error:
         sys.exit(f"release_notes: {error}")
     Path(out).write_text(text)
