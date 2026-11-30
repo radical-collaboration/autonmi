@@ -71,7 +71,7 @@ Publishing, so no token is stored anywhere, and carry attestations of where they
    - `CHANGELOG.md`: the open section (`## Unreleased`, or `## X.Y.Z - Unreleased` once a release
      candidate has named it) becomes `## X.Y.Z - YYYY-MM-DD`, with a new, empty `## Unreleased` above it;
      for a release candidate it becomes `## X.Y.Z - Unreleased`.
-   - `requirements.txt`: releases on PyPI, matching the ranges in `pyproject.toml`. `pip install autonmi`
+   - `requirements.txt`: releases on PyPI, matching the ranges in `pyproject.toml`. `pip install autonmi-py`
      resolves those ranges on PyPI, so every dependency must be there.
 2. CI passes on it, the release rehearsal included: it builds what the release attaches, checks the wheel
    and the sdist as PyPI does (`twine check --strict`), checks the version against the branch's name and
@@ -84,7 +84,7 @@ Publishing, so no token is stored anywhere, and carry attestations of where they
 
    ```bash
    gh run download <the rehearsal's run id> --repo radical-collaboration/autonmi -n dist -n release-vX.Y.Z
-   pip install -r release-vX.Y.Z/requirements.txt 'dist/autonmi-X.Y.Z-py3-none-any.whl[test]'
+   pip install -r release-vX.Y.Z/requirements.txt 'dist/autonmi_py-X.Y.Z-py3-none-any.whl[test]'
    git clone https://github.com/radical-cybertools/workflow-mini-apps ../workflow-mini-apps
    git -C ../workflow-mini-apps checkout <the version requirements.txt installs>
    pip install --no-deps -e ../workflow-mini-apps   # the conformance kit's shape check needs the clone
@@ -116,8 +116,8 @@ Publishing, so no token is stored anywhere, and carry attestations of where they
 
      ```bash
      python -m venv /tmp/autonmi-X.Y.Z && cd /tmp/autonmi-X.Y.Z
-     bin/pip download --no-deps --index-url https://test.pypi.org/simple/ autonmi==X.Y.Z
-     bin/pip install autonmi-X.Y.Z-py3-none-any.whl   # its dependencies from PyPI
+     bin/pip download --no-deps --index-url https://test.pypi.org/simple/ autonmi-py==X.Y.Z
+     bin/pip install autonmi_py-X.Y.Z-py3-none-any.whl   # its dependencies from PyPI
      bin/python -c "import autonmi; print(autonmi.__version__)"
      ```
 
@@ -146,7 +146,7 @@ tag must be there first. Push no `v*` tag until all of it is done.
    creation, update and deletion, with the maintainers who release on its bypass list. Then only they can
    push a `v*` tag.
 4. On TestPyPI, under "Your account", "Publishing", add a pending publisher for GitHub: the project name
-   `autonmi`, the owner `radical-collaboration`, the repository `autonmi`, the workflow `release.yml` and
+   `autonmi-py`, the owner `radical-collaboration`, the repository `autonmi`, the workflow `release.yml` and
    the environment `testpypi`. A pending publisher does not reserve the name: the first upload creates the
    project, with its publisher.
 5. On PyPI, the same, with the environment `pypi`.

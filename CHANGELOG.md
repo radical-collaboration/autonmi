@@ -4,9 +4,9 @@ AUTONMI's notable changes, newest first, in the format of [Keep a Changelog](htt
 
 ## Unreleased
 
-## 0.1.1 - 2026-12-01
+## 0.1.1 - 2026-11-30
 
-AUTONMI's first release on PyPI: `pip install autonmi`. Every dependency installs from PyPI, and `requirements.txt` pins the versions it is tested with: Flowgentic 0.7.1, AsyncFlow 0.8.0, RHAPSODY 0.8.0 and wfMiniAPI 0.3.0. Runs under Dragon also need Dragon, from PyPI, and RaDEX, which still installs from its source.
+AUTONMI's first release on PyPI: `pip install autonmi-py`, then `import autonmi`. PyPI refuses the name `autonmi` as too close to an existing project's, so the distribution is `autonmi-py`, as RHAPSODY's is `rhapsody-py`. Every dependency installs from PyPI, and `requirements.txt` pins the versions it is tested with: Flowgentic 0.7.1, AsyncFlow 0.8.0, RHAPSODY 0.8.0 and wfMiniAPI 0.3.0. Runs under Dragon also need Dragon, from PyPI, and RaDEX, which still installs from its source.
 
 ### Added
 

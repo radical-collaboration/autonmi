@@ -8,7 +8,7 @@ Python 3.12 or 3.13, [uv](https://docs.astral.sh/uv/) and git.
 AUTONMI is on PyPI:
 
 ```bash
-pip install autonmi
+pip install autonmi-py
 ```
 
 To run the examples and the tests on this page, install from a clone of the repository instead. From

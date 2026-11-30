@@ -3,7 +3,7 @@ requires = ["setuptools>=77"]  # PEP 639: the license as an SPDX expression, and
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "autonmi"
+name = "autonmi-py"
 version = "0.1.1"
 description = "AUTONMI: populations of agents at HPC scale on Flowgentic, AsyncFlow, RHAPSODY, RaDEX and Dragon"
 readme = "README.md"

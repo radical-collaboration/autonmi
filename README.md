@@ -93,7 +93,7 @@ repository.
 Python 3.12 or 3.13:
 
 ```bash
-pip install autonmi
+pip install autonmi-py
 ```
 
 Runs under Dragon also need Dragon (`pip install dragonhpc`) and RaDEX, which installs from
