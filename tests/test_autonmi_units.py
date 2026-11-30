@@ -221,13 +221,13 @@ def test_a_process_has_one_store_per_spec_until_it_forgets_it():
         open_store("disk:/tmp/x")
 
 
-def test_awaited_keeps_the_store_s_calls_off_the_event_loop():
+def test_awaited_keeps_the_store_s_calls_off_the_event_loop_and_its_threads_close():
     from flowgentic.store import MemoryStore
 
-    from autonmi.store import awaited
+    from autonmi.store import _close_threads, awaited
 
     class Slow:
-        """A store whose calls wait, without async calls: they go to a thread."""
+        """A store whose calls wait, without async calls: they go to AUTONMI's own threads."""
 
         def __init__(self):
             self.d = {}
@@ -272,7 +272,12 @@ def test_awaited_keeps_the_store_s_calls_off_the_event_loop():
         return ticks
 
     assert asyncio.run(main()) >= 10
-    assert threads and threading.main_thread().name not in threads
+    assert threads and all(name.startswith("autonmi-store") for name in threads)  # not the loop's executor
+    _close_threads()  # as a campaign does when it closes: its threads end
+    for t in threading.enumerate():
+        if t.name.startswith("autonmi-store"):
+            t.join(timeout=5)
+    assert not [t for t in threading.enumerate() if t.name.startswith("autonmi-store")]
 
 
 # --- the tool service ----------------------------------------------------------------------------

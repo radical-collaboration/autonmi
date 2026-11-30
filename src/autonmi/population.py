@@ -243,9 +243,10 @@ async def run_population(
             # every agent has ended when it runs: the export holds the population's final counts
             stack.callback(configure(run_dir, run_id=run_dir.name, settings=cfg.otel, name=f"p{index:03d}"))
         if store is None:  # a population in its own process opens the store by its spec
-            from autonmi.store import open_store
+            from autonmi.store import _close_threads, open_store
 
             store = open_store(store_spec)
+            stack.callback(_close_threads)  # the store calls' threads, once every agent has ended
         engine = await _start_engine(stack, cfg, pdir, part)
         t0 = time.time()
         pop = PopulationContext(

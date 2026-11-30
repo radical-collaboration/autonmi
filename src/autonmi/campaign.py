@@ -325,8 +325,9 @@ class Campaign:
 
         Stop the services if they still run (after a `start_services` or a `run` that raised), with
         a warning if they do not stop cleanly. Stop the runtime: join its threads or its Dragon
-        processes, and under Dragon shut RaDEX down. Drop the in-memory store, and flush and shut
-        down the OpenTelemetry export that construction configured. What stopping the runtime
+        processes, and under Dragon shut RaDEX down. Shut down the threads that ran store calls
+        (`autonmi.store.awaited`), drop the in-memory store, and flush and shut down the
+        OpenTelemetry export that construction configured. What stopping the runtime
         raises, `close` raises, once the store and the export are released.
         """
         try:
@@ -337,9 +338,10 @@ class Campaign:
                     log.warning("the services did not stop cleanly", exc_info=True)
             await self.runtime.stop()
         finally:
-            if self._store_spec.startswith("memory:"):
-                from autonmi.store import forget_store
+            from autonmi.store import _close_threads, forget_store
 
+            _close_threads()
+            if self._store_spec.startswith("memory:"):
                 forget_store(self._store_spec)
             if self._otel_shutdown is not None:
                 self._otel_shutdown()
