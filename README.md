@@ -40,7 +40,8 @@ layer. Another tool that implements the interface can take its place, today or a
 
 Workflow Mini-Apps is fixed too, but a run can go without its `MiniApp` (`app=None`). Remote-side
 agents, which run as sessions of an agent runtime such as `dragon.ai.agent.batch`, are experimental
-and not in 0.1.0.
+and not in a release: they rely on an experimental version of RHAPSODY backed by a custom Dragon
+wheel.
 <!-- --8<-- [end:stack] -->
 
 ## Architecture
@@ -89,7 +90,17 @@ repository.
 
 ## Install
 
-Python 3.12 and [uv](https://docs.astral.sh/uv/). From the repository's root:
+Python 3.12 or 3.13:
+
+```bash
+pip install autonmi
+```
+
+Runs under Dragon also need Dragon (`pip install dragonhpc`) and RaDEX, which installs from
+[its source](https://github.com/radical-cybertools/radex#installation): RaDEX is not on PyPI.
+
+To run the examples and the tests, install from a clone of the repository with
+[uv](https://docs.astral.sh/uv/), at the versions AUTONMI is tested with:
 
 ```bash
 uv venv --python 3.12
