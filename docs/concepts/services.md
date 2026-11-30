@@ -35,8 +35,8 @@ stop adding up to the cap:
 | 100 | 256 | 2 | 200: the servers run at 78 % of their caps |
 | 300 | 256 | 1 | 300: past the cap |
 
-Every population sends to every server. Exact shares, and each population routing to a subset of the
-servers, are planned for Flowgentic 0.7.
+Every population sends to every server. Flowgentic 0.7.0 has exact shares and each process routing to
+a subset of the servers (`Fleet(process=...)`, `layout="pack"`); AUTONMI does not use them yet.
 
 ## Tool services and MCP servers
 

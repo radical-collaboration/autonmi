@@ -9,7 +9,7 @@ The Python modules and the mini-app print their options with `--help`; `autonmi.
 python examples/miniapp.py [options]
 ```
 
-It runs an application as a workflow mini-app. Exit status 0 when every check passes and the
+It runs an application as a mini-app. Exit status 0 when every check passes and the
 telemetry is complete.
 
 | Option | Default | What it sets |
@@ -54,7 +54,7 @@ Exit status 0 when every check holds. See [Write an application](../guides/write
 | `--workers` | 4 | simulation workers per population |
 | `--timeout` | 600 s | per run |
 | `--population` | `{}` | more `PopulationConfig` fields, as JSON |
-| `--script` | | the application's mini-app script, for workflow-mini-apps' shape check |
+| `--script` | | the application's mini-app script, for Workflow Mini-Apps' shape check |
 | `--run-dir` | a new temporary directory | where the runs and `conformance.json` go |
 
 ## A run's report and summary
@@ -65,7 +65,7 @@ python -m wfMiniAPI.verify RUN_DIR/launcher
 ```
 
 `autonmi.assemble` writes `summary.json`, prints its headline and each check, and exits 0 when every
-check passes. `wfMiniAPI.verify` is workflow-mini-apps' own verifier of the run's report. See
+check passes. `wfMiniAPI.verify` is Workflow Mini-Apps' own verifier of the run's report. See
 [Telemetry and checks](../concepts/telemetry.md).
 
 ## Jobs

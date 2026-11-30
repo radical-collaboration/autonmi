@@ -15,7 +15,22 @@ them, the model servers' counters.
 | [RHAPSODY](https://github.com/radical-cybertools/rhapsody) | The engines' backends: a thread or process pool locally, a native Dragon backend on HPC |
 | RaDEX | The agents' state and the simulations' results, in Dragon's distributed dictionary |
 | [Dragon](https://github.com/DragonHPC/dragon) | The runtime on one node or several: processes, queues, placement on nodes and GPUs |
-| [workflow-mini-apps](https://github.com/radical-cybertools/workflow-mini-apps) | `MiniApp`: assembles and verifies a run of many engines |
+| [Workflow Mini-Apps](https://github.com/radical-cybertools/workflow-mini-apps) | `MiniApp`: assembles and verifies a run of many engines |
+
+## Where AUTONMI sits
+
+![Where AUTONMI sits: the systems it runs on, and the seams where another tool fits](images/stack.svg)
+
+--8<-- "README.md:stack"
+
+## Architecture
+
+![AUTONMI's architecture: its components by module, and the interfaces at its edge](images/architecture.svg)
+
+--8<-- "README.md:architecture"
+
+How a campaign runs, step by step and process by process, is the third diagram, in
+[The mini-app](concepts/miniapp.md#how-a-campaign-runs).
 
 ## Status
 
@@ -24,10 +39,10 @@ Experimental: the API will change.
 - **Tested:** locally on Linux (CI) and macOS; under Dragon 0.15 on one node; across three nodes with
   simulations on CPUs (3,000 agents in 6 populations); with simulations on GPUs on one node, and on two
   nodes with one GPU each. The multi-node and GPU runs date from 24 Nov 2026.
-- **Needs unreleased code:** Flowgentic 0.6.0 (tagged, not on PyPI), and AsyncFlow, RHAPSODY and
-  workflow-mini-apps at commits of their `main` branches. [Getting started](getting-started.md) lists
-  them. Across nodes, populations with CPU workers also need RHAPSODY's `hosts=` on its native Dragon
-  backend, which is not merged yet.
+- **Needs unreleased code:** Flowgentic 0.7.0 (tagged, not on PyPI), and AsyncFlow and Workflow
+  Mini-Apps at commits of their release branches. [Getting started](getting-started.md) lists them.
+  Across nodes, populations with CPU workers need RHAPSODY 0.8.0, whose native Dragon backend has
+  `hosts=`.
 
 ## What it is not
 

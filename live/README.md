@@ -117,8 +117,8 @@ for this stack only: it lets a process send metrics to the collector, and nothin
 | Admission wait, time at the server | Flowgentic's fleet metrics |
 | Tool calls and their time, event-loop lag | Flowgentic's tool and host metrics |
 
-The dashboard reads only metrics that both Flowgentic 0.5.1, which the demo pins, and Flowgentic 0.6.0
-send. So it also shows the processes of a Flowgentic 0.6.0 application that call
+The dashboard reads only metrics that Flowgentic 0.5.1, which the demo pins, and Flowgentic 0.6.0 and
+0.7.0 send. So it also shows the processes of a Flowgentic 0.7.0 application that call
 `flowgentic.otlp.configure()` with the same names: `run` the run, `service` `agents`, `instance` the
 process (`agents-<i>`; `local` in a local run, whose agent hosts are threads of one process).
 autonmi-demo's `tests/test_live_dashboard.py` ties every query to the instruments' names, and to

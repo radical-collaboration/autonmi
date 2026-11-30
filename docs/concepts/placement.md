@@ -24,10 +24,10 @@ stands in for AsyncFlow placement keys, which do not exist yet.
 
 ### Rules
 
-- Populations with CPU workers on several nodes need RHAPSODY's native backend with `hosts=`, which is
-  not merged into RHAPSODY yet; the commit `requirements.txt` pins lacks it. Without it each
-  population's backend would start its CPU workers on every node, and the campaign refuses to start.
-  GPU-only populations (`workers=0`) start no CPU workers and run without it.
+- Populations with CPU workers on several nodes need RHAPSODY's native backend with `hosts=`
+  (rhapsody#169), which RHAPSODY 0.8.0 brings. With an older RHAPSODY each population's backend
+  would start its CPU workers on every node, so the campaign refuses to start. GPU-only populations
+  (`workers=0`) start no CPU workers and run without it.
 - The run directory, and the directory the mini-app starts in, must be on a filesystem every node
   shares: each population writes its records from its own node, and starts in the mini-app's
   directory.
@@ -57,7 +57,7 @@ populations, each gets every P-th GPU; with fewer, each gets one GPU that others
   that names the host and the GPU), so RHAPSODY's native backend runs them on pool workers started for
   that GPU, which see only it. A population of scripted agents may have several GPUs: each new run
   goes to the GPU with the fewest of its runs in flight. A population of tool-calling agents takes
-  one, until Flowgentic can place each call.
+  one: AUTONMI does not use Flowgentic 0.7.0's placement of each call (`ToolRuntime(place=...)`) yet.
 - **Simulations on CPUs see no GPU** when they run in processes of their own (under Dragon, or on a
   process pool): each task empties the GPU variables in its worker first, since Dragon gives its CPU
   workers every GPU of the job. On a thread pool they run in the agents' process, which AUTONMI leaves
