@@ -3,7 +3,8 @@ name: release
 # A `v*` tag releases. `build` builds the wheel and the sdist once, and the documentation, zipped to open
 # without a server. The same wheel and sdist go to TestPyPI, are checked and installed from there in a
 # fresh environment, then go to PyPI, by Trusted Publishing, with attestations. Last, the tag's GitHub
-# release gets them, the documentation and requirements.txt, with the changelog's section as its notes. A
+# release gets them, the documentation and requirements.txt, with the changelog's section as its notes, and
+# pages.yml deploys the documentation site from the tag. A
 # pre-release version (0.1.0rc1) makes a pre-release. A pull request from a `release/vX.Y.Z` branch
 # rehearses the build and keeps the files as artifacts; nothing is published. After a failure, use
 # "Re-run failed jobs" only: a new `build` makes files with other bytes, which PyPI refuses for a version
@@ -191,3 +192,16 @@ jobs:
         run: |
           gh release create "$TAG" dist/* autonmi-*-docs.zip requirements.txt --repo "$GITHUB_REPOSITORY" \
             --verify-tag --title "AUTONMI ${TAG#v}" --notes-file notes.md $PRERELEASE
+
+  docs-site:
+    # The documentation site, from the tag, if this release is now the latest (not a pre-release's).
+    # A release made with the workflow's token starts no other workflow, so this one calls pages.yml.
+    needs: [build, github-release]
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    uses: ./.github/workflows/pages.yml
+    with:
+      tag: ${{ needs.build.outputs.tag }}

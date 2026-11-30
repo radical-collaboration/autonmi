@@ -1,0 +1,96 @@
+name: pages
+
+# The documentation site, https://radical-collaboration.github.io/autonmi/. It describes the latest
+# release, not main: release.yml calls this workflow once a release's GitHub release exists (a release
+# made with the workflow's token starts no other workflow), and it can be run by hand for a release tag,
+# for example after a change to the site's setup. A tag that is not the latest release, as a
+# pre-release's, leaves the site as it is. Pull requests and main build the documentation strictly in
+# docs.yml; nothing there is deployed. The one-off setup is in CONTRIBUTING.md, "Releases".
+
+on:
+  workflow_call:
+    inputs:
+      tag:
+        description: "The release's tag, for example v0.1.1"
+        required: true
+        type: string
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "The release's tag to deploy, for example v0.1.1"
+        required: true
+        type: string
+
+permissions: {}  # each job asks for its own
+
+# One deploy at a time, in the order they started.
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  select:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      tag: ${{ steps.pick.outputs.tag }}
+    steps:
+      - id: pick
+        name: The tag is a release, and the latest one
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json tagName > /dev/null
+          latest=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)
+          if [ "$TAG" != "$latest" ]; then
+            echo "::notice::$TAG is not the latest release ($latest): the site stays as it is."
+            exit 0
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: select
+    if: needs.select.outputs.tag != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      # refs/tags/: actions/checkout prefers a branch of the same name
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          ref: refs/tags/${{ needs.select.outputs.tag }}
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install
+        # The API reference reads src/ as source: neither the package nor its dependencies are needed
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r docs/requirements.txt
+      - name: Build
+        env:
+          DISABLE_MKDOCS_2_WARNING: "true"
+          NO_MKDOCS_2_WARNING: "1"
+        run: mkdocs build --strict
+      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9  # v5.0.0
+        with:
+          path: site/
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346  # v5.0.1

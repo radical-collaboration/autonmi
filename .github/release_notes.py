@@ -52,7 +52,8 @@ pip install autonmi-py=={version}
 `requirements.txt`, below, pins the dependencies at the versions this release was tested with:
 `pip install -r requirements.txt autonmi-py=={version}`. Runs under Dragon also need Dragon
 (`pip install dragonhpc`) and RaDEX, which installs from its source: it is not on PyPI. The documentation
-is `autonmi-{version}-docs.zip`: unzip it and open `index.html`.
+is at https://radical-collaboration.github.io/autonmi/, and in `autonmi-{version}-docs.zip`: unzip it
+and open `index.html`.
 """
     return f"{install}\n{section[1].strip()}\n", release.is_prerelease
 

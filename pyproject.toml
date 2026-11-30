@@ -49,6 +49,7 @@ dependencies = [
 ]
 
 [project.urls]
+Documentation = "https://radical-collaboration.github.io/autonmi/"
 Repository = "https://github.com/radical-collaboration/autonmi"
 Changelog = "https://github.com/radical-collaboration/autonmi/blob/main/CHANGELOG.md"
 Issues = "https://github.com/radical-collaboration/autonmi/issues"
