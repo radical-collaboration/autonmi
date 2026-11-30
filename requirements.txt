@@ -3,10 +3,9 @@
 # Dragon and RaDEX are not here: install them where you run under Dragon.
 mcp==2.3.0
 mcp-types==2.3.0
-# RHAPSODY 0.8.0 is not released yet: the head of its release/v0.8.0 (0335400), which declares 0.8.0.
-# AUTONMI needs its native Dragon backend, with hosts= to keep a population's workers on its node, and
+# RHAPSODY 0.8.0: its native Dragon backend, with hosts= to keep a population's workers on its node, and
 # the telemetry of each engine.
-rhapsody-py[telemetry] @ git+https://github.com/radical-cybertools/rhapsody@03354007d82c70f583112b9f895d2e1e348a3cd7
+rhapsody-py[telemetry]==0.8.0
 # Flowgentic 0.7.0, its release's wheel (not on PyPI): its loop, task tools on AsyncFlow, the runner API
 # (current_agent, activity, wait, per-call model arguments) and the telemetry reader (read_export)
 flowgentic[mcp] @ https://github.com/stride-research/flowgentic/releases/download/v0.7.0/flowgentic-0.7.0-py3-none-any.whl#sha256=4dfb57939b3e7cd3b8a700a90c2aa645a584034880b9c62f755810ed351a5aea

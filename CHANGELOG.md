@@ -2,9 +2,11 @@
 
 AUTONMI's notable changes, newest first, in the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## 0.1.0 - Unreleased
+## Unreleased
 
-RHAPSODY 0.8.0, AsyncFlow 0.8.0 and wfMiniAPI 0.3.0 are not released yet, so `requirements.txt` installs commits that declare those versions: RHAPSODY `0335400` and AsyncFlow `dc72a8b`, the heads of their `release/v0.8.0` branches, and workflow-mini-apps `e7ab056`, the head of its `release/v0.3.0`. Flowgentic 0.7.0 installs from its release's wheel.
+## 0.1.0 - 2026-11-30
+
+AsyncFlow 0.8.0 and wfMiniAPI 0.3.0 are not released yet, so `requirements.txt` installs commits that declare those versions: AsyncFlow `dc72a8b`, the head of its `release/v0.8.0` branch, and workflow-mini-apps `e7ab056`, the head of its `release/v0.3.0`. RHAPSODY 0.8.0 installs from PyPI, and Flowgentic 0.7.0 from its release's wheel.
 
 ### Added
 
@@ -28,8 +30,8 @@ RHAPSODY 0.8.0, AsyncFlow 0.8.0 and wfMiniAPI 0.3.0 are not released yet, so `re
 
 ### Changed
 
-- The dependencies are ranges within the minor releases AUTONMI is tested with: RHAPSODY 0.8, AsyncFlow 0.8, Flowgentic 0.7 and wfMiniAPI 0.3. Flowgentic 0.7.0 installs from its release's wheel, without its `rhapsody` extra, which caps RHAPSODY below 0.8.
-- Populations with CPU workers run on several nodes: RHAPSODY's native backend now has `hosts=` (rhapsody#169), which keeps each population's workers on its node. With an older RHAPSODY the campaign refuses to start them.
+- The dependencies are ranges within the minor versions AUTONMI is tested with: RHAPSODY 0.8, AsyncFlow 0.8, Flowgentic 0.7 and wfMiniAPI 0.3. Flowgentic 0.7.0 installs from its release's wheel, without its `rhapsody` extra, which caps RHAPSODY below 0.8.
+- Populations with CPU workers run on several nodes: RHAPSODY 0.8.0's native backend has `hosts=` (rhapsody#169), which keeps each population's workers on its node. With an older RHAPSODY the campaign refuses to start them.
 - Flowgentic 0.7 replaces 0.6 (`flowgentic[mcp]>=0.7,<0.8`), so a2a-hpc installs in AUTONMI's environment. AUTONMI uses none of what 0.7.0 adds yet.
 - One environment. The framework's dependencies are the base ones; `requirements.txt` replaces `requirements-ci.txt`, `requirements-framework.txt` and `requirements-live.txt`, and installs wfMiniAPI from its commit, without a clone. The `framework` and `demo` extras are gone; `pytest-cov` is in the `test` extra.
 - `import autonmi` imports the names it exports at once.
