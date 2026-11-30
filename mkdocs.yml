@@ -1,5 +1,6 @@
 site_name: AUTONMI
 site_description: "AUTONMI runs populations of agents as nodes of an AsyncFlow application's graph, at HPC scale, on Flowgentic, RHAPSODY, RaDEX and Dragon."
+site_url: https://radical-collaboration.github.io/autonmi/
 repo_url: https://github.com/radical-collaboration/autonmi
 repo_name: radical-collaboration/autonmi
 

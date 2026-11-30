@@ -153,7 +153,9 @@ A run directory holds one run: remove `runs/toy` before you run it again.
 
 ## Documentation
 
-The documentation is in `docs/`, built with MkDocs:
+The documentation of the latest release is at
+[radical-collaboration.github.io/autonmi](https://radical-collaboration.github.io/autonmi/). Its source is in
+`docs/`, built with MkDocs:
 
 ```bash
 uv venv --python 3.12 .venv/docs

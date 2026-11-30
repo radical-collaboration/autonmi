@@ -122,13 +122,17 @@ Publishing, so no token is stored anywhere, and carry attestations of where they
      ```
 
    - `github-release`: makes the GitHub release.
+   - `docs-site`: builds the documentation from the tag and deploys it to
+     [radical-collaboration.github.io/autonmi](https://radical-collaboration.github.io/autonmi/), by
+     `.github/workflows/pages.yml`, if the release is the latest one: a pre-release leaves the site as it
+     is. To deploy it again for a release tag, run `pages` by hand ("Actions", "pages", "Run workflow").
 
    When a job fails, fix the cause outside the workflow (a publisher, an environment, TestPyPI's index)
    and use "Re-run failed jobs", never "Re-run all jobs". A new `release build` makes files with other
    bytes, which TestPyPI and PyPI refuse for a version they hold, and the version would be left on
    TestPyPI, or on PyPI, without its GitHub release.
 6. Check the pages: on PyPI, the version, the README with its images, and the files' provenance; on
-   GitHub, the release's four files and its notes. A tag is never moved, and PyPI never takes a version
+   GitHub, the release's four files and its notes; the documentation site at the new version. A tag is never moved, and PyPI never takes a version
    twice: a broken release is yanked on PyPI and followed by the next release candidate or patch.
 
 ### Setting up PyPI and TestPyPI, once
@@ -152,6 +156,9 @@ tag must be there first. Push no `v*` tag until all of it is done.
 5. On PyPI, the same, with the environment `pypi`.
 6. After the first release, add the other maintainers to the project on PyPI and TestPyPI
    ("Collaborators").
+7. For the documentation site: under "Settings", "Pages", set the source to "GitHub Actions". That creates
+   the `github-pages` environment: allow deployments from `main` (to run `pages` by hand) and from tags
+   matching `v*` (the release workflow).
 
 ## Naming
 
