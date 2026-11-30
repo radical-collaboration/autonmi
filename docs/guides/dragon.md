@@ -3,7 +3,8 @@
 Under Dragon each population is a Dragon process of its own, with RHAPSODY's native backend for its
 simulations, the store is RaDEX, and the tool services are Dragon processes. The script asks for it
 with `CampaignConfig(runtime="dragon")`; the example mini-app with `--runtime dragon`. The mini-app's
-own engine must then run on RHAPSODY's native Dragon backend, which starts the populations.
+own engine must then run on RHAPSODY's native Dragon backend, which starts the populations. Dragon and
+RaDEX must be installed where the run starts: see [Getting started](../getting-started.md#install).
 
 !!! note "Not run for this page"
     The commands on this page need Dragon on a cluster's nodes, and were not run for this page. The
