@@ -9,7 +9,7 @@ description = "AUTONMI: populations of agents at HPC scale on Flowgentic, AsyncF
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
-authors = [{ name = "RADICAL Research Team", email = "info@radical.org" }]
+authors = [{ name = "RADICAL-Cybertools Team", email = "matteo.turilli@gmail.com" }]
 keywords = [
     "hpc",
     "ai-agents",
