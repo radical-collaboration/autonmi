@@ -137,7 +137,8 @@ jobs:
               && jq -e '.urls | length == 2' testpypi.json > /dev/null; then break; fi
             sleep 30
           done
-          jq -e '.urls | length == 2' testpypi.json
+          jq -e '.urls | length == 2' testpypi.json > /dev/null \
+            || { echo "::error::TestPyPI does not list both files of $VERSION"; exit 1; }
           jq -r '.urls[] | "\(.digests.sha256)  \(.filename)"' testpypi.json > testpypi.sha256
           (cd dist && sha256sum --check --strict ../testpypi.sha256)
           url=$(jq -r '.urls[] | select(.packagetype == "bdist_wheel") | .url' testpypi.json)

@@ -83,8 +83,8 @@ Publishing, so no token is stored anywhere, and carry attestations of where they
    a fresh environment with Dragon and RaDEX:
 
    ```bash
-   gh run download <the rehearsal's run id> -n dist -n release-vX.Y.Z   # into dist/ and release-vX.Y.Z/
-   pip install -r requirements.txt 'dist/autonmi-X.Y.Z-py3-none-any.whl[test]'
+   gh run download <the rehearsal's run id> --repo radical-collaboration/autonmi -n dist -n release-vX.Y.Z
+   pip install -r release-vX.Y.Z/requirements.txt 'dist/autonmi-X.Y.Z-py3-none-any.whl[test]'
    git clone https://github.com/radical-cybertools/workflow-mini-apps ../workflow-mini-apps
    git -C ../workflow-mini-apps checkout <the version requirements.txt installs>
    pip install --no-deps -e ../workflow-mini-apps   # the conformance kit's shape check needs the clone
