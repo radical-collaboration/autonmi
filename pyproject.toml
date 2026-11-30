@@ -4,14 +4,14 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "autonmi"
-version = "0.1.0rc1"
+version = "0.1.0"
 description = "AUTONMI: populations of agents at HPC scale on Flowgentic, AsyncFlow, RHAPSODY, RaDEX and Dragon"
 readme = "README.md"
 requires-python = ">=3.12"
 # The RADICAL packages' ranges end before a minor release AUTONMI is not tested with: a 0.x minor may break.
 # Flowgentic and wfMiniAPI are not on PyPI: requirements.txt installs them by URL. Flowgentic's
-# `rhapsody` extra is left out: it caps RHAPSODY below 0.8. RHAPSODY 0.8.0, AsyncFlow 0.8.0 and
-# wfMiniAPI 0.3.0 are not released yet, so requirements.txt installs commits that declare those versions.
+# `rhapsody` extra is left out: it caps RHAPSODY below 0.8. AsyncFlow 0.8.0 and wfMiniAPI 0.3.0 are not
+# released yet, so requirements.txt installs commits that declare those versions.
 dependencies = [
     "numpy>=2.0",
     "flowgentic[mcp]>=0.7,<0.8",

@@ -12,13 +12,13 @@ uv venv --python 3.12
 uv pip install -r requirements.txt -e '.[test]'
 ```
 
-`requirements.txt` pins what is not released yet, or not on PyPI:
+`requirements.txt` pins these versions, and commits of what is not released yet:
 
 | Package | Pinned at | Why |
 |---|---|---|
 | Flowgentic | tag `v0.7.0`'s wheel (not on PyPI) | the agent loop, task tools on AsyncFlow, the runner API, the telemetry reader |
 | AsyncFlow | `dc72a8b`, the head of `release/v0.8.0`, which declares 0.8.0 (not released yet) | the joinable shutdown |
-| RHAPSODY | `0335400`, the head of `release/v0.8.0`, which declares 0.8.0 (not released yet) | the native Dragon backend with `hosts=`, and the telemetry of each engine |
+| RHAPSODY | 0.8.0 | the native Dragon backend with `hosts=`, and the telemetry of each engine |
 | Workflow Mini-Apps | `e7ab056`, the head of `release/v0.3.0`, which declares 0.3.0 (not released yet) | `MiniApp` for runs of many engines |
 | `opentelemetry-sdk`, `cloudpickle` | released | the OpenTelemetry export; simulations on spawned processes |
 
