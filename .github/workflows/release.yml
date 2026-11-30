@@ -1,44 +1,75 @@
 name: release
 
-# A `v*` tag releases: the wheel and the sdist, the documentation built strictly and zipped to open without
-# a server, and requirements.txt, attached to the tag's GitHub release, with the changelog's section as
-# its notes. A pre-release version (0.1.0rc1) makes a pre-release. The repository is private, so nothing
-# goes to PyPI or Pages. A pull request from a `release/vX.Y.Z` branch rehearses all of it but the
-# release, and keeps the files as an artifact. The checklist is in CONTRIBUTING.md, "Releases".
+# A `v*` tag releases. `build` builds the wheel and the sdist once, and the documentation, zipped to open
+# without a server. The same wheel and sdist go to TestPyPI, are checked and installed from there in a
+# fresh environment, then go to PyPI, by Trusted Publishing, with attestations. Last, the tag's GitHub
+# release gets them, the documentation and requirements.txt, with the changelog's section as its notes. A
+# pre-release version (0.1.0rc1) makes a pre-release. A pull request from a `release/vX.Y.Z` branch
+# rehearses the build and keeps the files as artifacts; nothing is published. After a failure, use
+# "Re-run failed jobs" only: a new `build` makes files with other bytes, which PyPI refuses for a version
+# it holds. The checklist, and the one-off setup of PyPI, TestPyPI and the `testpypi` and `pypi`
+# environments, are in CONTRIBUTING.md, "Releases".
 
 on:
   push:
     tags: ["v*"]
   pull_request:
 
-permissions:
-  contents: write  # gh release create
+permissions: {}  # each job asks for its own
 
 jobs:
-  release:
+  build:
+    name: release build
     if: github.event_name == 'push' || startsWith(github.head_ref, 'release/')
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    permissions:
+      contents: read
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+      version: ${{ steps.tag.outputs.version }}
+      prerelease: ${{ steps.notes.outputs.prerelease }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          fetch-depth: 0  # main's history, to check that the tag is on it
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
           python-version: "3.12"
       - name: Install
         run: |
           python -m pip install --upgrade pip
-          pip install build -r docs/requirements.txt
-      - name: The tag, or in a rehearsal the branch's name after `release/`
+          pip install build twine -r docs/requirements.txt
+      - name: The tag, on main, or in a rehearsal the branch's name after `release/`
+        id: tag
         run: |
-          if [ "$GITHUB_EVENT_NAME" = push ]; then tag="$GITHUB_REF_NAME"; else tag="${GITHUB_HEAD_REF#release/}"; fi
+          if [ "$GITHUB_EVENT_NAME" = push ]; then
+            tag="$GITHUB_REF_NAME"
+            git merge-base --is-ancestor "$GITHUB_SHA" origin/main || { echo "::error::$tag is not on main"; exit 1; }
+          else
+            tag="${GITHUB_HEAD_REF#release/}"
+          fi
           echo "TAG=$tag" >> "$GITHUB_ENV"
-      - name: Build the wheel and the sdist
-        run: python -m build
-      - name: Notes, from CHANGELOG.md; the tag must name pyproject.toml's version
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "version=${tag#v}" >> "$GITHUB_OUTPUT"
+      - name: Build the wheel and the sdist, and check them as PyPI does
         run: |
-          prerelease=$(python .github/release_notes.py "$TAG" "$GITHUB_REPOSITORY" notes.md)
-          echo "PRERELEASE=$prerelease" >> "$GITHUB_ENV"
+          python -m build
+          twine check --strict dist/*
+      - name: Notes, from CHANGELOG.md; the tag must name pyproject.toml's version
+        id: notes
+        run: |
+          prerelease=$(python .github/release_notes.py "$TAG" notes.md)
+          echo "prerelease=$prerelease" >> "$GITHUB_OUTPUT"
           cat notes.md >> "$GITHUB_STEP_SUMMARY"
+      - name: The wheel installs in a fresh environment, with its dependencies from PyPI
+        # In the rehearsal too: a version cannot be uploaded to TestPyPI or PyPI twice
+        run: |
+          python -m venv "$RUNNER_TEMP/fresh"
+          "$RUNNER_TEMP/fresh/bin/pip" install dist/*.whl
+          "$RUNNER_TEMP/fresh/bin/pip" check
+          cd "$RUNNER_TEMP" && fresh/bin/python -c "import autonmi; print('autonmi', autonmi.__version__)"
       - name: Build the documentation and zip it
         env:
           AUTONMI_DOCS_OFFLINE: "true"
@@ -47,19 +78,115 @@ jobs:
         run: |
           site="autonmi-${TAG#v}-docs"
           mkdocs build --strict --site-dir "$site"
-          zip -qr "dist/$site.zip" "$site"
-      - uses: actions/upload-artifact@v4
+          zip -qr "$site.zip" "$site"
+      # Two artifacts: `dist` holds only what goes to PyPI, the wheel and the sdist
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: dist
+          path: dist/
+          retention-days: 14
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: release-${{ env.TAG }}
           path: |
-            dist/
+            autonmi-*-docs.zip
             requirements.txt
             notes.md
           retention-days: 14
-      - name: Release
-        if: github.event_name == 'push'
-        env:
-          GH_TOKEN: ${{ github.token }}
+
+  testpypi:
+    needs: build
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: testpypi
+      url: https://test.pypi.org/project/autonmi/${{ needs.build.outputs.version }}/
+    permissions:
+      id-token: write  # Trusted Publishing, and the attestations, which the action makes by default
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: dist
+          path: dist/
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086  # v1.14.3
+        with:
+          repository-url: https://test.pypi.org/legacy/
+
+  testpypi-install:
+    # TestPyPI holds the files `build` made, and its wheel installs in a fresh environment. The wheel's
+    # dependencies come from PyPI: a package on TestPyPI can be anyone's.
+    needs: [build, testpypi]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions: {}
+    env:
+      VERSION: ${{ needs.build.outputs.version }}
+    steps:
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: dist
+          path: dist/
+      - name: TestPyPI's two files have the build's SHA-256, and its wheel downloads
         run: |
-          gh release create "$TAG" dist/* requirements.txt --verify-tag --title "AUTONMI ${TAG#v}" \
-            --notes-file notes.md $PRERELEASE
+          for attempt in 1 2 3 4 5 6 7 8 9 10; do  # TestPyPI can take minutes to list both files
+            if curl -sf "https://test.pypi.org/pypi/autonmi/$VERSION/json" -o testpypi.json \
+              && jq -e '.urls | length == 2' testpypi.json > /dev/null; then break; fi
+            sleep 30
+          done
+          jq -e '.urls | length == 2' testpypi.json
+          jq -r '.urls[] | "\(.digests.sha256)  \(.filename)"' testpypi.json > testpypi.sha256
+          (cd dist && sha256sum --check --strict ../testpypi.sha256)
+          url=$(jq -r '.urls[] | select(.packagetype == "bdist_wheel") | .url' testpypi.json)
+          mkdir testpypi && curl -sfL --retry 3 -o "testpypi/${url##*/}" "$url"
+          cmp testpypi/*.whl dist/*.whl
+      - name: Install it in a fresh environment, and import it
+        run: |
+          python -m venv "$RUNNER_TEMP/fresh"
+          "$RUNNER_TEMP/fresh/bin/pip" install testpypi/*.whl
+          "$RUNNER_TEMP/fresh/bin/pip" check
+          cd "$RUNNER_TEMP" && fresh/bin/python -c "import autonmi, sys; assert autonmi.__version__ == sys.argv[1]" "$VERSION"
+
+  pypi:
+    needs: [build, testpypi-install]
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: pypi
+      url: https://pypi.org/project/autonmi/${{ needs.build.outputs.version }}/
+    permissions:
+      id-token: write  # Trusted Publishing, and the attestations, which the action makes by default
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: dist
+          path: dist/
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086  # v1.14.3
+
+  github-release:
+    needs: [build, pypi]
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write  # gh release create
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ needs.build.outputs.tag }}
+      PRERELEASE: ${{ needs.build.outputs.prerelease }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: dist
+          path: dist/
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: release-${{ needs.build.outputs.tag }}
+      - name: Release
+        run: |
+          gh release create "$TAG" dist/* autonmi-*-docs.zip requirements.txt --repo "$GITHUB_REPOSITORY" \
+            --verify-tag --title "AUTONMI ${TAG#v}" --notes-file notes.md $PRERELEASE

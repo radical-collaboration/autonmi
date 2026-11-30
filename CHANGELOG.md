@@ -4,6 +4,24 @@ AUTONMI's notable changes, newest first, in the format of [Keep a Changelog](htt
 
 ## Unreleased
 
+### Added
+
+- Releases go to PyPI. A `v*` tag uploads the wheel and the sdist to TestPyPI, installs the wheel from there in a fresh environment, then uploads the same files to PyPI, by Trusted Publishing with attestations, before it makes the GitHub release. CONTRIBUTING.md has the steps, and what a maintainer sets up once on PyPI, TestPyPI and GitHub.
+- The release rehearsal checks the wheel and the sdist with `twine check --strict`, and installs the wheel in a fresh environment with its dependencies from PyPI.
+- `py.typed`: type checkers read `autonmi`'s annotations (PEP 561).
+- PyPI's metadata: the license as an SPDX expression with its file (PEP 639), the authors, classifiers, keywords and the project's URLs.
+- Python 3.13: CI runs the tests on 3.12 and 3.13.
+- The workflows' actions are pinned to commits, and Dependabot proposes their new versions.
+
+### Changed
+
+- The install is `pip install autonmi`; a clone with `requirements.txt` runs the examples and the tests. Runs under Dragon need Dragon (`pip install dragonhpc`) and RaDEX, which installs from its source: RaDEX is not on PyPI.
+- Remote-side agents (`dragon.ai.agent.batch`) are experimental and in no release: they rely on an experimental version of RHAPSODY backed by a custom Dragon wheel.
+- The README's links and images are absolute, so that they work on PyPI's page.
+- A release's notes install from PyPI.
+- Building AUTONMI needs setuptools 77 or later.
+- The sdist leaves out the tests, which need the rest of the repository: run them from a clone.
+
 ## 0.1.0 - 2026-11-30
 
 AsyncFlow 0.8.0 and wfMiniAPI 0.3.0 are not released yet, so `requirements.txt` installs commits that declare those versions: AsyncFlow `dc72a8b`, the head of its `release/v0.8.0` branch, and workflow-mini-apps `e7ab056`, the head of its `release/v0.3.0`. RHAPSODY 0.8.0 installs from PyPI, and Flowgentic 0.7.0 from its release's wheel.

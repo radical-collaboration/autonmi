@@ -1,11 +1,18 @@
 # Getting started
 
 This page installs AUTONMI and runs a campaign on a laptop, with a stub model and no Dragon. You need
-Python 3.12, [uv](https://docs.astral.sh/uv/) and git.
+Python 3.12 or 3.13, [uv](https://docs.astral.sh/uv/) and git.
 
 ## Install
 
-From the repository's root:
+AUTONMI is on PyPI:
+
+```bash
+pip install autonmi
+```
+
+To run the examples and the tests on this page, install from a clone of the repository instead. From
+its root:
 
 ```bash
 uv venv --python 3.12
@@ -31,8 +38,10 @@ git -C ../workflow-mini-apps checkout e7ab056f46a94646d14813e95a96f8a01a280a62
 uv pip install --no-deps -e ../workflow-mini-apps
 ```
 
-Dragon and RaDEX are not in the requirements: install them where you run under Dragon. AUTONMI was
-tested with Dragon 0.15.
+Runs under Dragon need Dragon and RaDEX, which are in neither AUTONMI's dependencies nor the
+requirements: install them where you run under Dragon. Dragon is on PyPI (`pip install dragonhpc`);
+AUTONMI was tested with Dragon 0.15. RaDEX is not on PyPI: install it from its source, as
+[its README](https://github.com/radical-cybertools/radex#installation) says.
 
 ## A first run
 
