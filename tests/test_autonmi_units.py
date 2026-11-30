@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import socket
 import subprocess
 import sys
@@ -278,6 +279,43 @@ def test_awaited_keeps_the_store_s_calls_off_the_event_loop_and_its_threads_clos
         if t.name.startswith("autonmi-store"):
             t.join(timeout=5)
     assert not [t for t in threading.enumerate() if t.name.startswith("autonmi-store")]
+
+
+@pytest.mark.skipif(not hasattr(os, "fork"), reason="no os.fork on this platform")
+@pytest.mark.filterwarnings("ignore:This process .* is multi-threaded:DeprecationWarning")
+@pytest.mark.timeout(60)
+def test_awaited_in_a_forked_child_makes_its_own_threads():
+    """A child forked after the parent used the store threads, as by a `ProcessPoolExecutor` that
+    forks, gets their pool without its threads: a call given to it would never run. The child's call
+    completes; it gets 5 s, and the child 30 s, before it counts as hung."""
+    from autonmi.store import _close_threads, awaited
+
+    class Sync:
+        """Neither a `MemoryStore` nor with async calls: `awaited` runs its calls on the threads."""
+
+        def get(self, key, default=None):
+            return 7
+
+    store = Sync()
+    assert asyncio.run(awaited(store, "get", "k")) == 7  # the parent's pool, with its threads
+    pid = os.fork()
+    if pid == 0:  # the child: exit at once, past pytest
+        try:
+            ok = asyncio.run(asyncio.wait_for(awaited(store, "get", "k"), 5)) == 7
+            os._exit(0 if ok else 1)
+        except BaseException:  # noqa: BLE001 - the child reports by its exit status, whatever happened
+            os._exit(2)
+    try:
+        deadline = time.monotonic() + 30
+        while (ended := os.waitpid(pid, os.WNOHANG))[0] == 0 and time.monotonic() < deadline:
+            time.sleep(0.02)
+        if ended[0] == 0:
+            os.kill(pid, 9)
+            os.waitpid(pid, 0)
+            pytest.fail("the forked child hung")
+        assert os.waitstatus_to_exitcode(ended[1]) == 0, "the child's call did not complete within 5 s"
+    finally:
+        _close_threads()
 
 
 # --- the tool service ----------------------------------------------------------------------------

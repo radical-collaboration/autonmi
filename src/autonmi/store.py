@@ -20,6 +20,7 @@ from __future__ import annotations
 import asyncio
 import contextvars
 import functools
+import os
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
@@ -32,10 +33,11 @@ _stores: dict[str, MemoryStore | RadexStore] = {}
 _stores_lock = threading.Lock()
 
 # The threads `awaited` runs a store's sync calls on: this process's, made on the first such call,
-# and shut down by `_close_threads`. Not the event loop's default executor, which RHAPSODY and
-# AUTONMI's model recovery use too: Flowgentic 0.7.0's RadexStore makes one call at a time, so while a
-# manager does not answer, every store call waits, and would hold every thread of that executor.
-# Four: such a store gains nothing from more, and a store that can make calls at once makes four.
+# and shut down by `_close_threads`; a forked child makes its own. Not the event loop's default
+# executor, which RHAPSODY and AUTONMI's model recovery use too: Flowgentic 0.7.0's RadexStore makes
+# one call at a time, so while a manager does not answer, every store call waits, and would hold
+# every thread of that executor. Four: such a store gains nothing from more, and a store that can
+# make calls at once makes four.
 STORE_THREADS = 4
 _threads: ThreadPoolExecutor | None = None
 _threads_lock = threading.Lock()
@@ -122,3 +124,15 @@ def _close_threads() -> None:
         threads, _threads = _threads, None
     if threads is not None:
         threads.shutdown(wait=False)
+
+
+def _forget_threads_after_fork() -> None:
+    # A forked child has the parent's pool without its threads, so a call given to it never runs;
+    # and a thread that did not survive the fork may hold the lock. The child makes its own.
+    global _threads, _threads_lock
+    _threads = None
+    _threads_lock = threading.Lock()
+
+
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(after_in_child=_forget_threads_after_fork)
