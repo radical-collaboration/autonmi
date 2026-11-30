@@ -20,7 +20,7 @@ application's records and, when it samples them, the model servers' counters.
 
 ## Where AUTONMI sits
 
-![Where AUTONMI sits: the systems it runs on, and the seams where another tool fits](docs/images/stack.svg)
+![Where AUTONMI sits: the systems it runs on, and the seams where another tool fits](https://github.com/radical-collaboration/autonmi/raw/main/docs/images/stack.svg)
 
 <!-- --8<-- [start:stack] -->
 The stack answers where AUTONMI sits among the systems it runs on, and which of them another tool can
@@ -45,7 +45,7 @@ and not in 0.1.0.
 
 ## Architecture
 
-![AUTONMI's architecture: its components by module, and the interfaces at its edge](docs/images/architecture.svg)
+![AUTONMI's architecture: its components by module, and the interfaces at its edge](https://github.com/radical-collaboration/autonmi/raw/main/docs/images/architecture.svg)
 
 <!-- --8<-- [start:architecture] -->
 The architecture answers what AUTONMI's own components are, what each does, and which interfaces
@@ -54,7 +54,7 @@ connect them to each other and to the systems around AUTONMI.
 
 ## How a campaign runs
 
-![How a campaign runs under Dragon: populations as Dragon processes across nodes, and their calls to the store, the model servers and the tool services](docs/images/execution.svg)
+![How a campaign runs under Dragon: populations as Dragon processes across nodes, and their calls to the store, the model servers and the tool services](https://github.com/radical-collaboration/autonmi/raw/main/docs/images/execution.svg)
 
 <!-- --8<-- [start:execution] -->
 The execution model answers what happens, in order, when a campaign runs, and in which process on
@@ -96,7 +96,7 @@ uv venv --python 3.12
 uv pip install -r requirements.txt -e '.[test]'
 ```
 
-[Getting started](docs/getting-started.md#install) says what the requirements pin, and how to add the
+[Getting started](https://github.com/radical-collaboration/autonmi/blob/main/docs/getting-started.md#install) says what the requirements pin, and how to add the
 clone of `workflow-mini-apps` that the conformance kit's shape check needs.
 
 ## Example
@@ -150,12 +150,12 @@ uv pip install --python .venv/docs/bin/python -r docs/requirements.txt
 .venv/docs/bin/mkdocs serve
 ```
 
-- [Getting started](docs/getting-started.md): the install and a first run.
-- [Concepts](docs/concepts/miniapp.md): the mini-app, populations, agent definitions, services,
+- [Getting started](https://github.com/radical-collaboration/autonmi/blob/main/docs/getting-started.md): the install and a first run.
+- [Concepts](https://github.com/radical-collaboration/autonmi/blob/main/docs/concepts/miniapp.md): the mini-app, populations, agent definitions, services,
   placement, failures, telemetry and checks.
-- [Guides](docs/guides/write-an-application.md): writing an application, Dragon, model servers, GPUs.
-- [Reference](docs/reference/cli.md): the command line, settings, the run directory, the API.
+- [Guides](https://github.com/radical-collaboration/autonmi/blob/main/docs/guides/write-an-application.md): writing an application, Dragon, model servers, GPUs.
+- [Reference](https://github.com/radical-collaboration/autonmi/blob/main/docs/reference/cli.md): the command line, settings, the run directory, the API.
 
 ## License
 
-MIT: see [LICENSE](LICENSE).
+MIT: see [LICENSE](https://github.com/radical-collaboration/autonmi/blob/main/LICENSE).
