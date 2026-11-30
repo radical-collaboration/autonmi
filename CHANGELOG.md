@@ -11,6 +11,7 @@ AUTONMI's notable changes, newest first, in the format of [Keep a Changelog](htt
 - `py.typed`: type checkers read `autonmi`'s annotations (PEP 561).
 - PyPI's metadata: the license as an SPDX expression with its file (PEP 639), the authors, classifiers, keywords and the project's URLs.
 - Python 3.13: CI runs the tests on 3.12 and 3.13.
+- The workflows' actions are pinned to commits, and Dependabot proposes their new versions.
 
 ### Changed
 
@@ -19,6 +20,7 @@ AUTONMI's notable changes, newest first, in the format of [Keep a Changelog](htt
 - The README's links and images are absolute, so that they work on PyPI's page.
 - A release's notes install from PyPI.
 - Building AUTONMI needs setuptools 77 or later.
+- The sdist leaves out the tests, which need the rest of the repository: run them from a clone.
 
 ## 0.1.0 - 2026-11-30
 
