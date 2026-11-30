@@ -17,15 +17,43 @@ runtime reads them from Dragon the first time they are asked for, so it can be b
 
 from __future__ import annotations
 
+import logging
+import math
+import numbers
 import queue
 import socket
 import threading
+import time
 import uuid
 from collections.abc import Callable
 
 __all__ = ["DragonRuntime", "LocalRuntime"]
 
+log = logging.getLogger(__name__)
+
 GiB = 1024**3
+
+# The store's managers' timeout under Dragon, in seconds (`CampaignConfig.store_timeout_s`). A third
+# of the clients' own 30 s (Flowgentic's `RadexStore`): a manager stuck on a client that stopped
+# reading gives up on it, and answers the clients that wait behind it before they give up. Dragon
+# also bounds the store's start with it, which took at most 1.9 s on three nodes with 4 or 8
+# managers on each (Dragon 0.15).
+STORE_TIMEOUT_S = 10.0
+
+
+def _timed_out(exc: BaseException | None) -> bool:
+    """Return whether a timeout is among `exc` and the exceptions that led to it.
+
+    Dragon's own timeouts (`dragon.fli.DragonFLITimeoutError`, `DDictTimeoutError`) come wrapped in
+    DDict's and RHAPSODY's `RuntimeError`s, as their causes or contexts.
+    """
+    seen: set[int] = set()
+    while exc is not None and id(exc) not in seen:
+        if isinstance(exc, TimeoutError) or "Timeout" in type(exc).__name__:
+            return True
+        seen.add(id(exc))
+        exc = exc.__cause__ or exc.__context__
+    return False
 
 
 class LocalRuntime:
@@ -85,25 +113,37 @@ class DragonRuntime:
     Args:
         managers: RaDEX's managers on each node.
         manager_gib: each manager's memory, in GiB, at most 2.
+        timeout_s: the store's timeout, Dragon's DDict `timeout`, in seconds: how long each of a
+            manager's sends and receives may wait, and how long its start may take
+            (`start_store`). None: no limit.
 
     Attributes:
         kind: `"dragon"`.
         managers: RaDEX's managers on each node.
         manager_gib: each manager's memory, in GiB.
+        timeout_s: the store's timeout, in seconds, or None.
         data: RHAPSODY's `DragonDataBackend` once `start_store` has run, else None.
         procs: the processes `start` started.
 
     Raises:
-        ValueError: `manager_gib` is above 2.
+        ValueError: `manager_gib` is above 2, or `timeout_s` is neither None nor a positive number.
     """
 
     kind = "dragon"
 
-    def __init__(self, managers: int = 4, manager_gib: float = 2.0) -> None:
+    def __init__(self, managers: int = 4, manager_gib: float = 2.0, timeout_s: float | None = STORE_TIMEOUT_S) -> None:
         if manager_gib > 2.0:
             raise ValueError("RaDEX managers stay at 2 GiB or less until Dragon fixes the put cost")
+        if timeout_s is not None and (
+            isinstance(timeout_s, bool)
+            or not isinstance(timeout_s, numbers.Real)
+            or not math.isfinite(timeout_s)
+            or timeout_s <= 0
+        ):
+            raise ValueError(f"store_timeout_s must be None or a positive number of seconds, not {timeout_s!r}")
         self.managers = managers  # per node
         self.manager_gib = manager_gib
+        self.timeout_s = timeout_s
         self.data = None
         self.procs: list = []
         self._nodes: list[str] | None = None
@@ -135,7 +175,24 @@ class DragonRuntime:
         return Policy(placement=Policy.Placement.HOST_NAME, host_name=host)
 
     async def start_store(self) -> str:
-        """Start RaDEX's dictionary, `managers` managers on every node, and return its spec (`radex:<descriptor>`)."""
+        """Start RaDEX's dictionary, `managers` managers on every node, and return its spec (`radex:<descriptor>`).
+
+        The dictionary gets `timeout_s` as Dragon's DDict `timeout`. Its managers keep it: without
+        one, a manager waits forever on a send, so one client that stops reading, as on a slow or
+        stuck node, stops the manager for every client. Dragon 0.15 bounds the start with the same
+        timeout and has no other: each manager waits that long for the others to start, and this
+        call that long for all of them. A start that takes more than half of it is logged as a
+        warning.
+
+        A start that fails leaves what it started of the store, the orchestrator and the managers
+        that started, running until the Dragon runtime ends: RHAPSODY keeps no handle to them, and
+        `stop` cannot end them. Under Dragon 0.15 they end with the runtime, which exits normally.
+
+        Raises:
+            TimeoutError: The start timed out: Dragon bounds it with `timeout_s`. Dragon's own error is
+                its cause.
+            rhapsody.backends.data.base.DataBackendStartupError: It failed otherwise.
+        """
         from rhapsody.backends.data.dragon import DragonDataBackend
 
         n = len(self.nodes)
@@ -144,8 +201,29 @@ class DragonRuntime:
             managers_per_node=self.managers,
             n_nodes=n,
             total_mem=int(n * self.managers * self.manager_gib * GiB),
+            timeout=self.timeout_s,
         )
-        await self.data.start()
+        t0 = time.monotonic()
+        try:
+            await self.data.start()
+        except Exception as exc:
+            if self.timeout_s is not None and _timed_out(exc):
+                raise TimeoutError(
+                    f"RaDEX's store did not start within store_timeout_s ({self.timeout_s} s), with "
+                    f"{self.managers} managers on each of {n} nodes; it failed after {time.monotonic() - t0:.1f} s. "
+                    "Dragon bounds the start with store_timeout_s: raise it"
+                ) from exc
+            raise
+        took = time.monotonic() - t0
+        started = f"RaDEX's store started in {took:.1f} s, with {self.managers} managers on each of {n} nodes"
+        if self.timeout_s is not None and took > self.timeout_s / 2:
+            log.warning(
+                "%s: more than half of store_timeout_s (%s s), which bounds the start; raise it",
+                started,
+                self.timeout_s,
+            )
+        else:
+            log.info("%s", started)
         return "radex:" + self.data.endpoints[0].serialize()
 
     def queue(self, maxsize: int = 4096, host: str | None = None):

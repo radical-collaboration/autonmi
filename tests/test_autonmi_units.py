@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import socket
 import subprocess
 import sys
@@ -221,6 +222,102 @@ def test_a_process_has_one_store_per_spec_until_it_forgets_it():
         open_store("disk:/tmp/x")
 
 
+def test_awaited_keeps_the_store_s_calls_off_the_event_loop_and_its_threads_close():
+    from flowgentic.store import MemoryStore
+
+    from autonmi.store import _close_threads, awaited
+
+    class Slow:
+        """A store whose calls wait, without async calls: they go to AUTONMI's own threads."""
+
+        def __init__(self):
+            self.d = {}
+
+        def put(self, key, value):
+            self.d[key] = value
+
+        def get(self, key, default=None):
+            threads.add(threading.current_thread().name)
+            time.sleep(0.3)
+            return self.d.get(key, default)
+
+    class Async(MemoryStore):
+        """A store with async calls, as Flowgentic's RadexStore has: they are awaited."""
+
+        async def aput(self, key, value):
+            awaited_calls.append(key)
+            self.put(key, value)
+
+    threads: set[str] = set()
+    awaited_calls: list[str] = []
+
+    async def main():
+        slow, quick = Slow(), Async()
+        slow.put("k", 1)
+        ticks = 0
+
+        async def tick():
+            nonlocal ticks
+            while True:
+                ticks += 1
+                await asyncio.sleep(0.01)
+
+        ticker = asyncio.create_task(tick())
+        assert await awaited(slow, "get", "k") == 1  # the loop runs on meanwhile
+        ticker.cancel()
+        await awaited(quick, "put", "a", 2)
+        assert quick.get("a") == 2 and awaited_calls == ["a"]
+        memory = MemoryStore()
+        await awaited(memory, "put", "m", 3)  # on the loop: a MemoryStore never waits
+        assert await awaited(memory, "get", "m") == 3
+        return ticks
+
+    assert asyncio.run(main()) >= 10
+    assert threads and all(name.startswith("autonmi-store") for name in threads)  # not the loop's executor
+    _close_threads()  # as a campaign does when it closes: its threads end
+    for t in threading.enumerate():
+        if t.name.startswith("autonmi-store"):
+            t.join(timeout=5)
+    assert not [t for t in threading.enumerate() if t.name.startswith("autonmi-store")]
+
+
+@pytest.mark.skipif(not hasattr(os, "fork"), reason="no os.fork on this platform")
+@pytest.mark.filterwarnings("ignore:This process .* is multi-threaded:DeprecationWarning")
+@pytest.mark.timeout(60)
+def test_awaited_in_a_forked_child_makes_its_own_threads():
+    """A child forked after the parent used the store threads, as by a `ProcessPoolExecutor` that
+    forks, gets their pool without its threads: a call given to it would never run. The child's call
+    completes; it gets 5 s, and the child 30 s, before it counts as hung."""
+    from autonmi.store import _close_threads, awaited
+
+    class Sync:
+        """Neither a `MemoryStore` nor with async calls: `awaited` runs its calls on the threads."""
+
+        def get(self, key, default=None):
+            return 7
+
+    store = Sync()
+    assert asyncio.run(awaited(store, "get", "k")) == 7  # the parent's pool, with its threads
+    pid = os.fork()
+    if pid == 0:  # the child: exit at once, past pytest
+        try:
+            ok = asyncio.run(asyncio.wait_for(awaited(store, "get", "k"), 5)) == 7
+            os._exit(0 if ok else 1)
+        except BaseException:  # noqa: BLE001 - the child reports by its exit status, whatever happened
+            os._exit(2)
+    try:
+        deadline = time.monotonic() + 30
+        while (ended := os.waitpid(pid, os.WNOHANG))[0] == 0 and time.monotonic() < deadline:
+            time.sleep(0.02)
+        if ended[0] == 0:
+            os.kill(pid, 9)
+            os.waitpid(pid, 0)
+            pytest.fail("the forked child hung")
+        assert os.waitstatus_to_exitcode(ended[1]) == 0, "the child's call did not complete within 5 s"
+    finally:
+        _close_threads()
+
+
 # --- the tool service ----------------------------------------------------------------------------
 
 
@@ -402,6 +499,95 @@ def test_under_dragon_a_campaign_sizes_its_store(tmp_path):
     assert campaign.store_spec.startswith("memory:")  # until start_services starts RaDEX
 
 
+def test_under_dragon_a_campaign_gives_its_store_the_timeout(tmp_path, monkeypatch):
+    """`store_timeout_s` reaches RHAPSODY's `DragonDataBackend` as the DDict's `timeout`; its default is
+    `STORE_TIMEOUT_S`, and None is no limit. Outside Dragon: the backend is a stand-in, and the
+    runtime's nodes are given."""
+    import rhapsody.backends.data.dragon as data
+
+    from autonmi import Campaign, CampaignConfig
+    from autonmi._runtime import STORE_TIMEOUT_S
+
+    made: list[dict] = []
+
+    class FakeData:
+        endpoints = (SimpleNamespace(serialize=lambda: "descriptor"),)
+
+        def __init__(self, **kwargs) -> None:
+            made.append(kwargs)
+
+        async def start(self) -> None:
+            pass
+
+    monkeypatch.setattr(data, "DragonDataBackend", FakeData)
+    for i, timeout in enumerate([7.5, None]):
+        cfg = CampaignConfig(run_dir=str(tmp_path / str(i)), runtime="dragon", store_timeout_s=timeout)
+        campaign = Campaign(None, _toy(), cfg)
+        campaign.runtime._nodes = ["n0", "n1"]
+        assert asyncio.run(campaign.runtime.start_store()) == "radex:descriptor"
+        assert made[-1]["timeout"] == timeout and made[-1]["managers_per_node"] == 4
+    assert CampaignConfig(run_dir="x").store_timeout_s == STORE_TIMEOUT_S == 10.0
+    campaign = Campaign(None, _toy(), CampaignConfig(run_dir=str(tmp_path / "d"), runtime="dragon"))
+    assert campaign.runtime.timeout_s == STORE_TIMEOUT_S
+
+
+@pytest.mark.parametrize("timeout", [0, -1.0, float("nan"), float("inf"), True, "10"])
+def test_under_dragon_a_campaign_refuses_a_store_timeout_that_is_not_a_positive_number(tmp_path, timeout):
+    from autonmi import Campaign, CampaignConfig
+
+    cfg = CampaignConfig(run_dir=str(tmp_path), runtime="dragon", store_timeout_s=timeout)
+    with pytest.raises(ValueError, match="store_timeout_s must be None or a positive number"):
+        Campaign(None, _toy(), cfg)
+
+
+def test_a_store_start_that_times_out_says_so(monkeypatch, caplog):
+    """Dragon bounds the store's start with its timeout: a start that fails on a timeout, which DDict
+    and RHAPSODY wrap, raises `TimeoutError` naming `store_timeout_s`; one that fails otherwise, even
+    after the timeout, raises its own error; one that takes more than half of it is logged as a
+    warning."""
+    import rhapsody.backends.data.dragon as data
+    from rhapsody.backends.data.base import DataBackendStartupError
+
+    from autonmi._runtime import DragonRuntime
+
+    class DragonFLITimeoutError(Exception):
+        """Named as Dragon's, which the start's error has as its root."""
+
+    class FakeData:
+        endpoints = (SimpleNamespace(serialize=lambda: "descriptor"),)
+        wait_s, root = 0.0, None
+
+        def __init__(self, **kwargs) -> None:
+            pass
+
+        async def start(self) -> None:
+            await asyncio.sleep(self.wait_s)
+            if self.root is not None:  # as DDict and RHAPSODY wrap Dragon's error: a context, then a cause
+                ddict = RuntimeError("There is an exception __setstate__ of ddict.")
+                ddict.__context__ = self.root("Time out while receiving bytes.")
+                raise DataBackendStartupError("DragonDataBackend failed to construct DDict: ...") from ddict
+
+    monkeypatch.setattr(data, "DragonDataBackend", FakeData)
+
+    def start(wait_s: float, root: type[Exception] | None) -> str:
+        FakeData.wait_s, FakeData.root = wait_s, root
+        rt = DragonRuntime(timeout_s=0.2)
+        rt._nodes = ["n0"]
+        return asyncio.run(rt.start_store())
+
+    for root in (DragonFLITimeoutError, TimeoutError):
+        with pytest.raises(TimeoutError, match=r"did not start within store_timeout_s \(0.2 s\)") as err:
+            start(0.0, root)
+        assert isinstance(err.value.__cause__, DataBackendStartupError)
+    with pytest.raises(DataBackendStartupError):
+        start(0.25, ValueError)  # past the timeout, but not a timeout
+    with caplog.at_level("INFO", logger="autonmi._runtime"):
+        assert start(0.0, None) == "radex:descriptor"
+        assert start(0.15, None) == "radex:descriptor"
+    levels = [(r.levelname, "more than half of store_timeout_s" in r.getMessage()) for r in caplog.records]
+    assert levels == [("INFO", False), ("WARNING", True)]
+
+
 # --- a population's process ----------------------------------------------------------------------
 
 
@@ -548,6 +734,21 @@ def test_an_agent_that_ends_without_its_result_is_nudged_once(population):
     assert {a: r["nudges"] for a, r in rows.items()} == {"a0": 1, "a1": 0, "a2": 1, "a3": 0}  # once at most
     assert {a: r["model_calls"] for a, r in rows.items()} == {"a0": 3, "a1": 2, "a2": 2, "a3": 2}
     assert all(r["status"] == "done" for r in rows.values())
+
+
+def test_a_nudge_awaits_a_slow_store_off_the_event_loop(tmp_path):
+    """The nudge puts the agent's state, and the put waits as for a slow node's manager
+    (`loop_watch`): the population's event loop runs on meanwhile. Flowgentic 0.7.0's `LoopRunner`
+    then reads the state back on the loop itself, so only the puts wait here."""
+    from loop_watch import Ticks, WaitingStore, run_watched
+
+    ticks = Ticks()
+    store = WaitingStore(ticks, waits=("put",))
+    rows = _rows(run_watched(_Reports(nudge=True), store, ticks, tmp_path, workers=2))
+    assert {a: r["nudges"] for a, r in rows.items()} == {"a0": 1, "a1": 0, "a2": 1, "a3": 0}
+    assert {a: r["finished"] for a, r in rows.items()} == {"a0": True, "a1": True, "a2": False, "a3": True}
+    assert [name for name, _ in store.seen] == ["put", "put"]
+    assert all(seen >= 3 for _, seen in store.seen), store.seen  # the loop ticked while each put waited
 
 
 def test_without_a_nudge_such_an_agent_ends_as_it_did(population):

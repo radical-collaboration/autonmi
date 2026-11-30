@@ -31,6 +31,7 @@ from autonmi import _placement, pools
 from autonmi.agent import TASK_COUNTS, AgentDefinition, AgentSpec, PopulationContext
 from autonmi.models import ModelSettings, _model_recovery, _model_transports
 from autonmi.scripted import ScriptedAgent, _ScriptRunner
+from autonmi.store import awaited
 from autonmi.telemetry import Telemetry
 
 if TYPE_CHECKING:
@@ -242,9 +243,10 @@ async def run_population(
             # every agent has ended when it runs: the export holds the population's final counts
             stack.callback(configure(run_dir, run_id=run_dir.name, settings=cfg.otel, name=f"p{index:03d}"))
         if store is None:  # a population in its own process opens the store by its spec
-            from autonmi.store import open_store
+            from autonmi.store import _close_threads, open_store
 
             store = open_store(store_spec)
+            stack.callback(_close_threads)  # the store calls' threads, once every agent has ended
         engine = await _start_engine(stack, cfg, pdir, part)
         t0 = time.time()
         pop = PopulationContext(
@@ -523,7 +525,8 @@ class _Nudged:
         messages = [*out.messages, {"role": "user", "content": text}]
         # the state LoopRunner saves when an agent suspends; resume() reads it, goes on from its
         # model-call count with the runner's token, and deletes it when the agent ends
-        self._runner.store.put(self._runner.key(agent.id), {"messages": messages, "model_calls": out.model_calls})
+        state = {"messages": messages, "model_calls": out.model_calls}
+        await awaited(self._runner.store, "put", self._runner.key(agent.id), state)
         return await self.resume(agent, {})
 
 

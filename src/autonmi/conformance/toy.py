@@ -17,6 +17,7 @@ and reports their sum. Agents with an even index suspend while a simulation runs
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import re
@@ -34,7 +35,7 @@ from pydantic import BaseModel, Field
 from autonmi.agent import AgentSpec, Check, PopulationContext, ToolAgent
 from autonmi.mcp import free_ports, stop_servers, wait_port
 from autonmi.scripted import Done, Report, ScriptedAgent, Simulate, SimulateAll
-from autonmi.store import open_store
+from autonmi.store import awaited, open_store
 
 __all__ = [
     "LOOKUP",
@@ -302,9 +303,12 @@ class ToolToy(Toy):
 
         async def report(keys: list[str]) -> dict:
             """Report the sum of the doubles that `double` wrote under these keys."""
-            agent, total = current_agent(), sum(float(pop.store.get_tensor(k)[1]) for k in keys)
+            # an async tool runs on the population's event loop: it awaits the store, off the loop
+            agent = current_agent()
+            values = await asyncio.gather(*(awaited(pop.store, "get_tensor", k) for k in keys))
+            total = sum(float(v[1]) for v in values)
             results[agent] = total
-            pop.store.put(f"report/{agent}", total)
+            await awaited(pop.store, "put", f"report/{agent}", total)
             return {"total": total}
 
         double_tool = task_tool(

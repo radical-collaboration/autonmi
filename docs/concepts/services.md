@@ -81,3 +81,12 @@ only by the threads of one process: a task in a spawned process (`spawn_pool`, `
 it gets a new, empty store, and its writes never reach the population. Locally, write results to the
 store from the agents' process, or return them as the task's value. Both stores are Flowgentic
 `KeyValueStore`s, and hold float64 tensors (`put_tensor`, `get_tensor`).
+
+**Async code calls the store through `autonmi.store.awaited`**, never directly: an async tool, a
+step, a callback on the population's event loop. `await awaited(pop.store, "put", key, value)` awaits
+the store's own async call when it has one (Flowgentic's `RadexStore` after 0.7.0), and otherwise runs
+the call on a thread. A call made on the loop holds every agent of the population while it waits, and
+under Dragon a call waits as long as the manager that holds its key: seconds, on a slow node. Sync
+code that runs off the loop, such as a simulation task, calls the store directly. The conformance
+kit's tool-calling toy (`autonmi.conformance.toy`) shows both: its `double` task puts its value
+directly, and its async `report` tool awaits the store.

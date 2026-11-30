@@ -22,7 +22,8 @@ python -m dragon -s examples/miniapp.py --runtime dragon --populations 2 --worke
 - `--workers` is each population's pool workers: give the populations the node's cores between them.
 - `--model openai` calls model servers in a job of their own: see [Model servers](model-servers.md).
   Without it the stub model answers.
-- The store is `CampaignConfig.store_managers` RaDEX managers (4) of `store_manager_gib` (2 GiB) each.
+- The store is `CampaignConfig.store_managers` RaDEX managers (4) of `store_manager_gib` (2 GiB) each,
+  with the timeout `store_timeout_s` (10 s): see [The store's timeout](#the-stores-timeout).
 - `--kill-grace` is how long a population's process may take to exit after its result before RHAPSODY
   kills it (RHAPSODY's default is 2 s).
 
@@ -47,6 +48,31 @@ you start:
   prefix decides which one Dragon uses.
 - Under Dragon, RHAPSODY's telemetry samples every node for each backend. Across nodes the populations
   leave this to the mini-app's engine (`--node-samplers auto`, the default).
+
+## The store's timeout
+
+`CampaignConfig.store_timeout_s` (10 s) is the store's timeout, Dragon's DDict `timeout`. Dragon 0.15
+gives it to every manager, and to the client that creates the store, and it bounds two things:
+
+- **Each of a manager's sends and receives.** A manager whose reply waits on a client that stopped
+  reading, as on a slow or stuck node, gives up on it after 10 s and answers its other clients. Without
+  a timeout (`None`, Dragon's default) it waits forever, and every client of that manager waits with it.
+- **The store's start.** Each manager waits that long for the other managers to start, and
+  `start_services` that long for all of them; past it, `start_services` raises `TimeoutError`. Dragon
+  has no separate bound for the start. Under Dragon 0.15 it took 0.9 to 1.2 s on one node and 1.2 to
+  1.9 s on three, with 4 or 8 managers on each. A start that takes more than half of the timeout is
+  logged as a warning: on a larger allocation, raise `store_timeout_s` if it does. A start that fails
+  leaves the store's orchestrator, and the managers that had started, running until the Dragon runtime
+  ends, which then stops them: RHAPSODY keeps no handle to them. A new start in the same runtime works
+  beside them.
+
+It does not change the clients' own timeout: Flowgentic's `RadexStore` waits 30 s for each of its
+operations. The managers' 10 s are shorter, so that a manager stuck on one client frees itself before
+the clients waiting behind it give up. Keep `store_timeout_s` below 30 s when you change it.
+
+An idle store is not affected: a manager waits for its next request without a timeout. With a 2 s
+timeout, a store left idle three times for 10 s, on one node and on three, kept every value and
+answered at once.
 
 ## The tests under Dragon
 
