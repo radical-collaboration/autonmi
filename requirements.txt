@@ -1,21 +1,19 @@
-# AUTONMI's dependencies at the versions it is tested with: releases, and commits where none is out yet.
+# AUTONMI's dependencies at the versions it is tested with, all from PyPI.
 #   pip install -r requirements.txt -e '.[test]'
-# Dragon and RaDEX are not here: install them where you run under Dragon.
+# Dragon and RaDEX are not here: install them where you run under Dragon (docs/getting-started.md).
 mcp==2.3.0
 mcp-types==2.3.0
 # RHAPSODY 0.8.0: its native Dragon backend, with hosts= to keep a population's workers on its node, and
 # the telemetry of each engine.
 rhapsody-py[telemetry]==0.8.0
-# Flowgentic 0.7.0, its release's wheel (not on PyPI): its loop, task tools on AsyncFlow, the runner API
-# (current_agent, activity, wait, per-call model arguments) and the telemetry reader (read_export)
-flowgentic[mcp] @ https://github.com/stride-research/flowgentic/releases/download/v0.7.0/flowgentic-0.7.0-py3-none-any.whl#sha256=4dfb57939b3e7cd3b8a700a90c2aa645a584034880b9c62f755810ed351a5aea
-# AsyncFlow 0.8.0 is not released yet: the head of its release/v0.8.0 (dc72a8b), which declares 0.8.0.
-# AUTONMI needs its joinable shutdown.
-radical.asyncflow @ git+https://github.com/radical-cybertools/radical.asyncflow@dc72a8b6139c2cb48c2ee7d89488712ffa874f7e
-# wfMiniAPI 0.3.0 is not released yet: the head of workflow-mini-apps' release/v0.3.0 (e7ab056), which
-# declares 0.3.0. AUTONMI needs its MiniApp for runs of many engines. The conformance kit's shape check
-# needs a clone of it instead (CONTRIBUTING.md, "Tests").
-wfMiniAPI @ git+https://github.com/radical-cybertools/workflow-mini-apps@e7ab056f46a94646d14813e95a96f8a01a280a62
+# Flowgentic 0.7.1: its loop, task tools on AsyncFlow, the runner API (current_agent, activity, wait,
+# per-call model arguments), the telemetry reader (read_export), and the loop's store calls off the event loop
+flowgentic[mcp]==0.7.1
+# AsyncFlow 0.8.0: its joinable shutdown
+radical.asyncflow==0.8.0
+# wfMiniAPI 0.3.0: its MiniApp, for runs of many engines. The conformance kit's shape check needs a clone of
+# workflow-mini-apps instead (CONTRIBUTING.md, "Tests").
+wfMiniAPI==0.3.0
 opentelemetry-sdk>=1.30
 # simulations on spawned processes (PopulationConfig.executor): RHAPSODY's process pools pickle with it
 cloudpickle>=3

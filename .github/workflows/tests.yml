@@ -44,10 +44,10 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
           python-version: ${{ matrix.python-version }}
-      - name: workflow-mini-apps from a clone, at requirements.txt's commit (its tests hold the kit's shape check)
+      - name: workflow-mini-apps from a clone, at requirements.txt's version (its tests hold the kit's shape check)
         run: |
           git clone --quiet https://github.com/radical-cybertools/workflow-mini-apps ../workflow-mini-apps
-          git -C ../workflow-mini-apps checkout --quiet e7ab056f46a94646d14813e95a96f8a01a280a62
+          git -C ../workflow-mini-apps checkout --quiet 5fcefdf1eec414168c1367454686502c5a2bfc80  # v0.3.0
       - name: Install
         run: |
           python -m pip install --upgrade pip
