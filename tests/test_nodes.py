@@ -119,7 +119,7 @@ def test_the_local_runtime_has_one_node_and_ignores_placements():
 def test_a_dragon_runtime_names_its_nodes_this_one_first_and_places_by_host(dragon, monkeypatch):
     import rhapsody.backends.data.dragon as data
 
-    from autonmi._runtime import DragonRuntime, GiB
+    from autonmi._runtime import STORE_TIMEOUT_S, DragonRuntime, GiB
 
     made = {}
 
@@ -134,7 +134,7 @@ def test_a_dragon_runtime_names_its_nodes_this_one_first_and_places_by_host(drag
         asyncio.run(rt.start_store())
     assert made["n_nodes"] == 3 and made["managers_per_node"] == 2
     assert made["total_mem"] == int(3 * 2 * 1.5 * GiB)  # managers on every node
-    assert made["timeout"] == 30.0  # a manager stops waiting on a stuck client
+    assert made["timeout"] == STORE_TIMEOUT_S  # a manager stops waiting on a stuck client
     made.clear()
     with pytest.raises(AttributeError):
         asyncio.run(DragonRuntime(timeout_s=None).start_store())

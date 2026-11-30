@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from autonmi import _placement
+from autonmi._runtime import STORE_TIMEOUT_S
 from autonmi.agent import AgentDefinition, AgentSpec, Check
 from autonmi.population import PopulationConfig, PopulationResult, run_population
 from autonmi.telemetry import Telemetry
@@ -72,9 +73,14 @@ class CampaignConfig:
             waiting for them.
         store_managers: Under Dragon, RaDEX's managers on every node.
         store_manager_gib: Under Dragon, each RaDEX manager's memory in GiB, at most 2.
-        store_timeout_s: Under Dragon, the seconds each of a RaDEX manager's sends and receives may
-            take. A manager whose reply waits on a slow client gives up on it after this long and
-            serves its other clients. None: they wait as long as it takes, Dragon's default.
+        store_timeout_s: Under Dragon, the store's timeout, Dragon's DDict `timeout`, in seconds. Each
+            of a RaDEX manager's sends and receives waits at most this long: a manager whose reply
+            waits on a client that stopped reading, as on a slow node, gives up on it and serves its
+            other clients. Keep it below the clients' own timeout, 30 s in Flowgentic's
+            `RadexStore`, which it does not change, so that a stuck manager frees itself before its
+            other clients give up. Dragon bounds the store's start with it too: give a larger
+            allocation more if its start fails (`start_services` raises `TimeoutError`). None: no
+            limit, Dragon's default.
         simulation_gpus: The simulations' GPUs on each node, as the job numbers them on that node,
             shared among the populations on the node. None: CPUs. `"all"`: every GPU the job has on
             each node, when the model servers run in a job of their own. A list: the same GPUs on
@@ -96,7 +102,7 @@ class CampaignConfig:
     cancel_grace_s: float = 60.0
     store_managers: int = 4
     store_manager_gib: float = 2.0
-    store_timeout_s: float | None = 30.0
+    store_timeout_s: float | None = STORE_TIMEOUT_S
     simulation_gpus: list[int] | str | dict[str, list[int] | str] | None = None
 
 
@@ -142,7 +148,7 @@ class Campaign:
     Raises:
         ValueError: `run_dir` already holds a run (`campaign.json`, `app/`, `populations/` or
             `otel/`); `runtime` is neither `"local"` nor `"dragon"`; or, under Dragon,
-            `store_manager_gib` is over 2.
+            `store_manager_gib` is over 2, or `store_timeout_s` is neither None nor a positive number.
 
     Attributes:
         flow: The mini-app's engine.
@@ -242,7 +248,8 @@ class Campaign:
                 RHAPSODY's native backend has no `hosts=`; or a tool service failed as it started.
             ValueError: The GPU settings (`simulation_gpus`, `population.gpus`) do not hold on the
                 runtime's nodes.
-            TimeoutError: The tool services did not all report ready within `service_timeout_s`.
+            TimeoutError: The tool services did not all report ready within `service_timeout_s`; or,
+                under Dragon, the store failed to start within `store_timeout_s`.
         """
         dragon = self.config.runtime == "dragon"
         if dragon:

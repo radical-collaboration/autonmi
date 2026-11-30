@@ -21,7 +21,7 @@ configure the job scripts, the tests and debugging.
 | `timeout_s` | None | the populations' time, all together; past it they are cancelled and the run fails |
 | `cancel_grace_s` | 60 | how long cancelled populations get to end |
 | `store_managers`, `store_manager_gib` | 4, 2.0 | under Dragon, RaDEX's managers per node, and each one's memory (at most 2 GiB) |
-| `store_timeout_s` | 30 | under Dragon, how long each of a manager's sends and receives may take; None: forever, Dragon's default |
+| `store_timeout_s` | 10 | under Dragon, the store's timeout (Dragon's DDict `timeout`): how long each of a manager's sends and receives may wait, and how long the store's start may take. Below the clients' own 30 s, which it does not change. None: no limit, Dragon's default ([Run under Dragon](../guides/dragon.md#the-stores-timeout)) |
 | `simulation_gpus` | None | the simulations' GPUs on each node: None, `"all"`, a list, or a dict per node ([Placement](../concepts/placement.md)) |
 
 ## `PopulationConfig`

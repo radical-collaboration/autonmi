@@ -6,8 +6,11 @@ AUTONMI's notable changes, newest first, in the format of [Keep a Changelog](htt
 
 ### Added
 
-- `autonmi.store.awaited(store, name, *args)`: a store's call, awaited off the event loop (the store's own async call when it has one, as Flowgentic's `RadexStore` has after 0.7.0). The nudge of an agent that ended without its result, and scripted agents' suspensions, now await the store: a call made on the loop that waited for a slow node's manager held every agent of the population.
-- `CampaignConfig.store_timeout_s` (30 s): under Dragon, the store's managers give up on a send or a receive after it. Dragon's default waits forever, so one slow or stuck client stopped its managers for every other client.
+- `autonmi.store.awaited(store, name, *args)`: a store's call, awaited off the event loop: the store's own async call when it has one (Flowgentic's `RadexStore` after 0.7.0), else on one of four threads of the process's own, not the loop's default executor, which RHAPSODY and the model recovery use too. Async code on a population's event loop calls the store through it ([Services](docs/concepts/services.md#the-store)). The nudge of an agent that ended without its result, scripted agents' suspensions, and the conformance kit's tool-calling toy's `report` tool now await the store: a call made on the loop that waited for a slow node's manager held every agent of the population. On Flowgentic 0.7.0 this holds fully for scripted agents only: its `LoopRunner` still calls the store on the loop when a tool-calling agent suspends, resumes or ends, and so does a nudged agent's resume. Flowgentic 0.7.1 moves those calls off the loop.
+
+### Changed
+
+- Under Dragon the store has a timeout, `CampaignConfig.store_timeout_s` (10 s), Dragon's DDict `timeout`: each of a manager's sends and receives waits at most that long, so a manager whose reply waits on a client that stopped reading, as on a slow node, gives up on it and answers its other clients. Before, the managers waited forever (Dragon's default, still `store_timeout_s=None`). The clients' own timeout stays 30 s. Dragon bounds the store's start with the same timeout: a start that takes longer fails, and `Campaign.start_services` raises `TimeoutError`; a start that takes more than half of it is logged as a warning ([Run under Dragon](docs/guides/dragon.md#the-stores-timeout)).
 
 ## 0.1.0 - 2026-11-30
 

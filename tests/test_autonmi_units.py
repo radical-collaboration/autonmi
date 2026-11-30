@@ -461,6 +461,88 @@ def test_under_dragon_a_campaign_sizes_its_store(tmp_path):
     assert campaign.store_spec.startswith("memory:")  # until start_services starts RaDEX
 
 
+def test_under_dragon_a_campaign_gives_its_store_the_timeout(tmp_path, monkeypatch):
+    """`store_timeout_s` reaches RHAPSODY's `DragonDataBackend` as the DDict's `timeout`; its default is
+    `STORE_TIMEOUT_S`, and None is no limit. Outside Dragon: the backend is a stand-in, and the
+    runtime's nodes are given."""
+    import rhapsody.backends.data.dragon as data
+
+    from autonmi import Campaign, CampaignConfig
+    from autonmi._runtime import STORE_TIMEOUT_S
+
+    made: list[dict] = []
+
+    class FakeData:
+        endpoints = (SimpleNamespace(serialize=lambda: "descriptor"),)
+
+        def __init__(self, **kwargs) -> None:
+            made.append(kwargs)
+
+        async def start(self) -> None:
+            pass
+
+    monkeypatch.setattr(data, "DragonDataBackend", FakeData)
+    for i, timeout in enumerate([7.5, None]):
+        cfg = CampaignConfig(run_dir=str(tmp_path / str(i)), runtime="dragon", store_timeout_s=timeout)
+        campaign = Campaign(None, _toy(), cfg)
+        campaign.runtime._nodes = ["n0", "n1"]
+        assert asyncio.run(campaign.runtime.start_store()) == "radex:descriptor"
+        assert made[-1]["timeout"] == timeout and made[-1]["managers_per_node"] == 4
+    assert CampaignConfig(run_dir="x").store_timeout_s == STORE_TIMEOUT_S == 10.0
+    campaign = Campaign(None, _toy(), CampaignConfig(run_dir=str(tmp_path / "d"), runtime="dragon"))
+    assert campaign.runtime.timeout_s == STORE_TIMEOUT_S
+
+
+@pytest.mark.parametrize("timeout", [0, -1.0, float("nan"), float("inf"), True, "10"])
+def test_under_dragon_a_campaign_refuses_a_store_timeout_that_is_not_a_positive_number(tmp_path, timeout):
+    from autonmi import Campaign, CampaignConfig
+
+    cfg = CampaignConfig(run_dir=str(tmp_path), runtime="dragon", store_timeout_s=timeout)
+    with pytest.raises(ValueError, match="store_timeout_s must be None or a positive number"):
+        Campaign(None, _toy(), cfg)
+
+
+def test_a_store_start_that_takes_its_timeout_says_so(monkeypatch, caplog):
+    """Dragon bounds the store's start with its timeout: a start that fails after it raises
+    `TimeoutError` naming `store_timeout_s`, one that fails sooner raises its own error, and one that
+    takes more than half of it is logged as a warning."""
+    import rhapsody.backends.data.dragon as data
+    from rhapsody.backends.data.base import DataBackendStartupError
+
+    from autonmi._runtime import DragonRuntime
+
+    class FakeData:
+        endpoints = (SimpleNamespace(serialize=lambda: "descriptor"),)
+        wait_s, fails = 0.0, False
+
+        def __init__(self, **kwargs) -> None:
+            pass
+
+        async def start(self) -> None:
+            await asyncio.sleep(self.wait_s)
+            if self.fails:
+                raise DataBackendStartupError("DragonDataBackend failed to construct DDict: ...")
+
+    monkeypatch.setattr(data, "DragonDataBackend", FakeData)
+
+    def start(wait_s: float, fails: bool) -> str:
+        FakeData.wait_s, FakeData.fails = wait_s, fails
+        rt = DragonRuntime(timeout_s=0.2)
+        rt._nodes = ["n0"]
+        return asyncio.run(rt.start_store())
+
+    with pytest.raises(TimeoutError, match=r"store_timeout_s \(0.2 s\): raise it") as err:
+        start(0.25, fails=True)
+    assert isinstance(err.value.__cause__, DataBackendStartupError)
+    with pytest.raises(DataBackendStartupError):
+        start(0.0, fails=True)
+    with caplog.at_level("INFO", logger="autonmi._runtime"):
+        assert start(0.0, fails=False) == "radex:descriptor"
+        assert start(0.15, fails=False) == "radex:descriptor"
+    levels = [(r.levelname, "more than half of store_timeout_s" in r.getMessage()) for r in caplog.records]
+    assert levels == [("INFO", False), ("WARNING", True)]
+
+
 # --- a population's process ----------------------------------------------------------------------
 
 
