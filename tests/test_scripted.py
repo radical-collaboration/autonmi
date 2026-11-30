@@ -194,6 +194,19 @@ def test_simulations_on_an_executor_of_spawned_processes(population):
     assert pids and os.getpid() not in pids  # every simulation ran in a worker process
 
 
+def test_a_suspending_agent_awaits_a_slow_store_off_the_event_loop(tmp_path):
+    """Each suspension's put, and each resume's get and delete, wait as for a slow node's manager
+    (`loop_watch`): the population's event loop, and with it every other agent, runs on meanwhile."""
+    from loop_watch import Ticks, WaitingStore, run_watched
+
+    ticks = Ticks()
+    store = WaitingStore(ticks, waits=("get", "put", "delete"))
+    result = run_watched(Toy(4, True, True), store, ticks, tmp_path, workers=4)
+    assert all(r["status"] == "done" and r["suspensions"] == 1 for r in result.rows), result.rows
+    assert sorted(name for name, _ in store.seen) == ["delete"] * 4 + ["get"] * 4 + ["put"] * 4
+    assert all(seen >= 3 for _, seen in store.seen), store.seen  # the loop ticked while each call waited
+
+
 # --- what the runner refuses, and how a simulation fails ------------------------------------------
 
 

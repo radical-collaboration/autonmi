@@ -1,7 +1,7 @@
 """What the tests share: the Dragon gate, and the runs the tests make.
 
 Tests marked `dragon` skip unless `AUTONMI_DRAGON_TEST=1`. The helper modules in this directory
-(`fake_vllm`, `recovery_toy`, `broken_toys`) import by name.
+(`fake_vllm`, `recovery_toy`, `broken_toys`, `loop_watch`) import by name.
 """
 
 import asyncio

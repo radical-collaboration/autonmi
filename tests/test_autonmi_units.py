@@ -609,6 +609,21 @@ def test_an_agent_that_ends_without_its_result_is_nudged_once(population):
     assert all(r["status"] == "done" for r in rows.values())
 
 
+def test_a_nudge_awaits_a_slow_store_off_the_event_loop(tmp_path):
+    """The nudge puts the agent's state, and the put waits as for a slow node's manager
+    (`loop_watch`): the population's event loop runs on meanwhile. Flowgentic 0.7.0's `LoopRunner`
+    then reads the state back on the loop itself, so only the puts wait here."""
+    from loop_watch import Ticks, WaitingStore, run_watched
+
+    ticks = Ticks()
+    store = WaitingStore(ticks, waits=("put",))
+    rows = _rows(run_watched(_Reports(nudge=True), store, ticks, tmp_path, workers=2))
+    assert {a: r["nudges"] for a, r in rows.items()} == {"a0": 1, "a1": 0, "a2": 1, "a3": 0}
+    assert {a: r["finished"] for a, r in rows.items()} == {"a0": True, "a1": True, "a2": False, "a3": True}
+    assert [name for name, _ in store.seen] == ["put", "put"]
+    assert all(seen >= 3 for _, seen in store.seen), store.seen  # the loop ticked while each put waited
+
+
 def test_without_a_nudge_such_an_agent_ends_as_it_did(population):
     rows = _rows(population(_Reports(nudge=False), workers=2))
     assert {a: r["finished"] for a, r in rows.items()} == {"a0": False, "a1": True, "a2": False, "a3": True}
