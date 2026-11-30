@@ -39,10 +39,10 @@ Experimental: the API will change.
 - **Tested:** locally on Linux (CI) and macOS; under Dragon 0.15 on one node; across three nodes with
   simulations on CPUs (3,000 agents in 6 populations); with simulations on GPUs on one node, and on two
   nodes with one GPU each. The multi-node and GPU runs date from 24 Nov 2026.
-- **Needs unreleased code:** Flowgentic 0.7.0 (tagged, not on PyPI), and AsyncFlow and Workflow
-  Mini-Apps at commits of their release branches. [Getting started](getting-started.md) lists them.
-  Across nodes, populations with CPU workers need RHAPSODY 0.8.0, whose native Dragon backend has
-  `hosts=`.
+- **Dependencies:** every one is on PyPI: Flowgentic, AsyncFlow, RHAPSODY and Workflow Mini-Apps.
+  [Getting started](getting-started.md) lists the versions AUTONMI is tested with. Runs under Dragon
+  also need Dragon, from PyPI, and RaDEX, from its source. Across nodes, populations with CPU workers
+  need RHAPSODY 0.8.0, whose native Dragon backend has `hosts=`.
 
 ## What it is not
 

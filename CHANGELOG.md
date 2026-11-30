@@ -4,6 +4,10 @@ AUTONMI's notable changes, newest first, in the format of [Keep a Changelog](htt
 
 ## Unreleased
 
+## 0.1.1 - 2026-11-30
+
+AUTONMI's first release on PyPI: `pip install autonmi-py`, then `import autonmi`. PyPI refuses the name `autonmi` as too close to an existing project's, so the distribution is `autonmi-py`, as RHAPSODY's is `rhapsody-py`. Every dependency installs from PyPI, and `requirements.txt` pins the versions it is tested with: Flowgentic 0.7.1, AsyncFlow 0.8.0, RHAPSODY 0.8.0 and wfMiniAPI 0.3.0. Runs under Dragon also need Dragon, from PyPI, and RaDEX, which still installs from its source.
+
 ### Added
 
 - Releases go to PyPI. A `v*` tag uploads the wheel and the sdist to TestPyPI, installs the wheel from there in a fresh environment, then uploads the same files to PyPI, by Trusted Publishing with attestations, before it makes the GitHub release. CONTRIBUTING.md has the steps, and what a maintainer sets up once on PyPI, TestPyPI and GitHub.
@@ -16,6 +20,8 @@ AUTONMI's notable changes, newest first, in the format of [Keep a Changelog](htt
 
 ### Changed
 
+- Flowgentic 0.7.1 or later (`flowgentic[mcp]>=0.7.1,<0.8`): its `LoopRunner` calls the store off the event loop when a tool-calling agent suspends, resumes or ends, so a slow store holds no other agent of the population then either.
+- `requirements.txt` installs every dependency from PyPI: Flowgentic 0.7.1, which was its release's wheel, and AsyncFlow 0.8.0 and wfMiniAPI 0.3.0, which were commits that declared those versions. CI clones workflow-mini-apps at its tag `v0.3.0`.
 - The install is `pip install autonmi`; a clone with `requirements.txt` runs the examples and the tests. Runs under Dragon need Dragon (`pip install dragonhpc`) and RaDEX, which installs from its source: RaDEX is not on PyPI.
 - Remote-side agents (`dragon.ai.agent.batch`) are experimental and in no release: they rely on an experimental version of RHAPSODY backed by a custom Dragon wheel.
 - The README's links and images are absolute, so that they work on PyPI's page.

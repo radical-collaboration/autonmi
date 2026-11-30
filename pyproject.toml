@@ -3,13 +3,13 @@ requires = ["setuptools>=77"]  # PEP 639: the license as an SPDX expression, and
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "autonmi"
-version = "0.1.0"
+name = "autonmi-py"
+version = "0.1.1"
 description = "AUTONMI: populations of agents at HPC scale on Flowgentic, AsyncFlow, RHAPSODY, RaDEX and Dragon"
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
-authors = [{ name = "RADICAL Research Team", email = "info@radical.org" }]
+authors = [{ name = "RADICAL-Cybertools Team", email = "matteo.turilli@gmail.com" }]
 keywords = [
     "hpc",
     "ai-agents",
@@ -36,12 +36,11 @@ classifiers = [
 ]
 requires-python = ">=3.12"
 # The RADICAL packages' ranges end before a minor release AUTONMI is not tested with: a 0.x minor may break.
-# Flowgentic's `rhapsody` extra is left out: it caps RHAPSODY below 0.8. Flowgentic is not on PyPI yet, so
-# requirements.txt installs its release's wheel by URL. AsyncFlow 0.8.0 and wfMiniAPI 0.3.0 are on PyPI;
-# requirements.txt still installs the commits that declare those versions.
+# Flowgentic from 0.7.1, whose LoopRunner calls the store off the event loop, as autonmi.store.awaited needs
+# for tool-calling agents. AUTONMI names RHAPSODY itself, so of Flowgentic's extras it takes only `mcp`.
 dependencies = [
     "numpy>=2.0",
-    "flowgentic[mcp]>=0.7,<0.8",
+    "flowgentic[mcp]>=0.7.1,<0.8",
     "radical.asyncflow>=0.8,<0.9",
     "wfMiniAPI>=0.3,<0.4",
     "rhapsody-py[telemetry]>=0.8,<0.9",

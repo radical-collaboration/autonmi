@@ -41,7 +41,7 @@ dragon -w slurm -t tcp --network-prefix '^(ib|eth|en|bond)\w*$' examples/miniapp
 The campaign places the populations over the nodes: see [Placement](../concepts/placement.md). Before
 you start:
 
-- Populations with CPU workers need RHAPSODY's native backend with `hosts=`, which is not merged yet.
+- Populations with CPU workers need RHAPSODY's native backend with `hosts=`, from RHAPSODY 0.8.0.
   Without it the campaign refuses several nodes, unless every population is GPU-only (`workers=0`).
 - The run directory and the directory you start in must be on a filesystem every node shares.
 - Pick `--network-prefix` to match the fast network: a node may have several interfaces, and the

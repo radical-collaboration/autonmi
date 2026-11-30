@@ -17,7 +17,7 @@ from autonmi.population import PopulationConfig, PopulationResult
 from autonmi.scripted import ScriptedAgent
 from autonmi.telemetry import Telemetry
 
-__version__ = version("autonmi")
+__version__ = version("autonmi-py")
 
 __all__ = [
     "AgentDefinition",

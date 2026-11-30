@@ -46,11 +46,11 @@ def notes(tag: str, pyproject: str, changelog: str) -> tuple[str, bool]:
 Install from PyPI:
 
 ```bash
-pip install autonmi=={version}
+pip install autonmi-py=={version}
 ```
 
 `requirements.txt`, below, pins the dependencies at the versions this release was tested with:
-`pip install -r requirements.txt autonmi=={version}`. Runs under Dragon also need Dragon
+`pip install -r requirements.txt autonmi-py=={version}`. Runs under Dragon also need Dragon
 (`pip install dragonhpc`) and RaDEX, which installs from its source: it is not on PyPI. The documentation
 is `autonmi-{version}-docs.zip`: unzip it and open `index.html`.
 """

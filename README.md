@@ -8,7 +8,7 @@ fleet admits and routes their model calls across the model servers, and its tool
 tool calls into tasks, which AsyncFlow runs on an engine per population. RHAPSODY (L1) runs those
 tasks at scale. Dragon is the runtime underneath for distributed execution and communication. RaDEX,
 on Dragon's distributed dictionary, is the in-memory store that agents and simulations share across
-nodes: it holds the agents' state and the simulations' results. In 0.1.0 each agent runs on its own:
+nodes: it holds the agents' state and the simulations' results. So far each agent runs on its own:
 agents that talk to each other over A2A, and agents written in frameworks such as LangGraph or
 OpenClaw, are planned.
 
@@ -93,7 +93,7 @@ repository.
 Python 3.12 or 3.13:
 
 ```bash
-pip install autonmi
+pip install autonmi-py
 ```
 
 Runs under Dragon also need Dragon (`pip install dragonhpc`) and RaDEX, which installs from

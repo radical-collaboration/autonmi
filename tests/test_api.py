@@ -42,7 +42,7 @@ def test_the_top_level_exports_what_a_mini_app_and_an_application_need():
         "ToolAgent",
         "__version__",
     }
-    assert autonmi.__version__ == importlib.metadata.version("autonmi")
+    assert autonmi.__version__ == importlib.metadata.version("autonmi-py")
 
 
 @pytest.mark.parametrize(
