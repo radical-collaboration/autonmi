@@ -4,6 +4,8 @@ They need a2a-hpc, which is not on PyPI: without it they skip (requirements-call
 """
 
 import json
+import os
+import shlex
 from pathlib import Path
 
 import pytest
@@ -253,3 +255,32 @@ def test_the_checks_find_calls_made_and_served_that_do_not_match(local_campaign,
         ),
     )
     assert got["calls_made_match_calls_served"] is False
+
+
+# --- under Dragon, by hand ---------------------------------------------------------------------------
+
+# several nodes: AUTONMI_DRAGON_LAUNCH="-w slurm -t tcp --network-prefix RE", in a job of several nodes
+DRAGON_LAUNCH = os.environ.get("AUTONMI_DRAGON_LAUNCH", "-s")
+
+
+@pytest.mark.dragon
+@pytest.mark.parametrize("mode", ["scripted", "tool"])
+def test_under_dragon_agents_call_each_other_across_populations(dragon_report, mode):
+    """Each population a Dragon process of its own, with its endpoint and client, TLS and the token on."""
+    populations = int(os.environ.get("AUTONMI_DRAGON_POPULATIONS", "4"))
+    report = dragon_report(
+        "dragon_calls.py",
+        mode,
+        "16",
+        str(populations),
+        launch=shlex.split(DRAGON_LAUNCH),
+        cwd=Path(__file__).parent,
+        timeout_s=1200,
+    )
+    assert report["ok"], report["checks"]
+    calls = 16 * (2 if mode == "scripted" else 1)
+    assert report["made"] == {"reply": calls} and report["served"] == {"done": calls}
+    pops = report["populations"]
+    assert len(pops) == populations and all(p["calls"]["endpoint"]["http"].startswith("https://") for p in pops)
+    if len(report["nodes"]) > 1:  # each population's endpoint on its population's node
+        assert all(p["calls"]["endpoint"]["node"].split(".")[0] == p["host"].split(".")[0] for p in pops)

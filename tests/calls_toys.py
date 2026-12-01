@@ -1,5 +1,8 @@
 """A scripted toy whose agents call each other in the ways a test needs (`test_calls.py`).
 
+`EchoToy(agents, calls)` is `CallingToy` with called runs that reply at once, with no simulation:
+what a call itself costs, for `dragon_calls.py`'s timings.
+
 `ProbeToy(agents, target=..., nested=..., nap_s=..., deadline_s=..., fail_in=...)`: agent `a<i>`
 makes one call, to `a<i+1>` (`target="next"`), to `a<i>` itself (`"self"`), or to an id that cannot
 be called (`"nobody"`), with `deadline_s`. A called run makes a call of its own first when
@@ -35,6 +38,22 @@ def nap(x: float, s: float) -> dict:
 def reply_of(event: CallReply) -> str:
     """Return the reply's text, or `"<outcome>: <why>"` when there is none."""
     return event.text if event.outcome == "reply" else f"{event.outcome}: {event.why}"
+
+
+class EchoToy(CallingToy):
+    """`CallingToy` whose called runs double their number at once, with no simulation."""
+
+    name = "echo-toy"
+
+    def build(self, pop):
+        agent = super().build(pop)
+        step = agent.step
+
+        def answer_at_once(s: dict, event):
+            return (s, Done(str(2 * s["x"]))) if s["phase"] == "answer" else step(s, event)
+
+        agent.step = answer_at_once
+        return agent
 
 
 class ProbeToy(CallingToy):

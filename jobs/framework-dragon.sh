@@ -1,5 +1,6 @@
 #!/bin/bash
-# The framework's tests with Dragon on one node, then the conformance kit's Dragon run on the two toys.
+# The framework's tests with Dragon on one node, then the conformance kit's Dragon run on the two toys,
+# and on the two whose agents call each other where a2a-hpc is installed (requirements-calls.txt).
 # Submit with `jobs/submit framework-dragon [sbatch options] [-- pytest options]`; 32 CPUs and 30
 # minutes are enough. Writes AUTONMI_RUNS/framework-dragon-JOB/: `pytest.out`, and the kit's run
 # directories with their `conformance.json` and `kit-*.out`. Exits 0 when every step passes.
@@ -51,4 +52,12 @@ step kit-toy python -m autonmi.conformance autonmi.conformance.toy:definition --
 	--run-dir "$out/kit-toy"
 step kit-tool python -m autonmi.conformance autonmi.conformance.toy:tool_definition --dragon on --stable result \
 	--script "$AUTONMI_REPO/examples/miniapp.py" --run-dir "$out/kit-tool"
+if python -c "import a2a_hpc.api" 2>/dev/null; then
+	step kit-calling python -m autonmi.conformance autonmi.conformance.toy:calling_definition --dragon on \
+		--stable result --run-dir "$out/kit-calling"
+	step kit-calling-tool python -m autonmi.conformance autonmi.conformance.toy:calling_tool_definition --dragon on \
+		--stable result --run-dir "$out/kit-calling-tool"
+else
+	echo "kit-calling, kit-calling-tool: skipped, no a2a-hpc here"
+fi
 exit $status
