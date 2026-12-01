@@ -1,0 +1,6 @@
+# a2a-hpc, for calls between a campaign's agents (autonmi.calls), at the commit AUTONMI is tested with.
+# It is not on PyPI, and its repository needs access, so requirements.txt leaves it out:
+#   pip install -r requirements-calls.txt
+# CI installs it when it has the repository's deploy key (.github/workflows/tests.yml); without it the calls
+# tests skip.
+a2a-hpc @ git+https://github.com/radical-collaboration/a2a-hpc@d6b8ae086af0802b58b3accd5d7821f6e27a2eb0

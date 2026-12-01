@@ -12,6 +12,7 @@ their checks. `autonmi.conformance.toy` holds two small ones, a scripted and a t
 from importlib.metadata import version
 
 from autonmi.agent import AgentDefinition, AgentSpec, Check, PopulationContext, ToolAgent
+from autonmi.calls import Calls
 from autonmi.campaign import Campaign, CampaignConfig
 from autonmi.population import PopulationConfig, PopulationResult
 from autonmi.scripted import ScriptedAgent
@@ -22,6 +23,7 @@ __version__ = version("autonmi-py")
 __all__ = [
     "AgentDefinition",
     "AgentSpec",
+    "Calls",
     "Campaign",
     "CampaignConfig",
     "Check",

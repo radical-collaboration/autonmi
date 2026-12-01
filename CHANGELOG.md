@@ -6,6 +6,19 @@ AUTONMI's notable changes, newest first, in the format of [Keep a Changelog](htt
 
 ### Added
 
+- A campaign's agents can call each other (`autonmi.calls`, `CampaignConfig.calls`), over a2a-hpc, an A2A
+  transport for HPC that is not on PyPI: install it from its repository where calls are on
+  (`requirements-calls.txt`). Each population answers calls through an a2a-hpc endpoint, on an agent host of
+  their own beside its agents' host, so that a called run never waits behind the population's agents, and
+  makes its agents' calls through one a2a-hpc client. The campaign publishes the endpoints' table through the
+  store, and every population answers calls until every population's agents have ended. A call is a fresh run
+  of the called agent, which a2a-hpc's hash places; calls go one level deep. A tool-calling agent calls with
+  `PopulationContext.call_tool()`, a scripted agent with the action `Call`; the caller waits in place for the
+  reply. The definition says which ids can be called with `can_be_called(agent_id)`, and may shape a called
+  run's input with `called_input(agent_id, message)`. Called runs get rows in `app/calls-p<index>.jsonl`, the
+  calls each population's agents made get records in `populations/p<index>/calls-made.jsonl`, the agents'
+  rows get `calls_answered`, `calls_failed` and `calls_refused`, and `population.json` gets a `calls` section.
+  The conformance kit's toys gain two that call each other.
 - The documentation site, https://radical-collaboration.github.io/autonmi/, for the latest release. The release
   workflow deploys it from the tag (`.github/workflows/pages.yml`), and `pages` can be run by hand for a
   release tag. `pyproject.toml` gives it as the project's documentation.
