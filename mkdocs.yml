@@ -11,6 +11,7 @@ nav:
       - The mini-app: concepts/miniapp.md
       - Populations: concepts/populations.md
       - Agent definitions: concepts/agents.md
+      - Calls between agents: concepts/calls.md
       - Services: concepts/services.md
       - Placement: concepts/placement.md
       - Failures: concepts/failures.md

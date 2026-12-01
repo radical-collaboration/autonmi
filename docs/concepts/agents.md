@@ -126,7 +126,8 @@ keeps.
 
 ### Calls between agents
 
-These hold when the campaign's agents call each other (`CampaignConfig.calls`).
+These hold when the campaign's agents call each other (`CampaignConfig.calls`; see
+[Calls between agents](calls.md)).
 
 - **C28.** With calls on, the definition has `can_be_called(agent_id)`, a test of which ids other
   agents may call, which gives the same answer for an id every time, in every process.

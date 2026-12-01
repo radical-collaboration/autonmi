@@ -43,6 +43,13 @@ requirements: install them where you run under Dragon. Dragon is on PyPI (`pip i
 AUTONMI was tested with Dragon 0.15. RaDEX is not on PyPI: install it from its source, as
 [its README](https://github.com/radical-cybertools/radex#installation) says.
 
+For [calls between agents](concepts/calls.md), install a2a-hpc, which is not on PyPI either; it needs
+access to its repository:
+
+```bash
+uv pip install -r requirements-calls.txt
+```
+
 ## A first run
 
 A campaign of the conformance kit's toy application, 100 agents in two populations, with its stub

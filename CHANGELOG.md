@@ -26,6 +26,11 @@ AUTONMI's notable changes, newest first, in the format of [Keep a Changelog](htt
   store's `calls/` keys, and C16 the call counts. The conformance kit runs a definition with `can_be_called`
   with calls on, checks C28 before it runs and C29 to C33 in each run, and adds a run, `calls`, with few slots
   to answer calls.
+- Calls under Dragon: `tests/dragon_calls.py` runs a campaign whose agents call each other, each population a
+  Dragon process with its own endpoint and client, on one node or several, and the Dragon job runs the
+  conformance kit on the two calling toys. Each population's stats give its process's CPU time (`cpu_s`). The
+  documentation gains a page, Calls between agents, and calls in the guide, the settings, the run directory
+  and the install.
 - The documentation site, https://radical-collaboration.github.io/autonmi/, for the latest release. The release
   workflow deploys it from the tag (`.github/workflows/pages.yml`), and `pages` can be run by hand for a
   release tag. `pyproject.toml` gives it as the project's documentation.
