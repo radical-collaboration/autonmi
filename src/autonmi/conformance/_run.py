@@ -2,7 +2,7 @@
 
     python -m autonmi.conformance._run static --definition pkg.module:factory --agents 24 --run-dir DIR
     python -m autonmi.conformance._run run --definition pkg.module:factory --agents 24 --populations 2 \
-        --run-dir DIR [--runtime dragon] [--suspend-all] [--max-live 6]
+        --run-dir DIR [--runtime dragon] [--suspend-all] [--max-live 6] [--calls '{"serving": 2}']
 
 A run is a workflow mini-app, with the shape workflow-mini-apps requires: the script builds the
 engine and its telemetry, attaches `wfMiniAPI.api.MiniApp`, runs the workflow inside it (the
@@ -27,7 +27,13 @@ import time
 import traceback
 from pathlib import Path
 
-from autonmi.conformance._instrument import KIT_DIR, Instrumented, agent_ids_after_unpickling, load
+from autonmi.conformance._instrument import (
+    KIT_DIR,
+    Instrumented,
+    agent_ids_after_unpickling,
+    callable_after_unpickling,
+    load,
+)
 
 __all__ = ["main"]
 
@@ -49,6 +55,7 @@ def parse(argv=None) -> argparse.Namespace:
     p.add_argument("--mcp-servers", type=int, default=2)
     p.add_argument("--timeout", type=float, default=None, help="seconds the populations may run")
     p.add_argument("--population", default="{}", help="more PopulationConfig fields, as JSON")
+    p.add_argument("--calls", default=None, help="calls between the agents: Calls fields, as JSON")
     return p.parse_args(argv)
 
 
@@ -56,26 +63,28 @@ def parse(argv=None) -> argparse.Namespace:
 
 
 def static(a: argparse.Namespace) -> int:
-    """Check what needs no run, and write `static.json`: the findings, and the agents' ids."""
+    """Check what needs no run, and write `static.json`: the findings, the agents' ids, and whether they call."""
     out = Path(a.run_dir)
     out.mkdir(parents=True, exist_ok=True)
     findings: list[dict] = []
     ids: list[str] = []
+    calls: list[bool] = []  # one item, True, when the definition has `can_be_called`
 
     def found(name: str, ok: bool, detail: str, clause: str, fix: str = "application") -> bool:
         findings.append({"name": name, "ok": bool(ok), "detail": detail, "clause": clause, "fix": fix})
         return bool(ok)
 
     try:
-        _static(a, out, found, ids)
+        _static(a, out, found, ids, calls)
     except Exception as exc:  # noqa: BLE001 - a failure the checks did not foresee: reported, not lost
         found("the static checks run to their end", False, _error(exc), "", "either")
     finally:
-        (out / "static.json").write_text(json.dumps({"findings": findings, "ids": ids}, indent=1) + "\n")
+        record = {"findings": findings, "ids": ids, "calls": bool(calls)}
+        (out / "static.json").write_text(json.dumps(record, indent=1) + "\n")
     return 0
 
 
-def _static(a: argparse.Namespace, out: Path, found, ids: list[str]) -> None:
+def _static(a: argparse.Namespace, out: Path, found, ids: list[str], calls: list[bool]) -> None:
     try:
         factory = load(a.definition)
     except Exception as exc:  # noqa: BLE001 - reported
@@ -129,6 +138,7 @@ def _static(a: argparse.Namespace, out: Path, found, ids: list[str]) -> None:
     except Exception as exc:  # noqa: BLE001
         found("the agents' inputs pickle", False, _error(exc), "C4")
 
+    blob = None
     try:
         blob = pickle.dumps(definition)
     except Exception as exc:  # noqa: BLE001
@@ -146,6 +156,9 @@ def _static(a: argparse.Namespace, out: Path, found, ids: list[str]) -> None:
         except Exception as exc:  # noqa: BLE001
             found("the definition pickles, and unpickles in a new process", False, _error(exc), "C3")
 
+    if hasattr(definition, "can_be_called"):
+        calls.append(True)
+        _can_be_called(definition, ids, blob, found)
     agent = _built(definition, ids, out, found)
     if agent is not None:
         _task_tools(agent, found)
@@ -163,9 +176,39 @@ def _static(a: argparse.Namespace, out: Path, found, ids: list[str]) -> None:
         found("stub(replica) is a Flowgentic transport", False, _error(exc), "C6")
 
 
+def _can_be_called(definition, ids: list[str], blob: bytes | None, found) -> None:
+    """`can_be_called` gives the same answer for each id every time, here and in a new process."""
+    name = "can_be_called gives the same answer for an id every time, in every process"
+    can = definition.can_be_called
+    if not callable(can):
+        found(name, False, f"can_be_called is a {type(can).__name__}, not a function of an agent's id", "C28")
+        return
+    try:
+        first = [bool(can(i)) for i in ids]
+        again = [bool(can(i)) for i in ids]
+    except Exception as exc:  # noqa: BLE001
+        found(name, False, _error(exc), "C28")
+        return
+    problems = []
+    if first != again:
+        differ = sum(x != y for x, y in zip(first, again, strict=True))
+        problems.append(f"a second pass gave other answers for {differ} ids")
+    if blob is not None:
+        try:
+            with multiprocessing.get_context("spawn").Pool(1) as pool:
+                there = pool.apply(callable_after_unpickling, (blob, ids))
+            if there != first:
+                differ = sum(x != y for x, y in zip(first, there, strict=True))
+                problems.append(f"a new process gave other answers for {differ} ids")
+        except Exception as exc:  # noqa: BLE001
+            problems.append(f"in a new process: {_error(exc)}")
+    found(name, not problems, "; ".join(problems) or f"{sum(first)} of {len(ids)} agents can be called", "C28")
+
+
 def _built(definition, ids: list[str], out: Path, found):
     """`build` on a scratch population of the first agents; the agent it returns, or None."""
     from autonmi.agent import PopulationContext, ToolAgent
+    from autonmi.calls import Caller, Calls
     from autonmi.scripted import ScriptedAgent
     from autonmi.store import forget_store, open_store
 
@@ -177,6 +220,8 @@ def _built(definition, ids: list[str], out: Path, found):
         store_spec=spec,
         run_dir=out / "build",
         knobs=definition.knobs,
+        # a caller with no client, so that `pop.call_tool()` builds; nothing calls here
+        caller=Caller(definition, Calls()) if callable(getattr(definition, "can_be_called", None)) else None,
     )
     pop.run_dir.mkdir(parents=True, exist_ok=True)
     try:
@@ -262,7 +307,7 @@ async def run_miniapp(a: argparse.Namespace, run_dir: Path) -> int:
 
 
 async def miniapp_workflow(a: argparse.Namespace, flow, run_dir: Path, app) -> bool:
-    from autonmi import Campaign, CampaignConfig
+    from autonmi import Calls, Campaign, CampaignConfig
     from autonmi.population import PopulationConfig
     from autonmi.telemetry import Telemetry
 
@@ -282,6 +327,7 @@ async def miniapp_workflow(a: argparse.Namespace, flow, run_dir: Path, app) -> b
             population=PopulationConfig(
                 **{"workers": a.workers, "stagger_interval_s": 0.0, "max_live": a.max_live, **extra}
             ),
+            calls=Calls(**json.loads(a.calls)) if a.calls is not None else None,
         ),
         app=app,
     )

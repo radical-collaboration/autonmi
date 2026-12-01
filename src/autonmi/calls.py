@@ -32,6 +32,7 @@ import shutil
 import socket
 import time
 import uuid
+from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
@@ -40,6 +41,7 @@ from typing import TYPE_CHECKING, Any, Literal
 from flowgentic.host import Agent, AgentState, activity, current_agent
 from pydantic import BaseModel, Field
 
+from autonmi.agent import Check
 from autonmi.store import awaited
 
 if TYPE_CHECKING:
@@ -47,7 +49,7 @@ if TYPE_CHECKING:
 
     from flowgentic.host import AgentHost
 
-__all__ = ["CALL_OUTCOMES", "CallReply", "Calls", "called"]
+__all__ = ["CALL_CHECKS", "CALL_OUTCOMES", "CallReply", "Calls", "called", "checks", "records"]
 
 READY = "calls/ready/p{:03d}"
 DONE = "calls/done/p{:03d}"
@@ -63,6 +65,9 @@ deadline passed, the endpoint was lost, or the caller was cancelled); or a refus
 an id that cannot be called, a busy endpoint until the deadline, or a call from a called run)."""
 
 _CALLED = re.compile(r"^(.*)@[0-9a-f]{32}$")
+
+CALL_CHECKS: tuple[str, ...] = ("every_call_ended", "calls_made_match_calls_served", "every_called_run_has_a_row")
+"""The campaign's checks of a run's calls (`checks`), beside its other checks when calls are on."""
 
 
 @dataclass
@@ -158,7 +163,8 @@ async def coordinate(store: Any, populations: int, calls: Calls) -> dict:
     Runs in the campaign's process, beside the populations, until it puts `calls/stop`.
 
     Returns:
-        The endpoints, in population order, and when the table and the stop were put.
+        The endpoints, in population order; when the table was put; when each population said its
+        agents had ended, by its own clock; and when the stop was put.
 
     Raises:
         TimeoutError: Some populations put no endpoint within `calls.ready_timeout_s`.
@@ -166,9 +172,9 @@ async def coordinate(store: Any, populations: int, calls: Calls) -> dict:
     entries = await _gather(store, READY, populations, poll_s=0.1, timeout_s=calls.ready_timeout_s)
     await awaited(store, "put", TABLE, [{"name": e["name"], "http": e["http"]} for e in entries])
     t_table = time.time()
-    await _gather(store, DONE, populations, poll_s=0.25)
+    done = await _gather(store, DONE, populations, poll_s=0.25)
     await awaited(store, "put", STOP, time.time())
-    return {"endpoints": entries, "t_table": t_table, "t_stop": time.time()}
+    return {"endpoints": entries, "t_table": t_table, "done": done, "t_stop": time.time()}
 
 
 async def _gather(store: Any, key: str, n: int, *, poll_s: float, timeout_s: float | None = None) -> list:
@@ -218,6 +224,7 @@ class Caller:
         self.can_be_called: Callable[[str], bool] = definition.can_be_called
         self.calls = calls
         self.client: Any = None  # set before any agent starts
+        self.placement: Any = None  # the client's: which population answers an id
         self.started = 0
         self.records: list[dict] = []
 
@@ -243,6 +250,7 @@ class Caller:
                 reply = CallReply("refused", why=f"{agent_id!r} cannot be called")
             else:
                 try:
+                    record["endpoint"] = self.placement.entry_for(agent_id).name
                     with activity(AgentState.TOOL_WAIT):
                         task = await self.client.call(
                             agent_id,
@@ -490,7 +498,7 @@ async def serve(
     close the client, stop the endpoint (which cancels the calls still running), then stop `host`.
     The block calls `PopulationCalls.linger` once its agents have ended.
     """
-    from a2a_hpc.api import AgentClient, ClientSecurity, Endpoint, Entry, Table
+    from a2a_hpc.api import AgentClient, ClientSecurity, Endpoint, Entry, HashPlacement, Table
 
     calls = caller.calls
     settings = _settings(index, run_dir, calls)
@@ -518,10 +526,12 @@ async def serve(
                 settings.security.material_dir,
                 subject=settings.endpoint.name,
             )
-            client = AgentClient(Table(Entry(**e) for e in table), settings.client, security)
+            entries = Table(Entry(**e) for e in table)
+            placement = HashPlacement(entries)  # the client's own default, kept to record each call's endpoint
+            client = AgentClient(entries, settings.client, security, placement=placement)
             await client.start()
             try:
-                caller.client = client
+                caller.client, caller.placement = client, placement
                 yield serving
             finally:
                 # not in a2a_hpc.api: counters of the client's own, for the population's stats
@@ -529,7 +539,7 @@ async def serve(
                     k: getattr(client, k, None)
                     for k in ("sent", "resubmitted", "busy_retries", "busy_ended", "push_rescued")
                 }
-                caller.client = None
+                caller.client = caller.placement = None
                 await client.close()
         finally:
             serving.summary = await endpoint.stop()
@@ -558,3 +568,123 @@ def _settings(index: int, run_dir: Path, calls: Calls) -> Any:
 def _called_input(definition: Any) -> Callable[[str, str], Any]:
     """Return the definition's `called_input`, or one that gives the message itself."""
     return getattr(definition, "called_input", None) or (lambda _agent_id, message: message)
+
+
+# --- the run's checks ----------------------------------------------------------------------------
+
+
+def records(run_dir: str | Path) -> tuple[dict[str, list[dict]], dict[str, list[dict]], dict[str, dict]]:
+    """Read a run's calls, population by population, by the population's name (`p000`, ...).
+
+    Returns:
+        The records of the calls each population's agents made (`populations/p<index>/calls-made.jsonl`),
+        the rows of the called runs it answered (`app/calls-p<index>.jsonl`), and the `calls` section of
+        its stats (`populations/p<index>/population.json`), empty for a population without one.
+    """
+    run = Path(run_dir)
+    made = {p.parent.name: _jsonl(p) for p in sorted(run.glob("populations/p*/calls-made.jsonl"))}
+    served = {p.stem.split("-", 1)[1]: _jsonl(p) for p in sorted(run.glob("app/calls-p*.jsonl"))}
+    stats = {
+        p.parent.name: json.loads(p.read_text()).get("calls") or {}
+        for p in sorted(run.glob("populations/p*/population.json"))
+    }
+    return made, served, stats
+
+
+def checks(run_dir: str | Path) -> list[Check]:
+    """Check a run's calls from its directory: the checks `CALL_CHECKS` names, in that order.
+
+    - `every_call_ended`: every call made has a record whose outcome is one of `CALL_OUTCOMES`, and
+      each population wrote as many records as calls its agents started.
+    - `calls_made_match_calls_served`: every reply matches a called run that ended done, by message
+      id; every called run matches a call made, and ran in the population the call was sent to. A
+      message id with more than one called run, as when a client sent a call again to an endpoint
+      it took for lost, fails the check only if no population's client sent a call again.
+    - `every_called_run_has_a_row`: each population wrote one row for every run its endpoint
+      started, and the rows' statuses are its serving host's outcomes.
+    """
+    made, served, stats = records(run_dir)
+    return [
+        _every_call_ended(made, stats),
+        _made_match_served(made, served, stats),
+        _every_run_has_a_row(served, stats),
+    ]
+
+
+def _jsonl(path: Path) -> list[dict]:
+    return [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
+
+
+def _every_call_ended(made: dict[str, list[dict]], stats: dict[str, dict]) -> Check:
+    calls = [r for rs in made.values() for r in rs]
+    odd = [r.get("message_id") for r in calls if r.get("outcome") not in CALL_OUTCOMES]
+    unrecorded = {}
+    for name, s in stats.items():
+        m = s.get("made") or {}
+        written = len(made.get(name, []))
+        if not s or not m.get("started") == m.get("recorded") == written:
+            unrecorded[name] = {"started": m.get("started"), "recorded": m.get("recorded"), "written": written}
+    detail = {
+        "calls": len(calls),
+        "outcomes": dict(Counter(r.get("outcome") for r in calls)),
+        "odd_outcomes": odd[:20],
+        "unrecorded": unrecorded,  # per population: calls started, recorded, and written to its file
+    }
+    return Check("every_call_ended", bool(stats) and not odd and not unrecorded, detail)
+
+
+def _made_match_served(made: dict[str, list[dict]], served: dict[str, list[dict]], stats: dict[str, dict]) -> Check:
+    calls = {r["message_id"]: r for rs in made.values() for r in rs}
+    runs: dict[str, list[tuple[str, dict]]] = defaultdict(list)
+    for name, rows in served.items():
+        for row in rows:
+            runs[row["message_id"]].append((name, row))
+    unanswered = sorted(
+        m
+        for m, r in calls.items()
+        if r.get("outcome") == "reply" and not any(x.get("status") == "done" for _, x in runs[m])
+    )
+    unmade = sorted(m for m in runs if m not in calls)
+    elsewhere = sorted(
+        f"{m}: sent to {calls[m].get('endpoint')}, ran in {name}"
+        for m, ran in runs.items()
+        if m in calls
+        for name, _ in ran
+        if name != calls[m].get("endpoint")
+    )
+    repeated = sorted(m for m, ran in runs.items() if len(ran) > 1)
+    resubmitted = sum((s.get("client") or {}).get("resubmitted") or 0 for s in stats.values())
+    ok = not unanswered and not unmade and not elsewhere and (not repeated or resubmitted > 0)
+    detail = {
+        "calls": len(calls),
+        "called_runs": sum(len(ran) for ran in runs.values()),
+        "replies_without_a_done_run": unanswered[:20],
+        "runs_without_a_call": unmade[:20],
+        "runs_elsewhere": elsewhere[:20],
+        "repeated": repeated[:20],  # message ids with more than one called run
+        "resubmitted": resubmitted,  # calls the clients sent again, which may repeat a run
+    }
+    return Check("calls_made_match_calls_served", ok, detail)
+
+
+def _every_run_has_a_row(served: dict[str, list[dict]], stats: dict[str, dict]) -> Check:
+    problems = {}
+    for name, s in stats.items():
+        rows = served.get(name, [])
+        runs = (s.get("served") or {}).get("runs")
+        ids = [r.get("run_id") for r in rows]
+        outcomes = (s.get("serving_host") or {}).get("outcomes")
+        statuses = Counter(r.get("status") for r in rows)
+        found = []
+        if runs != len(rows):
+            found.append(f"{runs} runs started, {len(rows)} rows")
+        if len(set(ids)) != len(ids):
+            found.append(f"{len(ids) - len(set(ids))} run ids twice")
+        if outcomes is None:
+            found.append("no serving host's report")
+        elif Counter(outcomes) != statuses:
+            found.append(f"the serving host's outcomes {outcomes}, the rows' statuses {dict(statuses)}")
+        if found:
+            problems[name] = "; ".join(found)
+    detail = {"rows": sum(len(r) for r in served.values()), "problems": problems}
+    return Check("every_called_run_has_a_row", bool(stats) and not problems, detail)

@@ -416,9 +416,9 @@ class Campaign:
         With `calls`, mint the run's TLS and token material first, into `run_dir/calls/sec`, and
         meet the populations through the store (`autonmi.calls.coordinate`): publish the endpoint
         table once every population is ready, and tell them to stop once every one's agents have
-        ended. A population that puts no endpoint within `Calls.ready_timeout_s` fails the run as a
-        failed population does. Delete the material once the populations have ended, whatever
-        happened.
+        ended; record the endpoints, and when each step was taken, in `app/calls.json`. A
+        population that puts no endpoint within `Calls.ready_timeout_s` fails the run as a failed
+        population does. Delete the material once the populations have ended, whatever happened.
 
         Returns:
             The populations' results, in order; also kept in `results`.
@@ -505,6 +505,10 @@ class Campaign:
             coordinator.exception() if coordinator is not None and coordinator in done else None
         )
         if not failed and lost_calls is None and not pending:
+            if coordinator is not None:  # the endpoints, and when each step was taken
+                (self.run_dir / "app").mkdir(parents=True, exist_ok=True)
+                record = json.dumps(coordinator.result(), indent=1, default=str)
+                (self.run_dir / "app" / "calls.json").write_text(record + "\n")
             return [t.result() for t in tasks]
         if coordinator is not None and not coordinator.done():
             coordinator.cancel()
@@ -648,8 +652,9 @@ class Campaign:
         """Check the run: the application's checks, then the campaign's own.
 
         The application's are `definition.verify(rows, store)`. The campaign's are
-        `every_agent_has_a_row`, `every_done_agent_has_its_result` and, without `app`,
-        `population_telemetry_complete`. Write them all into `app/checks.json`, keep them in
+        `every_agent_has_a_row`, `every_done_agent_has_its_result`, without `app`
+        `population_telemetry_complete`, and with `calls` the checks of the calls
+        (`autonmi.calls.checks`). Write them all into `app/checks.json`, keep them in
         `checks`, and emit each as an `autonmi.Check` event on the engine's telemetry, when it has
         one. With `app`, register the run's components and checks with it, so that the run's
         `app.verify()` checks the whole run.
@@ -670,6 +675,8 @@ class Campaign:
             )
         )
         checks.append(_every_done_agent_has_its_result(rows))
+        if self.config.calls is not None:
+            checks += _calls.checks(self.run_dir)
         if self.app is None:  # with a MiniApp, the run's verify() checks every population's part
             checks.append(
                 Check(  # a population without RHAPSODY's telemetry has no checkpoint to check

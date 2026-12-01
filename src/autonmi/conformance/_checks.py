@@ -16,7 +16,8 @@ from collections import Counter
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
-from autonmi.agent import ROW_FIELDS, TASK_COUNTS
+from autonmi.agent import CALL_COUNTS, ROW_FIELDS, TASK_COUNTS
+from autonmi.calls import CALL_CHECKS, records
 from autonmi.campaign import _split
 from autonmi.conformance._instrument import KIT_DIR
 
@@ -45,7 +46,8 @@ CLAUSES = {
     "C9": "A scripted agent uses each `call_id` once.",
     "C10": "Callbacks (`on_call`, `on_task`, `on_done`, and a scripted agent's `lookup`, `remember` and "
     "`report`) are quick and never block the event loop, and no code catches `asyncio.CancelledError`.",
-    "C11": "The store's keys under `script/` and `loop/` are AUTONMI's: they hold suspended agents' state.",
+    "C11": "The store's keys under `script/`, `loop/` and `calls/` are AUTONMI's: they hold suspended agents' "
+    "state and the populations' endpoints.",
     "C12": "An agent should keep what it needs to go on in its saved state and the store, so that it can "
     "resume in another process; not required until a population's agents can resume elsewhere.",
     # rows and checks
@@ -70,6 +72,19 @@ CLAUSES = {
     "C26": "The run's report counts the agents by how they ended, and the campaign's check "
     "`every_done_agent_has_its_result` fails a run in which an agent ended done without its result.",
     "C27": "Each component's telemetry is complete, and the run's `MiniApp` report says so.",
+    # calls between agents
+    "C28": "With calls on, the definition has `can_be_called(agent_id)`, a test of which ids other agents may "
+    "call, which gives the same answer for an id every time, in every process.",
+    "C29": "The stub, the agent's tools and its callbacks but `on_done` also serve called runs: runs of the "
+    "population's agent whose ids are not ids of `agents()` (`autonmi.calls.called(run_id)` gives the id called).",
+    "C30": "A call runs as a fresh run of the agent, in the population that a2a-hpc's hash names, on a host of its "
+    "own: it never waits behind the population's agents and takes none of `max_live`'s slots.",
+    "C31": "Every call an agent makes ends in a reply, a failure or a refusal, and AUTONMI records it on the "
+    "caller's side.",
+    "C32": "AUTONMI writes a row for every called run to `<run>/app/calls-p<index>.jsonl`, and calls made match "
+    "calls served, across the populations.",
+    "C33": "Every population answers calls until every population's agents have ended.",
+    "C34": "A called run's own calls are refused (calls go one level deep).",
 }
 
 # the campaign's own checks, which it writes beside the application's (app/checks.json, the run's report)
@@ -78,6 +93,7 @@ CAMPAIGN_CHECKS = (
     "every_done_agent_has_its_result",
     "every_population_ran",
     "population_telemetry_complete",
+    *CALL_CHECKS,
 )
 
 # the clauses that AUTONMI's checks of a run check: the campaign's own, and those it adds to the run's
@@ -90,6 +106,9 @@ _RUN_CHECKS = {
     "simulation_tasks_match_the_application": ("C15", "C22"),
     "fleet_calls_match_the_rows": ("C23",),
     "tokens_match_the_servers": ("C23",),
+    "every_call_ended": ("C31",),
+    "calls_made_match_calls_served": ("C30", "C32"),
+    "every_called_run_has_a_row": ("C32",),
 }
 
 
@@ -154,9 +173,16 @@ class RunResult:
 
 
 def check_run(
-    run: Path, label: str, ids: list[str], populations: int, *, suspended: bool = False, output: str = ""
+    run: Path,
+    label: str,
+    ids: list[str],
+    populations: int,
+    *,
+    suspended: bool = False,
+    calls: bool = False,
+    output: str = "",
 ) -> RunResult:
-    """Every check of one run, from its directory."""
+    """Every check of one run, from its directory; with `calls`, of the calls its agents made too."""
     out: list[Finding] = []
 
     def found(name: str, ok: bool, detail: str = "", clause: str = "", fix: str = "application", skipped=False):
@@ -253,6 +279,8 @@ def check_run(
 
     for a, r in rows.items():
         r["kit_tasks_ok"] = (tasks.get(a) or {}).get("ok", 0)
+    made, served, call_stats = records(run) if calls else ({}, {}, {})
+    called_rows = [r for rs in served.values() for r in rs]
     if rows:
         if not any("tasks_ok" in r for r in rows.values()):
             found(
@@ -351,14 +379,16 @@ def check_run(
             "C27",
             "framework",
         )
-        calls = export.calls - export.failed_calls
-        in_rows = sum(r.get("model_calls") or 0 for r in rows.values())
-        detail = "" if calls == in_rows else f"export {calls} ({export.failed_calls} failed besides), rows {in_rows}"
+        succeeded = export.calls - export.failed_calls
+        in_rows = sum(r.get("model_calls") or 0 for r in [*rows.values(), *called_rows])  # called runs' too
+        detail = (
+            "" if succeeded == in_rows else f"export {succeeded} ({export.failed_calls} failed besides), rows {in_rows}"
+        )
         if detail and problems_with_rows:
             detail += "; the rows are incomplete (see 'one row per agent')"
         found(
             "the rows' model calls equal the export's successful calls",
-            calls == in_rows,
+            succeeded == in_rows,
             detail,
             "C23",
             "either" if problems_with_rows else "framework",
@@ -454,6 +484,9 @@ def check_run(
                 "framework",
             )
 
+    if calls:
+        _check_calls(run, rows, made, served, call_stats, found, blame, after)
+
     # --- tasks run again ---
     reruns = [r for name in expected for r in (_json(kit / f"rerun-{name}.json") or [])]
     if (kit / "run.json").exists() and (_json(kit / "run.json") or {}).get("args", {}).get("rerun"):
@@ -507,10 +540,77 @@ def check_run(
             stats = _json(run / "populations" / name / "population.json") or {}
             runner = (stats.get("runner") or {}).get("suspensions")
             in_rows = sum(rows[a].get("suspensions") or 0 for a in expected[name] if a in rows)
+            in_rows += sum(r.get("suspensions") or 0 for r in served.get(name, []))  # its called runs'
             if runner != in_rows:
                 diff.append(f"{name}: the runner {runner}, the rows {in_rows}")
         found("the runners' suspensions equal the rows'", not diff, "; ".join(diff), "C21", "framework")
     return RunResult(label, rows, out, broke)
+
+
+def _check_calls(run: Path, rows: dict, made: dict, served: dict, stats: dict, found, blame: str, after: str) -> None:
+    """Check the calls a run's agents made, beside the campaign's own checks (`autonmi.calls.checks`)."""
+    calls = [r for rs in made.values() for r in rs]
+    if not calls:
+        found(
+            "the agents call each other",
+            True,
+            "skipped: the stub's agents made no call, so C29 to C33 are not exercised",
+            "C29, C30, C31, C32, C33",
+            skipped=True,
+        )
+        return
+    called = [r for rs in served.values() for r in rs]
+    statuses = Counter(r.get("status") for r in called)
+    undone = [r.get("run_id") for r in called if r.get("status") != "done"]
+    first = next((f"{r.get('run_id')}: {r.get('error')}" for r in called if r.get("error")), "")
+    found(
+        "under the stub, every called run ends done",
+        bool(called) and not undone,
+        (
+            f"{len(undone)} of {len(called)} called runs did not end done ({_some(undone)}); statuses {dict(statuses)}"
+            + (f"; first error: {first[:400]}" if first else "")
+            + after
+        )
+        if undone
+        else ("" if called else f"{len(calls)} calls made, no called run" + after),
+        "C29",
+        blame,
+    )
+    by_caller: dict[str, Counter] = {}
+    for r in calls:
+        by_caller.setdefault(r.get("caller"), Counter())[r.get("outcome")] += 1
+    wrong = [
+        f"{a}: {', '.join(f'{k} {r.get(k)} vs {(by_caller.get(a) or {}).get(o, 0)}' for k, o in CALL_COUNTS.items())}"
+        for a, r in rows.items()
+        if any(r.get(k) != (by_caller.get(a) or {}).get(o, 0) for k, o in CALL_COUNTS.items())
+    ]
+    found(
+        "AUTONMI's call counts in each row equal the calls' records",
+        not wrong,
+        f"{len(wrong)} agents differ (row vs records): {_some(wrong, 3)}" if wrong else "",
+        "C31",
+        "framework",
+    )
+    coordinator = _json(run / "app" / "calls.json") or {}
+    problems = []
+    if len(coordinator.get("done") or []) != len(stats):
+        problems.append(
+            f"the campaign heard {len(coordinator.get('done') or [])} of {len(stats)} populations end (app/calls.json)"
+        )
+    for name, s in stats.items():
+        t = s.get("times") or {}
+        if "agents_done" not in t or "stop" not in t or t["stop"] < t["agents_done"]:
+            problems.append(f"{name} did not answer calls from its agents' end to the campaign's stop: times {t}")
+    lost = [r.get("message_id") for r in calls if "endpoint was lost" in (r.get("why") or "")]
+    if lost:
+        problems.append(f"{len(lost)} calls found their endpoint gone: {_some(lost)}")
+    found(
+        "every population answers calls until every population's agents have ended",
+        not problems,
+        "; ".join(problems),
+        "C33",
+        "framework",
+    )
 
 
 def compare(base: RunResult, other: RunResult, stable: tuple[str, ...]) -> Finding:
