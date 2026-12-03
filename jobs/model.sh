@@ -18,6 +18,11 @@
 # The model's settings, from jobs/local.env or the environment, Qwen3-8B's by default:
 # AUTONMI_MODEL_NAME (the served name, Qwen3-8B) and AUTONMI_TOOL_PARSER (hermes).
 #
+# More of vLLM's settings: AUTONMI_VLLM_ARGS, options added to every `vllm serve` (a later
+# `--max-model-len` replaces the 32,768 below), and AUTONMI_VLLM_ENV, NAME=VALUE pairs separated by
+# spaces, put in every server's environment. vLLM's defaults are not the fastest settings on every GPU;
+# the job prints the attention backend each server chose. For AMD GPUs see jobs/model-rocm.sh.
+#
 # The reasoning knob: with AUTONMI_REASONING set to a reasoning parser (`qwen3` for Qwen3-8B,
 # `nemotron_v3` for Nemotron 3), the servers split the model's thinking from its answer and honour a
 # per-request thinking budget (`thinking_token_budget`, vLLM 0.19), counted from
@@ -65,7 +70,8 @@ stop_all() {
 start_server() { # index
 	local i=$1
 	echo "=== start $(date -Is), job $SLURM_JOB_ID, start ${SLURM_RESTART_COUNT:-0}" >> "$run/vllm-$i.log"
-	CUDA_VISIBLE_DEVICES=${devices[$i]} vllm serve "$AUTONMI_MODEL" --served-model-name "${AUTONMI_MODEL_NAME:-Qwen3-8B}" \
+	# shellcheck disable=SC2086
+	env ${AUTONMI_VLLM_ENV:-} CUDA_VISIBLE_DEVICES="${devices[$i]}" vllm serve "$AUTONMI_MODEL" --served-model-name "${AUTONMI_MODEL_NAME:-Qwen3-8B}" \
 		--host 0.0.0.0 --port "${ports[$i]}" --enable-prefix-caching --enable-auto-tool-choice \
 		--tool-call-parser "${AUTONMI_TOOL_PARSER:-hermes}" --enable-prompt-tokens-details \
 		--gpu-memory-utilization 0.9 --max-model-len 32768 "${parallel[@]}" "${reasoning[@]}" ${AUTONMI_VLLM_ARGS:-} \
@@ -91,6 +97,7 @@ for i in "${!devices[@]}"; do
 	echo "http://$(hostname -s):${ports[$i]}" >> "$run/endpoints.tmp"
 	echo "vLLM $i (devices ${devices[$i]}) ready in $(( $(date +%s) - t0 )) s on port ${ports[$i]}"
 	grep "GPU KV cache size" "$run/vllm-$i.log" | tail -1 || true
+	grep -oE "Using [A-Z0-9_]+ (attention )?backend" "$run/vllm-$i.log" | tail -1 || true
 done
 mv "$run/endpoints.tmp" "$run/endpoints"
 while [ ! -e "$run/stop" ]; do

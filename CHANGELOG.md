@@ -6,6 +6,12 @@ AUTONMI's notable changes, newest first, in the format of [Keep a Changelog](htt
 
 ### Added
 
+- `jobs/model-rocm.sh` and `jobs/submit model-rocm`: the model job for a node of AMD Instinct GPUs, with a ROCm build
+  of vLLM run from an apptainer image, one server per GPU. It serves with `VLLM_ROCM_USE_AITER=1` and
+  `--attention-backend ROCM_AITER_UNIFIED_ATTN` by default: with vLLM's own choice of backend, one MI355X took 59 s for
+  a 100,000-token prompt that this backend answers in 6 s (the documentation's Model servers page, "AMD GPUs").
+- `AUTONMI_VLLM_ENV`: `NAME=VALUE` pairs put in every vLLM server's environment. The model jobs print the attention
+  backend each server chose.
 - The documentation site, https://radical-collaboration.github.io/autonmi/, for the latest release. The release
   workflow deploys it from the tag (`.github/workflows/pages.yml`), and `pages` can be run by hand for a
   release tag. `pyproject.toml` gives it as the project's documentation.
