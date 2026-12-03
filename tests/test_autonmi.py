@@ -119,7 +119,8 @@ def test_against_model_servers(tmp_path):
 
     with FakeVllm(ToolStub(), key="secret") as a, FakeVllm(ToolStub(), key="secret") as b:
         endpoints, key = _fleet(tmp_path, (a, b))
-        summary = _run(tmp_path / "run", WITHOUT_LOOKUPS, *_against(endpoints, key, "--vllm-interval", "0.2"))
+        options = ("--vllm-interval", "0.2", "--chat-template-args", '{"reasoning_strength": "low"}')
+        summary = _run(tmp_path / "run", WITHOUT_LOOKUPS, *_against(endpoints, key, *options))
         served = a.counts["request_success_total"] + b.counts["request_success_total"]
         sent = a.requests[0] if a.requests else {}
         both = bool(a.requests) and bool(b.requests)
@@ -128,8 +129,8 @@ def test_against_model_servers(tmp_path):
     assert checks["tokens_match_the_servers"]["ok"], checks["tokens_match_the_servers"]
     assert summary["model_servers"]["requests"] == served == summary["model_calls"]
     assert both  # both replicas served
-    assert sent["temperature"] == 0 and sent["max_tokens"] == 512
-    assert sent["chat_template_kwargs"] == {"enable_thinking": False}
+    assert sent["temperature"] == 0 and sent["max_tokens"] == 4096  # the mini-app's default
+    assert sent["chat_template_kwargs"] == {"reasoning_strength": "low"}  # in place of the settings' default
     assert "secret" not in (tmp_path / "run" / "campaign.json").read_text()
 
 

@@ -5,10 +5,11 @@ and reports their sum. Agents with an even index suspend while a simulation runs
 - `Toy` is scripted: its step asks the model how many simulations to run (the stub answers 3 or 4,
   by agent) and runs them at once (`SimulateAll`, a fan-out with a barrier).
 - `ToolToy` is tool-calling: its model looks the agent's first number up on an MCP server
-  (`lookup`), calls `double` once per number, then `report`. Each `double` writes its value to the
-  population's store, as a tensor, under the key it returns; `report` reads the values back by the
-  keys the model passes on. Its stub plays that model from the messages alone, so that a fake model
-  server can serve it too.
+  (`lookup`), calls `double` once per number, then `report`. The agent's input says how many
+  numbers it has, so that a model that follows it reports the sum the checks expect. Each `double`
+  writes its value to the population's store, as a tensor, under the key it returns; `report` reads
+  the values back by the keys the model passes on. Its stub plays that model from the messages
+  alone, so that a fake model server can serve it too.
 
 Two more toys call each other, for campaigns with calls on (`autonmi.calls`):
 - `CallingToy` is scripted: agent `a<i>` calls the agents after it, `a<i+1>`, `a<i+2>`, ..., one
@@ -276,9 +277,14 @@ class ToolToy(Toy):
         self.knobs = {"agents": agents, "lookups": lookups}
 
     def agents(self):
-        """Yield agent `a<i>`, whose input asks it to double its numbers and report their sum."""
+        """Yield agent `a<i>`, whose input names its `wanted(i)` numbers and asks for the sum of their doubles."""
         for i in range(self.knobs["agents"]):
-            yield AgentSpec(f"a{i}", f"You are agent a{i}. Double your numbers one by one, then report their sum.")
+            first = "your first number, which `lookup` gives," if self.knobs["lookups"] else f"{i}"
+            yield AgentSpec(
+                f"a{i}",
+                f"You are agent a{i}. Your numbers are {first} and the {wanted(i) - 1} whole numbers after it. "
+                "Double them one by one, then report the sum of the doubles.",
+            )
 
     def stub(self, replica: int) -> ToolStub:
         """Return the tool-calling toy's stub."""
@@ -340,7 +346,8 @@ class ToolToy(Toy):
         if self.knobs["lookups"]:
             tools.insert(0, LOOKUP)
         return ToolAgent(
-            system_prompt="Double numbers with `double`, then report their sum with `report`.",
+            system_prompt="Double each number with `double`, which returns a key. Then call `report` once, "
+            "with every key, and stop.",
             tools=tools,
             max_model_calls=10,
             on_task=on_task,

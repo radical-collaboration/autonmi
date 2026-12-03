@@ -34,6 +34,15 @@ AUTONMI's notable changes, newest first, in the format of [Keep a Changelog](htt
 - The documentation site, https://radical-collaboration.github.io/autonmi/, for the latest release. The release
   workflow deploys it from the tag (`.github/workflows/pages.yml`), and `pages` can be run by hand for a
   release tag. `pyproject.toml` gives it as the project's documentation.
+- `examples/miniapp.py --chat-template-args JSON`: the chat-template arguments sent with every model call
+  (`ModelSettings.thinking_off`), for a model whose template takes other arguments than Qwen3's.
+
+### Changed
+
+- The tool-calling toy's agents are told their numbers: the first, which `lookup` gives, and how many follow.
+  Before, only the stub knew how many, so a model server could not report the sum the checks expect.
+- `examples/miniapp.py --max-tokens` defaults to 4096, from 512, which a model that reasons before it
+  answers can spend on reasoning alone.
 
 ### Changed
 
