@@ -67,7 +67,8 @@ checks, `tokens_match_the_servers` among them, pass.
 ## The model job on Slurm
 
 `jobs/submit model FLEET [sbatch options]` submits `jobs/model.sh` with the cluster's settings from
-`jobs/local.env` (see [Run under Dragon](dragon.md#on-slurm)). It starts one `vllm serve` per GPU of the
+`jobs/local.env` (see [Run under Dragon](dragon.md#on-slurm)). It is written for NVIDIA GPUs; for AMD
+GPUs see [below](#amd-gpus). It starts one `vllm serve` per GPU of the
 job, one at a time, and writes into `FLEET`: `endpoints` and `api-key`, `gpu.csv` (`nvidia-smi` every
 second) and a log per server.
 
@@ -92,8 +93,45 @@ jobs/submit model FLEET --cpus-per-task=8 --mem=64G --time=01:30:00
 | `AUTONMI_REASONING` | unset: no parser, and requests with a thinking budget fail | vLLM's reasoning parser, such as `qwen3` |
 | `AUTONMI_REASONING_START`, `AUTONMI_REASONING_END` | `<think>`, `</think>` | what starts and ends the thinking |
 | `AUTONMI_TP` | 1 | GPUs per server (tensor parallelism) |
-| `AUTONMI_VLLM_ARGS` | | more `vllm serve` options |
+| `AUTONMI_VLLM_ARGS` | | more `vllm serve` options; they come last, so a `--max-model-len` here replaces the 32,768 |
+| `AUTONMI_VLLM_ENV` | | `NAME=VALUE` pairs separated by spaces, put in every server's environment |
 | `AUTONMI_VLLM_RESTARTS` | 3 | restarts of a server that dies |
+
+Once a server answers, the job prints its KV cache size and the attention backend vLLM chose. Check
+the backend: vLLM's defaults are not the fastest settings on every GPU.
+
+## AMD GPUs
+
+`jobs/submit model-rocm FLEET [sbatch options]` submits `jobs/model-rocm.sh`: the same job for a node
+of AMD Instinct GPUs, with a ROCm build of vLLM run from an apptainer image. It starts one server per
+GPU, each pinned with `HIP_VISIBLE_DEVICES`, writes the same files into `FLEET` (`gpu.csv` from
+`rocm-smi`), and restarts and stops as `jobs/model.sh` does. It has no `AUTONMI_TP`.
+
+Left to its defaults, a ROCm build of vLLM can pick its Triton attention, which is slow on long
+prompts. The job therefore serves with AITER's unified attention unless told otherwise. On one MI355X
+(288 GB), a 30B model quantized to MXFP4 and a context of 131,072 tokens:
+
+| Requests at once, tokens each | vLLM's defaults | `VLLM_ROCM_USE_AITER=1` and `--attention-backend ROCM_AITER_UNIFIED_ATTN` |
+|---|---|---|
+| 1 of 100,000 | 59 s | 6 s |
+| 4 of 100,000 | 129 s | 14 s |
+| 8 of 25,000 | 33 s | 7 s |
+
+Each request generated 200 tokens. The variable alone changes nothing: the backend has to be named.
+`--max-num-batched-tokens` is best left at vLLM's default: 131,072 gave no speed-up and shrank the KV
+cache from 10.2 M to 3.9 M tokens.
+
+| Variable | Default | What it sets |
+|---|---|---|
+| `AUTONMI_SIF` | required | the apptainer image with vLLM |
+| `AUTONMI_BIND` | | directories bound into the container, separated by commas: where the model and `FLEET` are |
+| `AUTONMI_SERVERS` | the node's GPUs (`SLURM_GPUS_ON_NODE`), else 8 | servers, one per GPU from GPU 0 |
+| `AUTONMI_VLLM_ENV` | `VLLM_ROCM_USE_AITER=1` | the servers' environment; empty for none |
+| `AUTONMI_ATTENTION` | `ROCM_AITER_UNIFIED_ATTN` | vLLM's `--attention-backend`; empty for vLLM's choice |
+| `AUTONMI_AITER_DIR` | | a writable directory on a shared file system for a copy of the image's AITER package, bound over the original: AITER compiles kernels into its package directory on first use, and an image is read-only. Without it, an image whose AITER kernels are not compiled yet fails at start with `No module named 'aiter.jit.module_aiter_core'` |
+
+The model's variables (`AUTONMI_MODEL`, `AUTONMI_MODEL_NAME`, `AUTONMI_TOOL_PARSER`, `AUTONMI_REASONING`
+and its two markers, `AUTONMI_VLLM_ARGS`, `AUTONMI_VLLM_RESTARTS`) are those of the table above.
 
 ## A model larger than one GPU
 

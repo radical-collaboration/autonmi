@@ -4,6 +4,8 @@
 #   jobs/submit model            FLEET_DIR [sbatch options]                the model servers' GPU job: one vLLM
 #                                                                          server per GPU (--gres), or per
 #                                                                          AUTONMI_TP GPUs
+#   jobs/submit model-rocm       FLEET_DIR [sbatch options]                the same on AMD GPUs, with vLLM from an
+#                                                                          apptainer image (jobs/model-rocm.sh)
 #   jobs/submit framework-dragon [sbatch options] [-- pytest options]      the framework's tests with Dragon and
 #                                                                          the conformance kit's Dragon run
 #
@@ -18,16 +20,16 @@ AUTONMI_REPO=$(cd "$(dirname "$0")/.." && pwd)
 export AUTONMI_REPO
 # shellcheck source=/dev/null
 source "$AUTONMI_REPO/jobs/local.env"
-what=${1:?model or framework-dragon}
+what=${1:?model, model-rocm or framework-dragon}
 shift
 case $what in
-model)
+model | model-rocm)
 	fleet=$(realpath -m "${1:?fleet directory}"); shift
 	mkdir -p "$fleet"
 	gres=(--gres="$SLURM_GPU_GRES")
 	for a in "$@"; do case $a in --gres*) gres=() ;; esac; done # a --gres among the options replaces the default
 	sbatch -A "$SLURM_ACCOUNT" -p "$SLURM_GPU_PARTITION" "${gres[@]}" --requeue --open-mode=append \
-		-o "$fleet/model-%j.out" "$@" "$AUTONMI_REPO/jobs/model.sh" "$fleet"
+		-o "$fleet/model-%j.out" "$@" "$AUTONMI_REPO/jobs/$what.sh" "$fleet"
 	;;
 framework-dragon)
 	mkdir -p "$AUTONMI_RUNS"
