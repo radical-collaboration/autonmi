@@ -256,7 +256,7 @@ class Caller:
                     reply = CallReply("failed", why="no reply before the deadline")
                 except EndpointLost as exc:
                     reply = CallReply("failed", why=f"the agent's endpoint was lost: {exc}"[:500])
-                except Exception as exc:  # noqa: BLE001 - a2a-sdk's own errors, which a2a_hpc.api does not name: the caller reads them
+                except Exception as exc:  # noqa: BLE001 - a2a-sdk's A2AError (the endpoint refused the message), or other: the caller reads it
                     reply = CallReply("failed", why=f"{type(exc).__name__}: {exc}"[:500])
                 else:
                     record["task_id"] = task.id
@@ -527,7 +527,7 @@ async def serve(
                 # not in a2a_hpc.api: counters of the client's own, for the population's stats
                 serving.client = {
                     k: getattr(client, k, None)
-                    for k in ("sent", "resubmitted", "busy_retries", "busy_ended", "push_rescued")
+                    for k in ("sent", "resubmitted", "busy_retries", "busy_ended", "push_rescued", "connect_retries")
                 }
                 caller.client = None
                 await client.close()
