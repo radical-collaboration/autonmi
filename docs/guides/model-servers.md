@@ -128,7 +128,7 @@ cache from 10.2 M to 3.9 M tokens.
 | `AUTONMI_SERVERS` | the node's GPUs (`SLURM_GPUS_ON_NODE`), else 8 | servers, one per GPU from GPU 0 |
 | `AUTONMI_VLLM_ENV` | `VLLM_ROCM_USE_AITER=1` | the servers' environment; empty for none |
 | `AUTONMI_ATTENTION` | `ROCM_AITER_UNIFIED_ATTN` | vLLM's `--attention-backend`; empty for vLLM's choice |
-| `AUTONMI_AITER_DIR` | | a writable directory on a shared file system for a copy of the image's AITER package, bound over the original: AITER compiles kernels into its package directory on first use, and an image is read-only |
+| `AUTONMI_AITER_DIR` | | a writable directory on a shared file system for a copy of the image's AITER package, bound over the original: AITER compiles kernels into its package directory on first use, and an image is read-only. Without it, an image whose AITER kernels are not compiled yet fails at start with `No module named 'aiter.jit.module_aiter_core'` |
 
 The model's variables (`AUTONMI_MODEL`, `AUTONMI_MODEL_NAME`, `AUTONMI_TOOL_PARSER`, `AUTONMI_REASONING`
 and its two markers, `AUTONMI_VLLM_ARGS`, `AUTONMI_VLLM_RESTARTS`) are those of the table above.

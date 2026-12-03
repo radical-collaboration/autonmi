@@ -25,6 +25,8 @@
 #                      into its own package directory, which is read-only in an image; with this set,
 #                      the job copies the package there once and binds the copy over the original, so
 #                      later jobs reuse the builds
+#                      Without it, an image whose AITER kernels are not compiled yet fails at start
+#                      (No module named 'aiter.jit.module_aiter_core')
 set -u
 run=${1:?fleet directory}
 # shellcheck source=/dev/null
