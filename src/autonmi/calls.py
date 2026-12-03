@@ -598,8 +598,9 @@ def checks(run_dir: str | Path) -> list[Check]:
       each population wrote as many records as calls its agents started.
     - `calls_made_match_calls_served`: every reply matches a called run that ended done, by message
       id; every called run matches a call made, and ran in the population the call was sent to. A
-      message id with more than one called run, as when a client sent a call again to an endpoint
-      it took for lost, fails the check only if no population's client sent a call again.
+      message id with more than one called run fails the check only if no population's client sent
+      a call again. (An endpoint that still holds the task answers a call sent again with that
+      task; one that no longer does starts a second run.)
     - `every_called_run_has_a_row`: each population wrote one row for every run its endpoint
       started, and the rows' statuses are its serving host's outcomes.
     """
@@ -662,7 +663,7 @@ def _made_match_served(made: dict[str, list[dict]], served: dict[str, list[dict]
         "runs_without_a_call": unmade[:20],
         "runs_elsewhere": elsewhere[:20],
         "repeated": repeated[:20],  # message ids with more than one called run
-        "resubmitted": resubmitted,  # calls the clients sent again, which may repeat a run
+        "resubmitted": resubmitted,  # calls the clients sent again: a run repeats only where its task was gone
     }
     return Check("calls_made_match_calls_served", ok, detail)
 
