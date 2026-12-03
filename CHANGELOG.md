@@ -39,8 +39,10 @@ AUTONMI's notable changes, newest first, in the format of [Keep a Changelog](htt
 
 ### Changed
 
-- The tool-calling toy's agents are told their numbers: the first, which `lookup` gives, and how many follow.
-  Before, only the stub knew how many, so a model server could not report the sum the checks expect.
+- The tool-calling toy's agents are told their numbers: `lookup` returns them all, and without lookups the
+  agent's input lists them. Before, only the stub knew how many, so a model server could not report the sum
+  the checks expect. The system prompt asks for the `double` calls in one reply, and an agent that ends
+  without reporting is nudged once.
 - `examples/miniapp.py --max-tokens` defaults to 4096, from 512, which a model that reasons before it
   answers can spend on reasoning alone.
 

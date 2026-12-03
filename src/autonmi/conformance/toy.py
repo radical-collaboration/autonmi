@@ -4,9 +4,9 @@ Agent `a<i>` doubles `wanted(i)` numbers, from `i` on, as simulations on its pop
 and reports their sum. Agents with an even index suspend while a simulation runs.
 - `Toy` is scripted: its step asks the model how many simulations to run (the stub answers 3 or 4,
   by agent) and runs them at once (`SimulateAll`, a fan-out with a barrier).
-- `ToolToy` is tool-calling: its model looks the agent's first number up on an MCP server
-  (`lookup`), calls `double` once per number, then `report`. The agent's input says how many
-  numbers it has, so that a model that follows it reports the sum the checks expect. Each `double`
+- `ToolToy` is tool-calling: its model looks the agent's numbers up on an MCP server (`lookup`),
+  calls `double` once per number, then `report`. Without lookups the agent's input lists the
+  numbers, so that a model that follows it reports the sum the checks expect. Each `double`
   writes its value to the population's store, as a tensor, under the key it returns; `report` reads
   the values back by the keys the model passes on. Its stub plays that model from the messages
   alone, so that a fake model server can serve it too.
@@ -208,7 +208,7 @@ class LookupArgs(BaseModel):  # noqa: D101 - a docstring would join the tool's s
     agent: str = Field(description="the agent's id, such as a7")
 
 
-LOOKUP = mcp_tool("lookup", description="Look up an agent's first number.", args_schema=LookupArgs, idempotent=True)
+LOOKUP = mcp_tool("lookup", description="Look up an agent's numbers.", args_schema=LookupArgs, idempotent=True)
 _AGENT = re.compile(r"agent (a\d+)")
 
 
@@ -246,10 +246,11 @@ class ToolStub:
             return None
         if "lookup" not in called and "lookup" in {t["function"]["name"] for t in tools or ()}:
             return "lookup", {"agent": agent}
-        first = next((v["x"] for name, v in results if name == "lookup"), int(agent[1:]))
+        i = int(agent[1:])
+        numbers = next((v["numbers"] for name, v in results if name == "lookup"), range(i, i + wanted(i)))
         keys = [v["key"] for name, v in results if name == "double"]
-        if len(keys) < wanted(int(agent[1:])):
-            return "double", {"x": first + len(keys)}
+        if len(keys) < len(numbers):
+            return "double", {"x": numbers[len(keys)]}
         return "report", {"keys": keys}
 
     async def complete(self, messages, tools=None, **kwargs) -> Reply:
@@ -268,7 +269,7 @@ class ToolStub:
 class ToolToy(Toy):
     """The tool-calling toy's agent definition: the scripted toy's rows, with the model choosing each step.
 
-    `lookups`: whether its agents look their first number up, on MCP servers that `services` starts.
+    `lookups`: whether its agents look their numbers up, on MCP servers that `services` starts.
     """
 
     name = "tool-toy"
@@ -277,14 +278,14 @@ class ToolToy(Toy):
         self.knobs = {"agents": agents, "lookups": lookups}
 
     def agents(self):
-        """Yield agent `a<i>`, whose input names its `wanted(i)` numbers and asks for the sum of their doubles."""
+        """Yield agent `a<i>`, whose input asks for the sum of the doubles of its numbers.
+
+        The input lists the `wanted(i)` numbers, or with lookups says that `lookup` gives them.
+        """
         for i in range(self.knobs["agents"]):
-            first = "your first number, which `lookup` gives," if self.knobs["lookups"] else f"{i}"
-            yield AgentSpec(
-                f"a{i}",
-                f"You are agent a{i}. Your numbers are {first} and the {wanted(i) - 1} whole numbers after it. "
-                "Double them one by one, then report the sum of the doubles.",
-            )
+            numbers = [str(i + j) for j in range(wanted(i))]
+            listed = "`lookup` gives them" if self.knobs["lookups"] else f"{', '.join(numbers[:-1])} and {numbers[-1]}"
+            yield AgentSpec(f"a{i}", f"You are agent a{i}. Your numbers: {listed}. Report the sum of their doubles.")
 
     def stub(self, replica: int) -> ToolStub:
         """Return the tool-calling toy's stub."""
@@ -346,11 +347,13 @@ class ToolToy(Toy):
         if self.knobs["lookups"]:
             tools.insert(0, LOOKUP)
         return ToolAgent(
-            system_prompt="Double each number with `double`, which returns a key. Then call `report` once, "
-            "with every key, and stop.",
+            system_prompt="Call `double` once for each of your numbers, all in one reply; each call returns a "
+            "key. Then call `report` once, with every key, and stop.",
             tools=tools,
             max_model_calls=10,
             on_task=on_task,
+            # a model can end on a reply whose tool calls its server could not parse
+            nudge=lambda agent_id: None if agent_id in results else "You have not reported. Go on.",
         )
 
     def verify(self, rows: list[dict], store) -> list[Check]:
@@ -531,8 +534,9 @@ def serve(port: int) -> None:
 
     @server.tool()
     async def lookup(agent: str) -> dict:
-        """Return an agent's first number."""
-        return {"x": int(agent.removeprefix("a"))}
+        """Return an agent's numbers."""
+        i = int(agent.removeprefix("a"))
+        return {"numbers": list(range(i, i + wanted(i)))}
 
     # Stateless, with JSON replies: any client of a tool service's pool can send any call. The
     # keep-alive outlasts uvicorn's 5 s, at which the server can close a connection a client reuses.
