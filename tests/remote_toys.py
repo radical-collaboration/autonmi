@@ -88,6 +88,13 @@ def to_nowhere(agent_id: str) -> str:
     return "nowhere" if agent_id == "a1" else "even"
 
 
+def broken(agent_id: str) -> str:
+    """Raise for agent `a1`; pipeline `even` for the others."""
+    if agent_id == "a1":
+        raise LookupError("no pipeline for a1")
+    return "even"
+
+
 def held_echo() -> EchoAgentBackend:
     """An echo engine whose turn on `task 0` waits until its gate is set, which no test sets."""
     engine = EchoAgentBackend()
@@ -118,6 +125,93 @@ def flaky() -> Flaky:
     engine = Flaky()
     ENGINES.append(engine)
     return engine
+
+
+def _done(engine: EchoAgentBackend, agent, task, usage: dict | None, ended: bool = False) -> None:
+    """End `task` DONE with the echo's answer, `usage` as the engine's report, and `ended` as its end of session."""
+    answer = f"{agent.spec.agent_id} re: {task['prompt']}"
+    task["return_value"] = TurnResult(agent.spec.agent_id, agent.turns, answer, None, [], 0.0, usage, ended)
+    task["response"], task["usage"] = answer, usage
+    agent.turns += 1
+    if ended:
+        agent.state = AgentState.DEAD
+    agent.running = None
+    engine._callback_func(task, "DONE")
+
+
+class Gappy(EchoAgentBackend):
+    """An echo engine that reports no usage for the turn on `task 0`, and partial usage for the turn on `task 1`."""
+
+    async def _turn(self, agent, task):
+        if task["prompt"] == "task 0":
+            return _done(self, agent, task, None)
+        if task["prompt"] == "task 1":
+            usage = {"prompt_tokens": 1, "output_tokens": 1, "cached_prompt_tokens": 0, "model_calls": 1}
+            return _done(self, agent, task, {**usage, "partial": True})
+        return await super()._turn(agent, task)
+
+
+def gappy() -> Gappy:
+    return Gappy()
+
+
+class Ending(EchoAgentBackend):
+    """An echo engine whose turn on `task 0` answers, and ends the agent's session."""
+
+    async def _turn(self, agent, task):
+        if task["prompt"] != "task 0":
+            return await super()._turn(agent, task)
+        usage = {"prompt_tokens": 1, "output_tokens": 1, "cached_prompt_tokens": 0, "model_calls": 1, "partial": False}
+        return _done(self, agent, task, usage, ended=True)
+
+
+def ending() -> Ending:
+    return Ending()
+
+
+class Recording(EchoAgentBackend):
+    """An echo engine that keeps every spec it is asked to start, in `specs`."""
+
+    def __init__(self, name: str = "agents") -> None:
+        super().__init__(name)
+        self.specs: list = []
+
+    async def start_agents(self, specs):
+        specs = list(specs)
+        self.specs.extend(specs)
+        return await super().start_agents(specs)
+
+
+def recording() -> Recording:
+    engine = Recording()
+    ENGINES.append(engine)
+    return engine
+
+
+class Refusing(EchoAgentBackend):
+    """An echo engine that refuses to start agent `a1`."""
+
+    async def start_agents(self, specs):
+        specs = list(specs)
+        failures = await super().start_agents([s for s in specs if s.agent_id != "a1"])
+        failures.update({s.agent_id: RuntimeError("no room for a1") for s in specs if s.agent_id == "a1"})
+        return failures
+
+
+def refusing() -> Refusing:
+    return Refusing()
+
+
+class StopFails(EchoAgentBackend):
+    """An echo engine whose shutdown raises."""
+
+    async def shutdown(self) -> None:
+        await super().shutdown()
+        raise RuntimeError("the engine did not shut down")
+
+
+def stop_fails() -> StopFails:
+    return StopFails()
 
 
 def not_an_engine() -> object:

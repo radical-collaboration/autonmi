@@ -24,8 +24,10 @@ Two pieces that no release has yet:
 
 - **RHAPSODY's agent contract** (`rhapsody.backends.agents`): `AgentSpec`, `TurnResult` and the
   `AgentBackend` every engine implements, with its echo engine (`rhapsody.testing.echo_agent`).
-  `requirements-remote.txt` pins the RHAPSODY commit AUTONMI is tested with. That commit reports an
-  older version than AUTONMI requires, so install it over RHAPSODY's release, without its dependencies:
+  `requirements-remote.txt` pins the RHAPSODY commit AUTONMI is tested with. That commit is a pre-release
+  tree: it reports an older version than AUTONMI requires, and lacks some of the release's changes.
+  Installing it replaces RHAPSODY's release, so install it, without its dependencies, in an environment
+  of its own:
 
   ```bash
   uv pip install --no-deps -r requirements-remote.txt
@@ -36,7 +38,8 @@ Two pieces that no release has yet:
   tests run a stand-in of it (`tests/remote_owner.py`).
 
 Without them, a campaign with remote-side populations raises `ImportError` as it is made, saying what is
-missing. The tests of remote-side agents (`tests/test_remote.py`) skip without RHAPSODY's pieces.
+missing. It also imports what `engine` and `assign` name then, so that a name that is wrong fails before
+anything starts. The tests of remote-side agents (`tests/test_remote.py`) skip without RHAPSODY's pieces.
 
 ## Turn it on
 
@@ -60,21 +63,24 @@ Every population of the campaign is then remote-side. `RemoteAgents`' settings a
   its agents on Flowgentic's agent host, which starts at most `max_live` at once, with Flowgentic's
   `RemoteRunner` as their runner in place of the loop and the fleet.
 - **An agent.** The runner builds the agent's `AgentSpec` with AUTONMI's factory and starts the agent on
-  the engine. It sends the agent's input as one turn, and then, if the application's `nudge` gives a
-  message, that message as a second turn. It then stops the agent, whatever its end, before the agent's
+  the engine. It sends the agent's input, a string or one user message, as one turn, and then, if the
+  application's `nudge` gives a message, that message as a second turn; an agent whose session ended
+  with its first turn gets no nudge. It then stops the agent, whatever its end, before the agent's
   slot on the host is free again. A cancelled agent is stopped in the background; the population waits
   for those stops, at most `stop_timeout_s`, before it ends.
 - **The spec.** From the application's `ToolAgent`: `system_prompt` is the agent's `role`,
   `max_model_calls` its `max_tool_call_iterations`, and `turn_timeout_s` its `turn_timeout`. The engine
+  bounds the model calls of each turn, so a nudged agent may make up to twice `max_model_calls`, where a
+  local-side agent makes at most that many over its run. The engine
   makes the model calls, so `model_kwargs` and `on_call` are not used; the population warns once when
   they are set. `on_done` gets Flowgentic's `RemoteOutput`: the last turn's `answer`, and every turn's
   record in `turns`.
 - **Pipelines.** Each population's agents get a pipeline by name: `pipeline` names one for every
   population, or one per population, and `assign`, `"module:function"` of an agent's id, picks one per
-  agent. Under Dragon the name will pick the vLLM pipeline the agent's model calls go to; on another
+  agent in its place. Under Dragon the name will pick the vLLM pipeline the agent's model calls go to; on another
   engine it is a label in the rows.
 
-An agent that does not start (its spec could not be built, or the engine refused it) fails. So does an
+An agent that does not start (its spec could not be built, `assign` raised, or the engine refused it) fails. So does an
 agent whose turn fails, or whose session ends; nothing starts it again. Each agent's failure ends that
 agent only.
 
@@ -104,7 +110,7 @@ It also has `REMOTE_ROW_FIELDS`, which an application's rows must not set (C16):
 
 | Field | What |
 |---|---|
-| `turns`, `turns_failed` | the agent's turns that ended, and that failed |
+| `turns`, `turns_failed` | the agent's turns that ended DONE, and that failed |
 | `prompt_tokens`, `output_tokens`, `cached_prompt_tokens` | the engine's token counts, summed over its turns |
 | `usage_partial` | turns the engine ran whose usage it did not report, or reported as partial |
 | `session_ended` | whether the agent's session ended with a turn |
@@ -112,15 +118,18 @@ It also has `REMOTE_ROW_FIELDS`, which an application's rows must not set (C16):
 
 Each population's `population.json` has the runner's counts in `runner` (agents started, refused,
 stopped, and not stopped, with why), `fleet_calls` None, and a `remote` section: the engine, the agents
-by pipeline, the turns by end, the sends, the sessions that ended, the usage summed, and the turns found
-twice. The run directory's `remote/` holds the session's files, and `remote/service.json` the engine's
-agents by state as it stopped.
+by pipeline (the agents that started), the turns by end, the sends, the sessions that ended, the usage
+summed, and the turns found twice. The run directory's `remote/` holds the session's files, and
+`remote/service.json` the engine's agents by state as it stopped. In the store, the runner keeps each
+live agent's state under `remote/p<index>/`, AUTONMI's prefix (C11), and deletes it when the agent ends.
 
 The campaign adds three checks:
 
-- `remote_agents_stopped`: each population's runner stopped every agent it started, without an error,
-  and none was left running;
-- `remote_turns_reported_once`: no turn ended twice, and each send of a turn was reported once;
+- `remote_agents_stopped`: each population's runner counted its agents' starts and stops, and stopped
+  every agent it started, without an error, and none was left running;
+- `remote_turns_reported_once`: no turn ended twice, no send was reported twice, and the runner's counts
+  of the turns that ended and that failed are those in the rows. A send whose agent was cancelled during
+  its turn is not reported, so the runner may count more sends;
 - `remote_usage_complete`: every turn the engine ran reported its usage, none of it partial.
 
 The run compares no fleet's calls with the rows, and no model server's tokens: no fleet makes

@@ -207,7 +207,7 @@ class Campaign:
                 )
             _calls.require_a2a_hpc()
         if config.population.remote is not None:
-            _remote.require()
+            _remote.require(config.population.remote)
         self.run_dir.mkdir(parents=True, exist_ok=True)
         self.results: list[PopulationResult] = []
         self.checks: list[Check] = []
@@ -326,35 +326,38 @@ class Campaign:
     async def stop_services(self) -> None:
         """Stop the agent backend, the tool services, then the application's MCP servers.
 
-        The MCP servers stop even when what comes before fails. With remote-side populations, the
-        agent backend stops first, with every agent still live. Call it once `run` has returned or
-        raised. Each tool service reports its stats as it stops,
-        and writes its calls' times into `run_dir/services/toolservice-<k>-times.npy`. Once every
-        one has reported, write each one's stats into `run_dir/services/toolservice-<k>.json`; on a
-        timeout or a failure, none is written. A second call does nothing: what did not stop is left
-        to `close`.
+        The tool services stop even when the agent backend's stop fails, and the MCP servers even
+        when what comes before fails. With remote-side populations, the agent backend stops first,
+        with every agent still live. Call it once `run` has returned or raised. Each tool service
+        reports its stats as it stops, and writes its calls' times into
+        `run_dir/services/toolservice-<k>-times.npy`. Once every one has reported, write each one's
+        stats into `run_dir/services/toolservice-<k>.json`; on a timeout or a failure, none is
+        written. A second call does nothing: what did not stop is left to `close`.
 
         Raises:
             TimeoutError: The tool services did not all report done within `service_timeout_s`.
             RuntimeError: A tool service failed.
+            Exception: What closing the agent backend's session raised (`AgentService.stop`).
         """
         try:
-            if self._agents is not None:
-                agents, self._agents = self._agents, None
-                await agents.stop()
-            if self._services is not None:
-                from autonmi._toolservice import pack
+            try:
+                if self._agents is not None:
+                    agents, self._agents = self._agents, None
+                    await agents.stop()
+            finally:
+                if self._services is not None:
+                    from autonmi._toolservice import pack
 
-                req_qs, _, control, services = self._services
-                self._services = None
-                for q in req_qs:
-                    q.put(pack(None))
-                done = await control.expect("service-done", services, self.config.service_timeout_s)
-                for msg in done:
-                    k = msg[1].get("index", done.index(msg)) if isinstance(msg[1], dict) else done.index(msg)
-                    (self.run_dir / "services" / f"toolservice-{k}.json").write_text(
-                        json.dumps(msg[1], indent=1, default=str) + "\n"
-                    )
+                    req_qs, _, control, services = self._services
+                    self._services = None
+                    for q in req_qs:
+                        q.put(pack(None))
+                    done = await control.expect("service-done", services, self.config.service_timeout_s)
+                    for msg in done:
+                        k = msg[1].get("index", done.index(msg)) if isinstance(msg[1], dict) else done.index(msg)
+                        (self.run_dir / "services" / f"toolservice-{k}.json").write_text(
+                            json.dumps(msg[1], indent=1, default=str) + "\n"
+                        )
         finally:
             if self._mcp_procs:
                 from autonmi.mcp import stop_servers

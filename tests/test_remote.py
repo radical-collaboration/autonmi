@@ -22,7 +22,7 @@ import remote_toys
 from remote_toys import Echoes
 
 from autonmi.population import PopulationConfig, PopulationResult
-from autonmi.remote import REMOTE_CHECKS, REMOTE_ROW_FIELDS, AgentService, Pipeline, RemoteAgents, checks
+from autonmi.remote import REMOTE_CHECKS, REMOTE_ROW_FIELDS, AgentService, Pipeline, RemoteAgents, RemoteSide, checks
 
 ECHO = "rhapsody.testing.echo_agent:EchoAgentBackend"
 
@@ -112,16 +112,57 @@ def test_each_population_or_each_agent_gets_its_pipeline(local_campaign, tmp_pat
     assert _population(campaign.run_dir)["remote"]["pipelines"] == {"even": 1, "odd": 1}
 
 
-def test_an_agent_that_does_not_start_fails_alone(local_campaign, tmp_path):
-    population = _remote(pipelines=(Pipeline("even"),), pipeline="even", assign="remote_toys:to_nowhere")
-    campaign = local_campaign(Echoes(3), tmp_path, check=True, population=population)
+@pytest.mark.parametrize(
+    "settings, why",
+    [
+        ({"pipelines": (Pipeline("even"),), "pipeline": "even", "assign": "remote_toys:to_nowhere"}, "nowhere"),
+        ({"pipeline": "even", "assign": "remote_toys:broken"}, "LookupError"),
+        ({"pipeline": "even", "engine": "remote_toys:refusing"}, "no room for a1"),
+    ],
+    ids=["unknown-pipeline", "assign-raises", "engine-refuses"],
+)
+def test_an_agent_that_does_not_start_fails_alone(local_campaign, tmp_path, settings, why):
+    campaign = local_campaign(Echoes(3), tmp_path, check=True, population=_remote(**settings))
     rows = _rows(campaign)
-    assert rows["a1"]["status"] == "failed" and "nowhere" in rows["a1"]["error"]
+    assert rows["a1"]["status"] == "failed" and why in rows["a1"]["error"]
     assert rows["a1"]["turns"] == 0 and rows["a1"]["pipeline"] is None
     assert rows["a0"]["status"] == rows["a2"]["status"] == "done"
-    runner = _population(campaign.run_dir)["runner"]
+    stats = _population(campaign.run_dir)
+    runner = stats["runner"]
     assert runner["start_failures"] == 1 and runner["agents_started"] == runner["agents_stopped"] == 2
-    assert {c.name: c.ok for c in campaign.checks}["remote_agents_stopped"]
+    assert stats["remote"]["pipelines"] == {"even": 2}
+    assert all(c.ok for c in campaign.checks if c.name in REMOTE_CHECKS)
+
+
+def test_the_spec_carries_the_agent_s_settings(local_campaign, tmp_path):
+    remote_toys.ENGINES.clear()
+    local_campaign(Echoes(2), tmp_path, population=_remote(engine="remote_toys:recording", turn_timeout_s=42.0))
+    (engine,) = remote_toys.ENGINES
+    assert sorted(s.agent_id for s in engine.specs) == ["a0", "a1"]
+    for spec in engine.specs:
+        assert spec.role == "Echo." and spec.max_tool_call_iterations == 5 and spec.turn_timeout == 42.0
+        assert spec.tools is None and not spec.mcp_servers and not spec.initial_messages
+
+
+def test_usage_the_engine_did_not_report_fails_its_check(local_campaign, tmp_path):
+    campaign = local_campaign(Echoes(3), tmp_path, check=True, population=_remote(engine="remote_toys:gappy"))
+    rows = _rows(campaign)
+    assert all(r["status"] == "done" for r in rows.values())
+    assert {a: r["usage_partial"] for a, r in rows.items()} == {"a0": 1, "a1": 1, "a2": 0}
+    assert {a: r["model_calls"] for a, r in rows.items()} == {"a0": 0, "a1": 1, "a2": 1}
+    assert _population(campaign.run_dir)["remote"]["usage_partial"] == 2
+    ok = {c.name: c.ok for c in campaign.checks}
+    assert not ok["remote_usage_complete"] and ok["remote_agents_stopped"] and ok["remote_turns_reported_once"]
+
+
+def test_an_agent_whose_session_ended_is_not_nudged(local_campaign, tmp_path):
+    population = _remote(engine="remote_toys:ending")
+    campaign = local_campaign(Echoes(2, nudge=("a0", "a1")), tmp_path, check=True, population=population)
+    rows = _rows(campaign)
+    assert rows["a0"]["status"] == "done" and rows["a0"]["session_ended"]
+    assert rows["a0"]["answers"] == ["a0 re: task 0"] and rows["a0"]["turns"] == 1
+    assert rows["a1"]["turns"] == 2 and not rows["a1"]["session_ended"]
+    assert all(c.ok for c in campaign.checks if c.name in REMOTE_CHECKS)
 
 
 def test_a_failed_turn_or_an_ended_session_fails_its_agent(local_campaign, tmp_path):
@@ -228,12 +269,38 @@ def test_without_flowgentic_s_owner_a_campaign_says_what_is_missing(tmp_path, mo
         ({"pipelines": (Pipeline("a"),), "pipeline": "b"}, "no Pipeline defines"),
         ({"pipeline": ()}, "give a pipeline's name"),
         ({"turn_timeout_s": 0}, "positive"),
+        ({"start_timeout_s": True}, "positive"),
         ({"stop_timeout_s": -1}, "zero or more"),
+        ({"stop_timeout_s": "5"}, "zero or more"),
+        ({"max_history_messages": 0}, "at least 1"),
     ],
 )
 def test_remote_agents_refuse_settings_that_cannot_hold(settings, match):
     with pytest.raises(ValueError, match=match):
         RemoteAgents(**{"engine": ECHO, **settings})
+
+
+def test_with_assign_pipeline_may_name_what_pipelines_do_not_define():
+    RemoteAgents(engine=ECHO, pipelines=(Pipeline("even"),), pipeline="default", assign="remote_toys:by_parity")
+
+
+@pytest.mark.parametrize(
+    "settings, refused",
+    [
+        ({"engine": "remote_toys:no_such_factory"}, AttributeError),
+        ({"engine": "no_such_module:factory"}, ImportError),
+        ({"assign": "remote_toys:no_such_function"}, AttributeError),
+        ({"assign": "remote_toys:ENGINES"}, ValueError),
+    ],
+    ids=["no-factory", "no-module", "no-function", "not-callable"],
+)
+def test_a_campaign_refuses_references_to_nothing_before_it_writes(tmp_path, settings, refused):
+    from autonmi import Campaign, CampaignConfig
+
+    config = CampaignConfig(run_dir=str(tmp_path / "run"), telemetry=None, population=_remote(**settings))
+    with pytest.raises(refused):
+        Campaign(object(), Echoes(2), config)
+    assert not (tmp_path / "run").exists()
 
 
 def test_a_population_config_refuses_remote_with_a_model_or_gpus():
@@ -288,6 +355,92 @@ def test_an_engine_factory_must_give_an_agent_backend(tmp_path):
         asyncio.run(service.start())
 
 
+class _Server:
+    """An MCP server's process, as `autonmi.mcp.stop_servers` stops it."""
+
+    stopped = 0
+
+    def terminate(self) -> None:
+        self.stopped += 1
+
+    def wait(self, timeout=None) -> int:
+        return 0
+
+    def kill(self) -> None:
+        pass
+
+
+def test_the_tool_services_stop_when_the_engine_s_stop_fails(tmp_path, monkeypatch):
+    from autonmi import Campaign, CampaignConfig, _toolservice
+
+    def service(cfg, req_q, reply_qs, ctrl_q):
+        ctrl_q.put(("service-ready", {"index": cfg["index"]}))
+        req_q.get()
+        ctrl_q.put(("service-done", {"index": cfg["index"]}))
+
+    class Served(Echoes):
+        def services(self, run_dir, servers=1):
+            return [server], ["http://127.0.0.1:9/mcp"]
+
+    server = _Server()
+    monkeypatch.setattr(_toolservice, "service_main", service)
+    config = CampaignConfig(
+        run_dir=str(tmp_path / "run"), telemetry=None, population=_remote(engine="remote_toys:stop_fails")
+    )
+    campaign = Campaign(None, Served(2), config)
+
+    async def life():
+        await campaign.start_services()
+        try:
+            with pytest.raises(RuntimeError, match="did not shut down"):
+                await campaign.stop_services()
+            # stopped by stop_services itself, not left to close
+            assert json.loads((tmp_path / "run" / "services" / "toolservice-0.json").read_text()) == {"index": 0}
+            assert server.stopped == 1
+        finally:
+            await campaign.close()
+
+    asyncio.run(life())
+    assert server.stopped == 1
+    service_json = json.loads((tmp_path / "run" / "remote" / "service.json").read_text())
+    assert "did not shut down" in service_json["stop_error"]
+
+
+def test_a_turn_reported_twice_is_found(tmp_path):
+    from types import SimpleNamespace
+
+    from autonmi.agent import ToolAgent
+
+    async def main():
+        service = AgentService(RemoteAgents(engine=ECHO), tmp_path)
+        await service.start()
+        try:
+            side = RemoteSide(service, RemoteAgents(engine=ECHO), ToolAgent(system_prompt="Echo.", tools=[]), 0, None)
+            usage = {
+                "prompt_tokens": 1,
+                "output_tokens": 1,
+                "cached_prompt_tokens": 0,
+                "model_calls": 1,
+                "partial": False,
+            }
+            turn = {"agent_id": "a0", "n": 0, "key": "t/0", "uid": "flowgentic.turn/t/0", "state": "DONE"}
+            event = SimpleNamespace(**turn, result=object(), usage=usage, session_ended=False)
+            side.on_turn(event)
+            side.on_turn(event)
+            return side.row("a0"), side.stats()
+        finally:
+            await service.stop()
+
+    row, stats = asyncio.run(main())
+    assert row["turns"] == 2 and row["model_calls"] == 2
+    assert stats["keys_done_twice"] == ["t/0"] and stats["keys_done_twice_count"] == 1
+    assert stats["sends_reported_twice"] == ["flowgentic.turn/t/0"] and stats["sends_reported_twice_count"] == 1
+    runner = {"agents_started": 1, "start_failures": 0, "agents_stopped": 1, "stop_failures": 0, "unstopped": {}}
+    runner |= {"turns_sent": 2, "turns_done": 2, "turns_failed": 0}
+    found = {c.name: c.ok for c in checks([PopulationResult(0, 1, [], {"runner": runner, "remote": stats})])}
+    assert found == {"remote_agents_stopped": True, "remote_turns_reported_once": False, "remote_usage_complete": True}
+
+
 def test_the_service_stops_once(tmp_path):
     async def main():
         service = AgentService(RemoteAgents(engine=ECHO), tmp_path)
@@ -309,9 +462,19 @@ def _result(index: int, runner: dict | None = None, remote: dict | None = None) 
         "agents_stopped": 2,
         "stop_failures": 0,
         "unstopped": {},
+        "turns_sent": 2,
+        "turns_done": 2,
+        "turns_failed": 0,
         **(runner or {}),
     }
-    remote = {"usage_partial": 0, "keys_done_twice_count": 0, "sends_reported_twice_count": 0, **(remote or {})}
+    remote = {
+        "turns": {"done": 2, "failed": 0},
+        "sends": 2,
+        "usage_partial": 0,
+        "keys_done_twice_count": 0,
+        "sends_reported_twice_count": 0,
+        **(remote or {}),
+    }
     return PopulationResult(index, 2, [], {"runner": runner, "remote": remote})
 
 
@@ -324,8 +487,25 @@ def _result(index: int, runner: dict | None = None, remote: dict | None = None) 
         ({}, {"keys_done_twice": ["t/0"], "keys_done_twice_count": 1}, {"remote_turns_reported_once"}),
         ({}, {"sends_reported_twice": ["u"], "sends_reported_twice_count": 1}, {"remote_turns_reported_once"}),
         ({}, {"usage_partial": 2}, {"remote_usage_complete"}),
+        ({"agents_started": None, "agents_stopped": None}, {}, {"remote_agents_stopped"}),
+        ({"turns_done": 1}, {}, {"remote_turns_reported_once"}),
+        ({"turns_sent": 1}, {}, {"remote_turns_reported_once"}),
+        ({"turns_sent": None}, {}, {"remote_turns_reported_once"}),
+        ({"turns_sent": 3}, {}, set()),
     ],
-    ids=["clean", "not-stopped", "stop-failed", "key-twice", "send-twice", "usage-partial"],
+    ids=[
+        "clean",
+        "not-stopped",
+        "stop-failed",
+        "key-twice",
+        "send-twice",
+        "usage-partial",
+        "stops-not-counted",
+        "turns-disagree",
+        "sends-unreported",
+        "sends-not-counted",
+        "a-cancelled-send",
+    ],
 )
 def test_the_remote_checks(runner, remote, failed):
     found = checks([_result(0), _result(1, runner, remote)])

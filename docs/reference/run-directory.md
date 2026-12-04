@@ -95,8 +95,10 @@ still verifies.
 Each line of `app/agents-p<index>.jsonl` is one agent: the application's fields (`agent_id`,
 `finished`, optionally `simulations`, and its own), then AUTONMI's: `status`, `error`, `t_start`,
 `t_end`, `suspensions`, `model_calls`, `model_wait_s`, `model_service_s`, `tasks_ok`,
-`tasks_failed`, `tasks_cancelled`, `tasks_refused`, and with calls `calls_answered`, `calls_failed`,
-`calls_refused`. See [Agent definitions](../concepts/agents.md).
+`tasks_failed`, `tasks_cancelled`, `tasks_refused`, with calls `calls_answered`, `calls_failed`,
+`calls_refused`, and with remote-side agents `REMOTE_ROW_FIELDS` (`turns`, `turns_failed`, the token
+counts, `usage_partial`, `session_ended`, `pipeline`). See [Agent definitions](../concepts/agents.md) and
+[Remote-side agents](../concepts/remote-agents.md).
 
 A called run's row, in `app/calls-p<index>.jsonl`, has `run_id`, `agent_id` (the id called),
 `message_id` and `task_id`, then the same fields of AUTONMI's.

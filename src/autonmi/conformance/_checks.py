@@ -46,8 +46,8 @@ CLAUSES = {
     "C9": "A scripted agent uses each `call_id` once.",
     "C10": "Callbacks (`on_call`, `on_task`, `on_done`, and a scripted agent's `lookup`, `remember` and "
     "`report`) are quick and never block the event loop, and no code catches `asyncio.CancelledError`.",
-    "C11": "The store's keys under `script/`, `loop/` and `calls/` are AUTONMI's: they hold suspended agents' "
-    "state and the populations' endpoints.",
+    "C11": "The store's keys under `script/`, `loop/`, `remote/` and `calls/` are AUTONMI's: they hold "
+    "suspended agents' state, remote-side agents' state and the populations' endpoints.",
     "C12": "An agent should keep what it needs to go on in its saved state and the store, so that it can "
     "resume in another process; not required until a population's agents can resume elsewhere.",
     # rows and checks

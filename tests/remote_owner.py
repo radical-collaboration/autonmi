@@ -221,11 +221,11 @@ class RemoteRunner:
             )
 
     async def _stop(self, agent_id: str, timeout: float | None) -> None:  # noqa: ASYNC109 - stop_agents'
+        self._live.discard(agent_id)  # before the await, so that aclose does not stop it again
         try:
             errors = await self._engine.stop_agents([agent_id], timeout=timeout)
         except Exception as exc:  # noqa: BLE001 - recorded as the agent's stop failure
             errors = {agent_id: exc}
-        self._live.discard(agent_id)
         if agent_id in errors:
             self._counts["stop_failures"] += 1
             self._unstopped[agent_id] = f"{type(errors[agent_id]).__name__}: {errors[agent_id]}"

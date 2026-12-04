@@ -32,7 +32,7 @@ import logging
 from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, TypeGuard
 
 from autonmi.agent import REMOTE_ROW_FIELDS, Check, ToolAgent
 
@@ -79,21 +79,25 @@ class RemoteAgents:
             `"rhapsody.testing.echo_agent:EchoAgentBackend"`, the echo engine for tests.
         pipelines: The inference pipelines. Under Dragon, the campaign starts each one. An engine
             that a factory gives ignores them: the names are then labels in the rows.
-        pipeline: The pipeline of every population's agents, or one per population, in order.
-        assign: `"module:function"` of an agent's id that returns the name of its pipeline, which
-            overrides `pipeline`. It runs in the campaign's process, as each agent starts; an agent
-            whose function raises, or names no pipeline of `pipelines`, fails.
+        pipeline: The pipeline of every population's agents, or one per population, in order. Not
+            used with `assign`.
+        assign: `"module:function"` of an agent's id that returns the name of its pipeline, in place
+            of `pipeline`. It runs in the campaign's process, as each agent starts; an agent whose
+            function raises, or names no pipeline of `pipelines`, fails.
         turn_timeout_s: Seconds one turn may take in the engine (`AgentSpec.turn_timeout`); None: no
             limit.
-        max_history_messages: Under Dragon, the messages an agent keeps in its context; None: all.
+        max_history_messages: Under Dragon, the messages an agent keeps in its context, at least 1;
+            None: all.
         start_timeout_s: Under Dragon, seconds an agent's start may take.
-        stop_timeout_s: Seconds a turn still running gets when its agent stops, and seconds the
-            population waits for its agents' stops once they have all ended.
+        stop_timeout_s: Seconds each agent's stop may take (the engine's `stop_agents`), and seconds
+            a population waits, once its agents have all ended, for the stops of those that were
+            cancelled.
 
     Raises:
         ValueError: `engine` is neither `"dragon"` nor `"module:factory"`; `assign` is not
-            `"module:function"`; two pipelines share a name; `pipeline` is empty, or names a
-            pipeline that `pipelines`, when given, does not define; or a timeout is not positive.
+            `"module:function"`; two pipelines share a name; `pipeline` is empty, or, without
+            `assign`, names a pipeline that `pipelines`, when given, does not define;
+            `max_history_messages` is below 1; or a timeout is not a positive number.
     """
 
     engine: str = "dragon"
@@ -118,14 +122,18 @@ class RemoteAgents:
         if not named or not all(isinstance(n, str) and n for n in named):
             raise ValueError(f"pipeline {self.pipeline!r}: give a pipeline's name, or one per population")
         unknown = sorted(set(named) - set(names))
-        if names and unknown:
+        if names and unknown and self.assign is None:
             raise ValueError(f"pipeline names {unknown}, which no Pipeline defines (pipelines: {names})")
         for name in ("turn_timeout_s", "start_timeout_s"):
             value = getattr(self, name)
-            if value is not None and value <= 0:
-                raise ValueError(f"{name} is {value}: give a positive number of seconds, or None")
-        if self.stop_timeout_s < 0:
-            raise ValueError(f"stop_timeout_s is {self.stop_timeout_s}: give zero or more seconds")
+            if value is not None and not (_number(value) and value > 0):
+                raise ValueError(f"{name} is {value!r}: give a positive number of seconds, or None")
+        if not (_number(self.stop_timeout_s) and self.stop_timeout_s >= 0):
+            raise ValueError(f"stop_timeout_s is {self.stop_timeout_s!r}: give zero or more seconds")
+        if self.max_history_messages is not None and not (
+            isinstance(self.max_history_messages, int) and self.max_history_messages >= 1
+        ):
+            raise ValueError(f"max_history_messages is {self.max_history_messages!r}: give at least 1, or None")
 
     def pipelines_named(self) -> tuple[str, ...]:
         """Return the pipeline names `pipeline` gives: one, or one per population."""
@@ -141,11 +149,18 @@ class RemoteAgents:
         return named[index]
 
 
-def require() -> None:
+def require(remote: RemoteAgents | None = None) -> None:
     """Raise `ImportError`, saying what to install, unless RHAPSODY's and Flowgentic's pieces are there.
 
     Remote-side agents need RHAPSODY's agent contract (`rhapsody.backends.agents`) and Flowgentic's
-    owner of remote agents (`flowgentic.remote`). Neither is in a release yet.
+    owner of remote agents (`flowgentic.remote`). Neither is in a release yet. With `remote`, also
+    import what its `engine` and `assign` name, so that a name that is wrong fails here, before
+    anything starts.
+
+    Raises:
+        ImportError: A piece is missing, or `engine` or `assign` names a module that is.
+        AttributeError: `engine` or `assign` names nothing in its module.
+        ValueError: `engine` or `assign` names something that is not callable.
     """
     try:
         import rhapsody.backends.agents  # noqa: F401
@@ -161,6 +176,11 @@ def require() -> None:
             "remote-side agents need Flowgentic's owner of remote agents (flowgentic.remote), which no "
             "Flowgentic release has yet"
         ) from exc
+    if remote is not None:
+        if remote.engine != "dragon":
+            _load(remote.engine, "engine")
+        if remote.assign is not None:
+            _load(remote.assign, "assign")
 
 
 def check_campaign(remote: RemoteAgents, config: Any) -> None:
@@ -231,7 +251,7 @@ class AgentService:
 
         Raises:
             TypeError: The factory gave no `AgentBackend`.
-            ValueError: `engine` names no callable.
+            ImportError, AttributeError, ValueError: `engine` names no callable (`require`).
         """
         from rhapsody.api.session import Session
         from rhapsody.backends.agents import AgentBackend
@@ -242,7 +262,12 @@ class AgentService:
             raise TypeError(f"engine {self.remote.engine!r} gave a {type(backend).__name__}, not an AgentBackend")
         self.backend = backend
         self.work_dir.mkdir(parents=True, exist_ok=True)
-        self.session = Session([backend], work_dir=str(self.work_dir), retained_tasks=RETAINED_TURNS)
+        # retained_tasks: only RHAPSODY's agent contract has it (requirements-remote.txt), not 0.8.0
+        self.session = Session(
+            [backend],
+            work_dir=str(self.work_dir),
+            retained_tasks=RETAINED_TURNS,  # pyright: ignore[reportCallIssue]
+        )
 
     async def stop(self) -> None:
         """Close the session, which shuts the backend down and stops every agent still live.
@@ -275,7 +300,10 @@ class RemoteSide:
 
     The population makes it in place of its fleet and its loop runner, and drives `runner` on its
     agent host. Each turn that ends, or is refused, is recorded by agent, for the rows (`row`) and
-    the population's stats (`stats`).
+    the population's stats (`stats`). The engine bounds an agent's model calls per turn
+    (`max_tool_call_iterations`, the agent's `max_model_calls`): a nudged agent, with two turns, may
+    make up to twice as many as its `max_model_calls`, where a local-side one makes at most that many
+    over its whole run.
 
     Args:
         service: The campaign's `AgentService`, started.
@@ -315,7 +343,8 @@ class RemoteSide:
         self.pipeline = remote.pipeline_of(index)
         self._assign: Callable[[str], str] | None = _load(remote.assign, "assign") if remote.assign else None
         self._defined = {p.name for p in remote.pipelines}
-        self.pipelines: dict[str, str] = {}  # agent -> its pipeline, once its spec was built
+        self._picked: dict[str, str] = {}  # agent -> its pipeline, once its spec was built
+        self.pipelines: dict[str, str] = {}  # agent -> its pipeline, once it started (sent a turn)
         self.turns: dict[str, Counter] = {}  # agent -> its turns by end, its usage sums and its partial ones
         self.ended: set[str] = set()  # agents whose session ended
         self._keys: Counter = Counter()  # turn keys that ended DONE
@@ -347,7 +376,7 @@ class RemoteSide:
         name = self._assign(agent.id) if self._assign is not None else self.pipeline
         if self._defined and name not in self._defined:
             raise ValueError(f"agent {agent.id}: pipeline {name!r} is not one of {sorted(self._defined)}")
-        self.pipelines[agent.id] = name
+        self._picked[agent.id] = name
         return AgentSpec(
             agent_id=agent.id,
             role=self.agent.system_prompt,
@@ -356,8 +385,11 @@ class RemoteSide:
         )
 
     def then(self, agent_id: str, record: Any) -> str | None:
-        """Return the turn after `record`: the application's nudge, once, and then none."""
-        if agent_id in self._nudged or self.agent.nudge is None:
+        """Return the turn after `record`: the application's nudge, once, and then none.
+
+        An agent whose session ended with its turn gets none: no turn can follow.
+        """
+        if agent_id in self._nudged or agent_id in self.ended or self.agent.nudge is None:
             return None
         text = self.agent.nudge(agent_id)
         if not text:
@@ -368,6 +400,8 @@ class RemoteSide:
     def on_turn(self, event: Any) -> None:
         """Record one send of a turn, as Flowgentic's runner reports it: once, whatever its end."""
         c = self.turns.setdefault(event.agent_id, Counter())
+        if event.agent_id in self._picked:  # the agent started: a turn was sent
+            self.pipelines.setdefault(event.agent_id, self._picked[event.agent_id])
         self._uids[event.uid] += 1
         if event.state == "DONE":
             c["turns"] += 1
@@ -384,10 +418,10 @@ class RemoteSide:
             self.ended.add(event.agent_id)
 
     async def aclose(self) -> None:
-        """Wait for the agents' stops, `stop_timeout_s` at most; a second call does nothing."""
+        """Wait for the agents' stops, `stop_timeout_s` at most; once it has returned, a call does nothing."""
         if not self._closed:
-            self._closed = True
             await self.runner.aclose(timeout=self.remote.stop_timeout_s)
+            self._closed = True
 
     def row(self, agent_id: str) -> dict:
         """Return what AUTONMI adds to an agent's row for its model calls and turns, task counts aside."""
@@ -432,11 +466,15 @@ class RemoteSide:
 def checks(results: list[PopulationResult]) -> list[Check]:
     """Return the checks of a campaign whose populations are remote-side (`REMOTE_CHECKS`).
 
-    - `remote_agents_stopped`: each population's runner stopped every agent it started, without
-      an error, and none was left running.
-    - `remote_turns_reported_once`: no turn ended DONE twice, by its key, and the runner reported
-      each send once, by its uid.
+    - `remote_agents_stopped`: each population's runner counted its agents' starts and stops, and
+      stopped every agent it started, without an error, and none was left running.
+    - `remote_turns_reported_once`: no turn ended DONE twice, by its key; no send was reported
+      twice, by its uid; the runner's counts of the turns that ended and that failed are those
+      AUTONMI recorded; and the runner sent at least the turns AUTONMI recorded. A send whose agent
+      was cancelled during its turn is never reported, so the runner may count more.
     - `remote_usage_complete`: every turn the engine ran reported its usage, none of it partial.
+
+    A count the runner does not report fails its check.
     """
     runners = {f"p{r.index:03d}": r.stats.get("runner") or {} for r in results}
     sides = {f"p{r.index:03d}": r.stats.get("remote") or {} for r in results}
@@ -445,23 +483,46 @@ def checks(results: list[PopulationResult]) -> list[Check]:
         for p, s in runners.items()
     }
     stop_ok = all(
-        s.get("agents_stopped") == s.get("agents_started") and not s.get("stop_failures") and not s.get("unstopped")
+        all(_count(s[k]) for k in ("agents_started", "start_failures", "agents_stopped", "stop_failures"))
+        and s["agents_stopped"] == s["agents_started"]
+        and not s["stop_failures"]
+        and not s["unstopped"]
         for s in stopped.values()
     )
-    twice = {
-        p: {k: s.get(k) for k in ("keys_done_twice", "sends_reported_twice")}
-        for p, s in sides.items()
-        if s.get("keys_done_twice_count") or s.get("sends_reported_twice_count")
-    }
+    wrong: dict[str, dict] = {}
+    for p, side in sides.items():
+        runner, turns = runners[p], side.get("turns") or {}
+        ours = {"turns_sent": side.get("sends"), "turns_done": turns.get("done"), "turns_failed": turns.get("failed")}
+        counts = {k: runner.get(k) for k in ours}
+        sent, done, failed = counts.values()
+        agree = (
+            _count(sent)
+            and _count(done)
+            and _count(failed)
+            and (done, failed) == (ours["turns_done"], ours["turns_failed"])
+            and sent >= (ours["turns_sent"] or 0)
+        )
+        if not agree:
+            wrong.setdefault(p, {})["counts"] = {"runner": counts, "recorded": ours}
+        if side.get("keys_done_twice_count") or side.get("sends_reported_twice_count"):
+            wrong.setdefault(p, {}).update({k: side.get(k) for k in ("keys_done_twice", "sends_reported_twice")})
     partial = {p: s.get("usage_partial", 0) for p, s in sides.items()}
     return [
         Check("remote_agents_stopped", stop_ok, stopped),
-        Check("remote_turns_reported_once", not twice, twice or None),
+        Check("remote_turns_reported_once", not wrong, wrong or None),
         Check("remote_usage_complete", not any(partial.values()), {"usage_partial": partial}),
     ]
 
 
 # --- helpers -----------------------------------------------------------------------------------------
+
+
+def _number(value: Any) -> bool:
+    return isinstance(value, int | float) and not isinstance(value, bool)
+
+
+def _count(value: Any) -> TypeGuard[int]:
+    return isinstance(value, int) and not isinstance(value, bool)
 
 
 def _split_ref(ref: Any, what: str) -> tuple[str, str]:
