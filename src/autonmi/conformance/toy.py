@@ -10,8 +10,17 @@ and reports their sum. Agents with an even index suspend while a simulation runs
   keys the model passes on. Its stub plays that model from the messages alone, so that a fake model
   server can serve it too.
 
+Two more toys call each other, for campaigns with calls on (`autonmi.calls`):
+- `CallingToy` is scripted: agent `a<i>` calls the agents after it, `a<i+1>`, `a<i+2>`, ..., one
+  call each, sending `i + k` with its k-th call. A called run doubles the number it is sent, as a
+  simulation during which it suspends, and replies with the double.
+- `CallingToolToy` is tool-calling: agent `a<i>`'s model asks `a<i+1>` for its number with
+  `call_agent`, then reports the reply. A called run's model answers with the called agent's index.
+
     python -m autonmi.conformance autonmi.conformance.toy:definition --stable result
     python -m autonmi.conformance autonmi.conformance.toy:tool_definition --stable result
+    python -m autonmi.conformance autonmi.conformance.toy:calling_definition --stable result
+    python -m autonmi.conformance autonmi.conformance.toy:calling_tool_definition --stable result
     python -m autonmi.conformance.toy PORT     # the tool-calling toy's MCP server
 """
 
@@ -33,18 +42,26 @@ from flowgentic.tools import mcp_tool, task_tool
 from pydantic import BaseModel, Field
 
 from autonmi.agent import AgentSpec, Check, PopulationContext, ToolAgent
+from autonmi.calls import CallReply, called
 from autonmi.mcp import free_ports, stop_servers, wait_port
-from autonmi.scripted import Done, Report, ScriptedAgent, Simulate, SimulateAll
+from autonmi.scripted import Call, Done, Report, ScriptedAgent, Simulate, SimulateAll
 from autonmi.store import awaited, open_store
 
 __all__ = [
     "LOOKUP",
+    "CallStub",
+    "CallingToolToy",
+    "CallingToy",
     "DoubleArgs",
     "LookupArgs",
     "ToolStub",
     "ToolToy",
     "Toy",
     "ToyStub",
+    "callable_toy_id",
+    "called_suspends",
+    "calling_definition",
+    "calling_tool_definition",
     "definition",
     "double",
     "double_into_store",
@@ -339,6 +356,165 @@ class ToolToy(Toy):
         return [Check("every_sum_is_right", not wrong, {"wrong": wrong[:10]})]
 
 
+# --- the toys that call each other -------------------------------------------------------------------
+
+
+def callable_toy_id(agent_id: str, agents: int) -> bool:
+    """Return whether `agent_id` is one of the toys' agents, `a<i>` with i below `agents`."""
+    m = re.fullmatch(r"a(\d+)", agent_id)
+    return m is not None and int(m.group(1)) < agents
+
+
+def called_suspends(agent_id: str, args: dict) -> bool:
+    """Return whether a simulation suspends its agent: a called run's do."""
+    return called(agent_id) is not None
+
+
+class CallingToy(Toy):
+    """The scripted toy whose agents call each other: `a<i>` calls `a<i+1>`, ..., `a<i+calls>`.
+
+    Its k-th call sends `i + k`; the called run doubles it as a simulation and replies with the
+    double. An agent's result is its replies' texts, in order. `calls` is the knob.
+    """
+
+    name = "calling-toy"
+
+    def __init__(self, agents: int, calls: int = 1) -> None:
+        self.knobs = {"agents": agents, "calls": calls}
+
+    def can_be_called(self, agent_id: str) -> bool:
+        """Accept the toy's own agents' ids."""
+        return callable_toy_id(agent_id, self.knobs["agents"])
+
+    def expected(self, i: int) -> list[str]:
+        """Return agent `a<i>`'s result: the replies it should get."""
+        return [str(2 * (i + k)) for k in range(self.knobs["calls"])]
+
+    def build(self, pop: PopulationContext):
+        """Return the population's scripted agent, which calls, or answers a call."""
+        results = pop.state.setdefault("results", {})
+        completed = pop.state.setdefault("completed", Counter())
+        n, calls = self.knobs["agents"], self.knobs["calls"]
+
+        def on_task(record) -> None:
+            if record.ok:
+                completed[record.info.agent_id] += 1
+
+        def start(agent_id: str, spec) -> dict:
+            if called(agent_id) is not None:  # a called run: the message is the number to double
+                return {"phase": "answer", "x": int(spec)}
+            return {"phase": "call", "i": spec["i"], "k": 0, "replies": []}
+
+        def step(s: dict, event):
+            if s["phase"] == "answer":
+                return {**s, "phase": "answered"}, Simulate({"x": s["x"]}, call_id="c0")
+            if s["phase"] == "answered":
+                return s, Done(str(int(event["y"])))
+            if s["phase"] == "reported":
+                return s, Done(s["replies"])
+            replies = s["replies"] + (
+                [event.text or f"{event.outcome}: {event.why}"] if isinstance(event, CallReply) else []
+            )
+            k = s["k"]
+            if k < calls:
+                target = f"a{(s['i'] + k + 1) % n}"
+                return {**s, "k": k + 1, "replies": replies}, Call(target, str(s["i"] + k), call_id=f"c{k}")
+            return {**s, "phase": "reported", "replies": replies}, Report(replies)
+
+        return ScriptedAgent(
+            start=start,
+            step=step,
+            simulate=task_tool(double, name="double", args_schema=DoubleArgs, suspend=called_suspends),
+            report=lambda agent_id, result: results.__setitem__(agent_id, result),
+            model_calls_limit=0,
+            on_task=on_task,
+        )
+
+    def verify(self, rows: list[dict], store) -> list[Check]:
+        """Check that every agent got the replies `expected` gives."""
+        wrong = [r["agent_id"] for r in rows if r["result"] != self.expected(int(r["agent_id"][1:]))]
+        return [Check("every_reply_is_right", not wrong, {"wrong": wrong[:10]})]
+
+
+class CallStub:
+    """A Flowgentic transport that plays `CallingToolToy`'s model, from the agent and its messages alone.
+
+    For agent `a<i>` it calls `call_agent` to ask `a<i+1>` for its number, then `report`s the reply,
+    then answers with no tool call. For a called run of `a<j>`, it answers `j`.
+    """
+
+    model = "call-toy-stub"
+
+    def __init__(self, agents: int) -> None:
+        self.agents = agents
+
+    async def complete(self, messages, tools=None, **kwargs) -> Reply:
+        """Answer with the next tool call, or with no tool call once the agent has reported."""
+        agent = current_agent()
+        if agent is None:
+            raise RuntimeError("the stub was called outside an agent")
+        usage = Usage(prompt_tokens=8 * len(messages), completion_tokens=8)
+        callee = called(agent)
+        if callee is not None:
+            return Reply(content=callee[1:], usage=usage, finish_reason="stop", model=self.model)
+        names = {c["id"]: c["function"]["name"] for m in messages for c in m.get("tool_calls") or ()}
+        results = {names[m["tool_call_id"]]: m["content"] for m in messages if m.get("role") == "tool"}
+        if "call_agent" not in results:
+            target = f"a{(int(agent[1:]) + 1) % self.agents}"
+            call = ToolCall(id="c0", name="call_agent", args={"agent_id": target, "message": "Your number?"})
+        elif "report" not in results:
+            reply = results["call_agent"]
+            call = ToolCall(id="c1", name="report", args={"value": int(reply) if reply.isdigit() else -1})
+        else:
+            return Reply(content="Reported.", usage=usage, finish_reason="stop", model=self.model)
+        return Reply(content="", tool_calls=(call,), usage=usage, finish_reason="tool_calls", model=self.model)
+
+
+class CallingToolToy(Toy):
+    """The tool-calling toy whose agents call each other: `a<i>` asks `a<i+1>` for its number."""
+
+    name = "calling-tool-toy"
+
+    def can_be_called(self, agent_id: str) -> bool:
+        """Accept the toy's own agents' ids."""
+        return callable_toy_id(agent_id, self.knobs["agents"])
+
+    def agents(self):
+        """Yield agent `a<i>`, whose input asks it to ask the next agent for its number."""
+        for i in range(self.knobs["agents"]):
+            yield AgentSpec(f"a{i}", f"You are agent a{i}. Ask the next agent for its number, then report it.")
+
+    def stub(self, replica: int) -> CallStub:
+        """Return the stub that plays the toy's model."""
+        return CallStub(self.knobs["agents"])
+
+    def build(self, pop: PopulationContext) -> ToolAgent:
+        """Return the population's tool-calling agent: its tools are `call_agent` and `report`."""
+        results = pop.state.setdefault("results", {})
+
+        async def report(value: int) -> dict:
+            """Report the number the next agent replied."""
+            results[current_agent()] = value
+            return {"reported": value}
+
+        return ToolAgent(
+            system_prompt="Ask the next agent for its number with `call_agent`, then report it with `report`.",
+            tools=[pop.call_tool(), report],
+            max_model_calls=5,
+        )
+
+    def rows(self, pop: PopulationContext) -> list[dict]:
+        """Return a row per agent of the population: `agent_id`, `finished` and `result`."""
+        results = pop.state.get("results", {})
+        return [{"agent_id": a, "finished": a in results, "result": results.get(a)} for a in pop.agent_ids]
+
+    def verify(self, rows: list[dict], store) -> list[Check]:
+        """Check that every agent reported the next agent's index."""
+        n = self.knobs["agents"]
+        wrong = [r["agent_id"] for r in rows if r["result"] != (int(r["agent_id"][1:]) + 1) % n]
+        return [Check("every_reply_is_right", not wrong, {"wrong": wrong[:10]})]
+
+
 def serve(port: int) -> None:
     """Serve the tool-calling toy's `lookup` over MCP's Streamable HTTP, on 127.0.0.1:`port`."""
     import uvicorn
@@ -373,6 +549,16 @@ def tool_definition(agents: int, run_dir: Path) -> ToolToy:
 def tool_definition_without_lookups(agents: int, run_dir: Path) -> ToolToy:
     """Return the tool-calling toy without lookups: no MCP server, so no tool service."""
     return ToolToy(agents, lookups=False)
+
+
+def calling_definition(agents: int, run_dir: Path) -> CallingToy:
+    """Return the scripted toy whose agents call each other, two calls each."""
+    return CallingToy(agents, calls=2)
+
+
+def calling_tool_definition(agents: int, run_dir: Path) -> CallingToolToy:
+    """Return the tool-calling toy whose agents call each other."""
+    return CallingToolToy(agents)
 
 
 if __name__ == "__main__":

@@ -53,6 +53,18 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt -e '.[test]'
           pip install --no-deps -e ../workflow-mini-apps
+      - name: a2a-hpc, for the calls tests, with its repository's deploy key (requirements-calls.txt); without it they skip
+        env:
+          A2A_HPC_DEPLOY_KEY: ${{ secrets.A2A_HPC_DEPLOY_KEY }}
+        run: |
+          if [ -z "$A2A_HPC_DEPLOY_KEY" ]; then echo "no A2A_HPC_DEPLOY_KEY: the calls tests skip"; exit 0; fi
+          key="$RUNNER_TEMP/a2a-hpc-key"
+          printf '%s\n' "$A2A_HPC_DEPLOY_KEY" > "$key"
+          chmod 600 "$key"
+          export GIT_SSH_COMMAND="ssh -i $key -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new"
+          sed 's|git+https://github.com/|git+ssh://git@github.com/|' requirements-calls.txt > "$RUNNER_TEMP/calls.txt"
+          pip install -r "$RUNNER_TEMP/calls.txt"
+          rm -f "$key"
       - name: Test
         run: |
           pytest -q -rs --cov=autonmi --cov-report=term:skip-covered

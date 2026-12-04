@@ -31,6 +31,7 @@ def test_the_top_level_exports_what_a_mini_app_and_an_application_need():
     assert set(autonmi.__all__) == {
         "AgentDefinition",
         "AgentSpec",
+        "Calls",
         "Campaign",
         "CampaignConfig",
         "Check",

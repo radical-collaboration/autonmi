@@ -15,5 +15,8 @@ radical.asyncflow==0.8.0
 # workflow-mini-apps instead (CONTRIBUTING.md, "Tests").
 wfMiniAPI==0.3.0
 opentelemetry-sdk>=1.30
+# opentelemetry below 1.46 until Flowgentic's next release: 1.46 takes get_logger's version by keyword only,
+# and Flowgentic 0.7.1 passes it by position, so flowgentic.host fails to import
+opentelemetry-api<1.46
 # simulations on spawned processes (PopulationConfig.executor): RHAPSODY's process pools pickle with it
 cloudpickle>=3
