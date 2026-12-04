@@ -181,13 +181,15 @@ class RemoteRunner:
                 )
                 turns.append(record)
                 self._counts["turns_done"] += 1
-                # as Flowgentic's runner: a DONE turn's event never says its session ended
-                self._event(agent.id, n, key, uid, "DONE", task, record, None, t0, False)
+                self._counts["sessions_ended"] += bool(result.session_ended)
+                self._event(agent.id, n, key, uid, "DONE", task, record, None, t0, result.session_ended)
                 following = self._then(agent.id, record) if self._then is not None else None
                 if inspect.isawaitable(following):
                     following = await following
                 if following is None:
                     break
+                if result.session_ended:  # it restarts no agent: nothing can take the next turn
+                    raise SessionEnded(agent.id, key, uid, record, RuntimeError("ended with its last turn"))
                 prompt = following
         except asyncio.CancelledError:
             cancelled = True  # a turn cannot be cancelled: stop the agent, and don't wait for it
