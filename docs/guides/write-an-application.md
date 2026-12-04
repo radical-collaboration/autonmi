@@ -126,6 +126,26 @@ such as `--agents` (24) and `--runs`.
 The kit does not check real models, scale, resuming in another process, a worker that dies, or several
 nodes; nor the rows of agents that fail or are cancelled, since under the stub every agent ends done.
 
+## Calls
+
+An application whose agents call each other ([Calls between agents](../concepts/calls.md)) gives its
+definition `can_be_called`. The kit then runs it with calls on, in every run, and adds:
+
+| Step | What it does |
+|---|---|
+| static | `can_be_called` gives the same answer for every agent, twice, and again in a spawned process from the pickled definition (C28) |
+| calls | two populations, at most a quarter of the agents live at once, and two serving slots per population, so that calls wait and endpoints refuse some as busy |
+
+In each run, it checks that every called run ends done under the stub (C29), that each row's call
+counts equal the calls' records (C31), that every population answered calls until the campaign's stop
+(C33), and the campaign's checks of the calls (C30 to C32). If the stub's agents made no call, it says
+so, as a skip. The kit's two calling toys, `calling_definition` (scripted, with `Call`) and
+`calling_tool_definition` (tool-calling, with `pop.call_tool()`), conform:
+
+```bash
+python -m autonmi.conformance autonmi.conformance.toy:calling_definition --stable result
+```
+
 ## 4. Run it
 
 A mini-app script that runs the toy is in [The mini-app](../concepts/miniapp.md). For your

@@ -160,7 +160,8 @@ class PopulationResult:
             as in `app/agents-p<index>.jsonl`.
         stats: What `populations/p<index>/population.json` holds: the agents by how they ended, the
             host's states and loop lag, the runner's counts, the tasks, the fleet's calls, model
-            outages, tasks lost to dead workers, and the node the population ran on.
+            outages, tasks lost to dead workers, the node the population ran on, its wall time and
+            its process's CPU time, and with calls its `calls` section.
         telemetry: The check of the population's RHAPSODY telemetry, as in `stats["telemetry"]`:
             `checked`, and the report of its `MiniApp` part or of its checkpoint, or why it was not
             checked.
@@ -259,7 +260,7 @@ async def run_population(
             store = open_store(store_spec)
             stack.callback(_close_threads)  # the store calls' threads, once every agent has ended
         engine = await _start_engine(stack, cfg, pdir, part)
-        t0 = time.time()
+        t0, cpu0 = time.time(), time.process_time()
         caller = Caller(definition, calls) if calls is not None else None
         pop = PopulationContext(
             index=index,
@@ -421,6 +422,9 @@ async def run_population(
                 "index": index,
                 "agents": len(specs),
                 "wall_s": round(time.time() - t0, 3),
+                # the CPU seconds of the process over the same span: under Dragon the population's own,
+                # locally the mini-app's, which every population shares
+                "cpu_s": round(time.process_time() - cpu0, 3),
                 "outcomes": report.outcomes,
                 "errors": report.errors,
                 "states": report.states,
