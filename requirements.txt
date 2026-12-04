@@ -6,17 +6,15 @@ mcp-types==2.3.0
 # RHAPSODY 0.8.0: its native Dragon backend, with hosts= to keep a population's workers on its node, and
 # the telemetry of each engine.
 rhapsody-py[telemetry]==0.8.0
-# Flowgentic 0.7.1: its loop, task tools on AsyncFlow, the runner API (current_agent, activity, wait,
-# per-call model arguments), the telemetry reader (read_export), and the loop's store calls off the event loop
-flowgentic[mcp]==0.7.1
+# Flowgentic 0.7.2: its loop, task tools on AsyncFlow, the runner API (current_agent, activity, wait,
+# per-call model arguments), the telemetry reader (read_export), the loop's store calls off the event loop,
+# and its import with opentelemetry-api 1.46
+flowgentic[mcp]==0.7.2
 # AsyncFlow 0.8.0: its joinable shutdown
 radical.asyncflow==0.8.0
 # wfMiniAPI 0.3.0: its MiniApp, for runs of many engines. The conformance kit's shape check needs a clone of
 # workflow-mini-apps instead (CONTRIBUTING.md, "Tests").
 wfMiniAPI==0.3.0
 opentelemetry-sdk>=1.30
-# opentelemetry below 1.46 until Flowgentic's next release: 1.46 takes get_logger's version by keyword only,
-# and Flowgentic 0.7.1 passes it by position, so flowgentic.host fails to import
-opentelemetry-api<1.46
 # simulations on spawned processes (PopulationConfig.executor): RHAPSODY's process pools pickle with it
 cloudpickle>=3

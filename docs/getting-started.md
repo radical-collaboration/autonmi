@@ -23,7 +23,7 @@ uv pip install -r requirements.txt -e '.[test]'
 
 | Package | Pinned at | Why |
 |---|---|---|
-| Flowgentic | 0.7.1 | the agent loop, task tools on AsyncFlow, the runner API, the telemetry reader, and the loop's store calls off the event loop |
+| Flowgentic | 0.7.2 | the agent loop, task tools on AsyncFlow, the runner API, the telemetry reader, the loop's store calls off the event loop, and its import with `opentelemetry-api` 1.46 |
 | AsyncFlow | 0.8.0 | the joinable shutdown |
 | RHAPSODY | 0.8.0 | the native Dragon backend with `hosts=`, and the telemetry of each engine |
 | Workflow Mini-Apps | 0.3.0 | `MiniApp` for runs of many engines |
