@@ -181,7 +181,8 @@ class RemoteRunner:
                 )
                 turns.append(record)
                 self._counts["turns_done"] += 1
-                self._event(agent.id, n, key, uid, "DONE", task, record, None, t0, result.session_ended)
+                # as Flowgentic's runner: a DONE turn's event never says its session ended
+                self._event(agent.id, n, key, uid, "DONE", task, record, None, t0, False)
                 following = self._then(agent.id, record) if self._then is not None else None
                 if inspect.isawaitable(following):
                     following = await following

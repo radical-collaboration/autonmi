@@ -414,7 +414,8 @@ class RemoteSide:
                 c[k] += usage.get(k) or 0
         if event.result is not None and (usage is None or usage.get("partial")):  # a turn the engine ran
             c["usage_partial"] += 1
-        if event.session_ended:
+        # the runner's flag, or the engine's own report: a DONE turn may end its session too
+        if event.session_ended or getattr(event.result, "session_ended", False):
             self.ended.add(event.agent_id)
 
     async def aclose(self) -> None:
