@@ -35,6 +35,13 @@ AUTONMI's notable changes, newest first, in the format of [Keep a Changelog](htt
   workflow deploys it from the tag (`.github/workflows/pages.yml`), and `pages` can be run by hand for a
   release tag. `pyproject.toml` gives it as the project's documentation.
 
+### Changed
+
+- Flowgentic 0.7.2 or later (`flowgentic[mcp]>=0.7.2,<0.8`). Flowgentic 0.7.1 fails to import with
+  `opentelemetry-api` 1.46.0, which takes `get_logger`'s version by keyword only; 0.7.2 imports with every
+  1.46 release. `requirements.txt` pins Flowgentic 0.7.2 and no longer caps `opentelemetry-api` below 1.46.
+  A fresh install of AUTONMI 0.1.1 already picks up Flowgentic 0.7.2.
+
 ## 0.1.1 - 2026-11-30
 
 AUTONMI's first release on PyPI: `pip install autonmi-py`, then `import autonmi`. PyPI refuses the name `autonmi` as too close to an existing project's, so the distribution is `autonmi-py`, as RHAPSODY's is `rhapsody-py`. Every dependency installs from PyPI, and `requirements.txt` pins the versions it is tested with: Flowgentic 0.7.1, AsyncFlow 0.8.0, RHAPSODY 0.8.0 and wfMiniAPI 0.3.0. Runs under Dragon also need Dragon, from PyPI, and RaDEX, which still installs from its source.
