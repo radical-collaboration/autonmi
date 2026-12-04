@@ -180,16 +180,21 @@ _CATEGORY = {
 def verify_rows(files: str | Path) -> ComponentReport:
     """Verify the agents' rows, one file per population (`agents-p000.jsonl`, ...), and count them.
 
+    When the agents called each other, each population's called runs have rows too
+    (`calls-p000.jsonl`, ...). Their model calls and tasks count with the agents', since they ran
+    on the population's fleet and engine; they are not agents, and have no ends of their own here.
+
     Args:
         files: The component's directory, `RUN_DIR/app`.
 
     Returns:
         Complete when there is at least one rows file. The counts hold `agents`; `ends`, the agents
         by how each ended (finished, done without its result, or the row's status: failed,
-        cancelled, interrupted); `model_calls`; `tasks`, per population, the task counts AUTONMI
-        recorded for its agents (`tasks_ok`, ...), or None when no row has them; `simulations`,
-        per population, the application's own count where its rows give one; and the agents whose
-        two counts differ (`simulations_differ`, the first 20, and `simulations_differ_count`).
+        cancelled, interrupted); `model_calls`, the called runs' included; `tasks`, per
+        population, the task counts AUTONMI recorded for its agents and its called runs
+        (`tasks_ok`, ...), or None when no row has them; `simulations`, per population, the
+        application's own count where its rows give one; the agents whose two counts differ
+        (`simulations_differ`, the first 20, and `simulations_differ_count`); and `called_runs`.
     """
     from wfMiniAPI.telemetry.run import ComponentReport
 
@@ -200,12 +205,18 @@ def verify_rows(files: str | Path) -> ComponentReport:
     tasks: dict[str, dict[str, int]] = {}
     ends: dict[str, int] = defaultdict(int)
     differ: list[str] = []
-    agents = calls = 0
+    agents = calls = called = 0
     recorded = False
     for path in found:
         population = path.stem.split("-", 1)[1]  # agents-p000 -> p000, the population's part name
         n, counted = 0, False
         t = dict.fromkeys(TASK_COUNTS, 0)
+        runs = path.with_name(f"calls-{population}.jsonl")  # the called runs it answered, if any
+        for r in _jsonl(runs) if runs.exists() else ():
+            called += 1
+            calls += r.get("model_calls", 0)
+            for k in TASK_COUNTS:
+                t[k] += r.get(k) or 0
         for r in _jsonl(path):
             agents += 1
             calls += r.get("model_calls", 0)
@@ -229,6 +240,7 @@ def verify_rows(files: str | Path) -> ComponentReport:
         "simulations": sims,
         "simulations_differ": differ[:20],
         "simulations_differ_count": len(differ),
+        "called_runs": called,
     }
     return ComponentReport(True, counts=counts)
 

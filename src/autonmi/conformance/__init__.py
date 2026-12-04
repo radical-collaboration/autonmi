@@ -11,7 +11,8 @@ returns its definition, set up for its stub model. The kit imports the factory b
 or, from a shell, `python -m autonmi.conformance my_app.autonmi:conformance_definition`.
 
 The kit checks the definition, runs it as a workflow mini-app with its stub (`RUNS`), and checks
-each run's directory. A failure names the clause it breaks, by its number on the docs' Agent
+each run's directory. A definition with `can_be_called` runs with calls between its agents on, in
+every run. A failure names the clause it breaks, by its number on the docs' Agent
 definitions page (such as `C13`), and who fixes it. The guide "Write an application" lists the checks.
 """
 
@@ -32,10 +33,12 @@ from autonmi.conformance._checks import CLAUSES, Finding, RunResult, check_run, 
 
 __all__ = ["RUNS", "Finding", "Report", "conform"]
 
-RUNS = ("one", "two", "suspended", "dragon")
-"""The runs the kit can make, in its order: one population, two, one whose agents all suspend, and
-two under Dragon."""
-_POPULATIONS = {"one": 1, "two": 2, "suspended": 1, "dragon": 2}
+RUNS = ("one", "two", "suspended", "calls", "dragon")
+"""The runs the kit can make, in its order: one population, two, one whose agents all suspend, two
+whose agents call each other with few slots to answer calls (for a definition with `can_be_called`),
+and two under Dragon."""
+_POPULATIONS = {"one": 1, "two": 2, "suspended": 1, "calls": 2, "dragon": 2}
+_CALLS_RUN = {"serving": 2}  # two called runs at a time per population, two more waiting: the rest are busy
 
 
 @dataclass
@@ -183,9 +186,22 @@ def conform(
     else:
         report.findings += [Finding("static", **f) for f in static["findings"]]
         ids = static.get("ids") or []
+    calls = bool(static and static.get("calls"))
 
     results: dict[str, RunResult] = {}
     for name in runs:
+        if name == "calls" and not calls:
+            report.findings.append(
+                Finding(
+                    "calls",
+                    "the run whose agents call each other",
+                    True,
+                    "skipped: the definition has no can_be_called",
+                    "C28",
+                    skipped=True,
+                )
+            )
+            continue
         if name == "dragon":
             if dragon == "off" or (dragon == "auto" and not _dragon_available()):
                 report.findings.append(
@@ -216,14 +232,18 @@ def conform(
         ]  # fmt: skip
         if name == "one":
             args += ["--rerun", "2"]
+        if name in ("suspended", "calls"):
+            args += ["--max-live", str(max(1, agents // 4))]
         if name == "suspended":
-            args += ["--suspend-all", "--max-live", str(max(1, agents // 4))]
+            args += ["--suspend-all"]
+        if calls:
+            args += ["--calls", json.dumps(_CALLS_RUN if name == "calls" else {})]
         if name == "dragon":
             args += ["--runtime", "dragon"]
         t0 = time.time()
         output = _step(args, env, rd if rd.exists() else root, timeout_s + 120, dragon=name == "dragon")
         report.runs[name] = {"dir": str(rd), "wall_s": round(time.time() - t0, 1)}
-        result = check_run(rd, name, ids, _POPULATIONS[name], suspended=name == "suspended", output=output)
+        result = check_run(rd, name, ids, _POPULATIONS[name], suspended=name == "suspended", calls=calls, output=output)
         report.findings += result.findings
         results[name] = result
 

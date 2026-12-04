@@ -84,6 +84,14 @@ TASK_COUNTS: dict[str, str] = {
 """The task counts AUTONMI adds to every row: each field, and the outcome it counts in the tool
 runtime's task records."""
 
+CALL_COUNTS: dict[str, str] = {
+    "calls_answered": "reply",
+    "calls_failed": "failed",
+    "calls_refused": "refused",
+}
+"""The call counts AUTONMI adds to every row when the agents call each other: each field, and the
+outcome it counts among the calls the row's agent made (`autonmi.calls.CALL_OUTCOMES`)."""
+
 ROW_FIELDS: tuple[str, ...] = (
     "status",
     "error",
@@ -94,16 +102,10 @@ ROW_FIELDS: tuple[str, ...] = (
     "model_wait_s",
     "model_service_s",
     *TASK_COUNTS,
+    *CALL_COUNTS,
 )
-"""The fields AUTONMI adds to every row; an application's rows set none of them."""
-
-CALL_COUNTS: dict[str, str] = {
-    "calls_answered": "reply",
-    "calls_failed": "failed",
-    "calls_refused": "refused",
-}
-"""The call counts AUTONMI adds to every row when the agents call each other: each field, and the
-outcome it counts among the calls the row's agent made (`autonmi.calls.CALL_OUTCOMES`)."""
+"""The fields AUTONMI adds to every row, `CALL_COUNTS` when the agents call each other; an
+application's rows set none of them."""
 
 
 @dataclass(frozen=True)

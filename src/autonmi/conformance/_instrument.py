@@ -18,7 +18,7 @@ from collections import Counter, defaultdict
 from pathlib import Path
 from typing import Any
 
-__all__ = ["KIT_DIR", "Instrumented", "agent_ids_after_unpickling", "load"]
+__all__ = ["KIT_DIR", "Instrumented", "agent_ids_after_unpickling", "callable_after_unpickling", "load"]
 
 KIT_DIR = "conformance"  # the kit's own records, in each run's directory
 _STATE = "autonmi.conformance"  # the kit's key in a population's state
@@ -33,6 +33,9 @@ class Instrumented:
         self.rerun = rerun
         self.name = inner.name
         self.knobs = inner.knobs
+        for member in ("can_be_called", "called_input"):  # calls between agents, when the definition has them
+            if hasattr(inner, member):
+                setattr(self, member, getattr(inner, member))
 
     def agents(self):
         return self.inner.agents()
@@ -150,3 +153,11 @@ def agent_ids_after_unpickling(blob: bytes) -> list[str]:
     import pickle
 
     return [a.id for a in pickle.loads(blob).agents()]
+
+
+def callable_after_unpickling(blob: bytes, ids: list[str]) -> list[bool]:
+    """In a spawned process: the definition, unpickled, and whether `can_be_called` accepts each id."""
+    import pickle
+
+    can = pickle.loads(blob).can_be_called
+    return [bool(can(i)) for i in ids]

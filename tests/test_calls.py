@@ -10,7 +10,7 @@ import pytest
 
 pytest.importorskip("a2a_hpc.api", reason="calls need a2a-hpc: pip install -r requirements-calls.txt")
 
-from autonmi.calls import CallReply, Calls, called
+from autonmi.calls import CALL_CHECKS, CallReply, Calls, called, checks
 from autonmi.conformance.toy import CallingToolToy, CallingToy
 
 
@@ -44,6 +44,11 @@ def test_scripted_agents_call_each_other_across_populations(local_campaign, tmp_
     assert stats["made"] == {"started": 8, "recorded": 8}
     assert stats["endpoint"]["http"].startswith("https://" if tls else "http://")
     assert not (run / "calls").exists()  # the run's TLS and token material is gone
+    assert set(CALL_CHECKS) <= {c.name for c in campaign.checks}
+    where = {s["message_id"]: p.stem.split("-")[1] for p in run.glob("app/calls-p*.jsonl") for s in _jsonl(p)}
+    assert all(m["endpoint"] == where[m["message_id"]] for m in made)  # the population a2a-hpc's hash named
+    coordinator = json.loads((run / "app" / "calls.json").read_text())
+    assert [e["name"] for e in coordinator["endpoints"]] == ["p000", "p001"] and len(coordinator["done"]) == 2
 
 
 def test_tool_calling_agents_call_each_other(local_campaign, tmp_path):
@@ -116,12 +121,19 @@ def test_a_called_run_cannot_call(local_campaign, tmp_path):
 def test_a_call_past_its_deadline_fails_and_its_run_is_cancelled(local_campaign, tmp_path):
     from calls_toys import ProbeToy
 
-    toy = ProbeToy(2, nap_s=3.0, deadline_s=0.5)
+    # the deadline leaves time for a process's first call to reach its endpoint: one that arrives past it
+    # never starts a run (the endpoint's `expired`), and this test is about a run that does
+    toy = ProbeToy(2, nap_s=5.0, deadline_s=2.0)
     campaign = local_campaign(toy, tmp_path, populations=2, calls=Calls(**PLAIN))
     assert all(r["status"] == "done" and r["result"].startswith("failed: ") for r in campaign.rows())
     assert all(r["calls_failed"] == 1 for r in campaign.rows())
     served = _served(campaign.run_dir)
-    assert len(served) == 2 and all(s["status"] == "cancelled" for s in served)
+    expired = [r.stats["calls"]["served"] for r in campaign.results]
+    assert len(served) == 2 and all(s["status"] == "cancelled" for s in served), (
+        served,
+        _made(campaign.run_dir),
+        expired,
+    )
 
 
 def test_a_population_that_fails_ends_the_run_and_releases_the_others(local_campaign, tmp_path):
@@ -184,3 +196,60 @@ def test_without_calls_an_agent_cannot_call(population):
     result = population(CallingToy(2))
     assert {r["status"] for r in result.rows} == {"failed"}
     assert "called another agent with calls off" in result.rows[0]["error"]
+
+
+# --- the run's checks of its calls -------------------------------------------------------------------
+
+
+def test_the_checks_find_calls_made_and_served_that_do_not_match(local_campaign, tmp_path):
+    import shutil
+
+    campaign = local_campaign(CallingToy(6, calls=1), tmp_path / "run", populations=2, calls=Calls(**PLAIN))
+    run = campaign.run_dir
+    assert [(c.name, c.ok) for c in checks(run)] == [(name, True) for name in CALL_CHECKS]
+
+    def doctored(name: str, change) -> dict[str, bool]:
+        copy = tmp_path / name
+        shutil.copytree(run, copy)
+        change(copy)
+        return {c.name: c.ok for c in checks(copy)}
+
+    def drop_first(path: Path) -> None:
+        path.write_text("".join(path.read_text().splitlines(keepends=True)[1:]))
+
+    def append(path: Path, row: dict) -> None:
+        path.write_text(path.read_text() + json.dumps(row) + "\n")
+
+    made0, served0 = run / "populations/p000/calls-made.jsonl", run / "app/calls-p000.jsonl"
+    # a call made without its record: its called run matches no call either
+    got = doctored("no-record", lambda r: drop_first(r / made0.relative_to(run)))
+    assert got == {
+        "every_call_ended": False,
+        "calls_made_match_calls_served": False,
+        "every_called_run_has_a_row": True,
+    }
+    # a reply whose called run has no row
+    got = doctored("no-row", lambda r: drop_first(r / served0.relative_to(run)))
+    assert got == {
+        "every_call_ended": True,
+        "calls_made_match_calls_served": False,
+        "every_called_run_has_a_row": False,
+    }
+    # a called run that no call made
+    stray = {**_jsonl(served0)[0], "run_id": "a0@" + "e" * 32, "message_id": "nobody#c0"}
+    got = doctored("stray", lambda r: append(r / served0.relative_to(run), stray))
+    assert got == {
+        "every_call_ended": True,
+        "calls_made_match_calls_served": False,
+        "every_called_run_has_a_row": False,
+    }
+    # a call that ran in another population than the one it was sent to
+    record = _jsonl(made0)[0]
+    moved = {**record, "endpoint": "p001" if record["endpoint"] == "p000" else "p000"}
+    got = doctored(
+        "moved",
+        lambda r: (r / made0.relative_to(run)).write_text(
+            "".join(json.dumps(x) + "\n" for x in [moved, *_jsonl(made0)[1:]])
+        ),
+    )
+    assert got["calls_made_match_calls_served"] is False

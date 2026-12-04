@@ -19,6 +19,13 @@ AUTONMI's notable changes, newest first, in the format of [Keep a Changelog](htt
   calls each population's agents made get records in `populations/p<index>/calls-made.jsonl`, the agents'
   rows get `calls_answered`, `calls_failed` and `calls_refused`, and `population.json` gets a `calls` section.
   The conformance kit's toys gain two that call each other.
+- Checks and contract clauses for calls. With calls on, a campaign checks its calls (`every_call_ended`,
+  `calls_made_match_calls_served`, `every_called_run_has_a_row`, `autonmi.calls.checks`) and records its
+  coordinator in `app/calls.json`; each call's record names the population it was sent to; the run's checks of
+  model calls and tasks count the called runs' rows. The agent contract gains C28 to C34; C11 adds the
+  store's `calls/` keys, and C16 the call counts. The conformance kit runs a definition with `can_be_called`
+  with calls on, checks C28 before it runs and C29 to C33 in each run, and adds a run, `calls`, with few slots
+  to answer calls.
 - The documentation site, https://radical-collaboration.github.io/autonmi/, for the latest release. The release
   workflow deploys it from the tag (`.github/workflows/pages.yml`), and `pages` can be run by hand for a
   release tag. `pyproject.toml` gives it as the project's documentation.
