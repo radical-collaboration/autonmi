@@ -97,7 +97,8 @@ when its words change, a new clause takes the next number, and a number is never
   agent's included.
 - **C16.** No row sets a field AUTONMI adds: `status`, `error`, `t_start`, `t_end`, `suspensions`,
   `model_calls`, `model_wait_s`, `model_service_s`, `tasks_ok`, `tasks_failed`, `tasks_cancelled`,
-  `tasks_refused`, `calls_answered`, `calls_failed`, `calls_refused`.
+  `tasks_refused`, `calls_answered`, `calls_failed`, `calls_refused`, `turns`, `turns_failed`,
+  `prompt_tokens`, `output_tokens`, `cached_prompt_tokens`, `usage_partial`, `session_ended`, `pipeline`.
 - **C17.** `verify(rows, store)` returns the application's checks and does not raise; under the stub
   they pass.
 - **C18.** Under the stub, every agent ends done and finished.

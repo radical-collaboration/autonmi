@@ -43,6 +43,18 @@ With `CampaignConfig.calls`, a run also writes ([Calls between agents](../concep
 | `populations/p<index>/population.json` | a `calls` section |
 | `calls/sec/` | the run's TLS and token material, while the populations run; deleted once they have ended |
 
+## With remote-side agents
+
+With `PopulationConfig.remote`, a run also writes ([Remote-side agents](../concepts/remote-agents.md)):
+
+| File | What it holds |
+|---|---|
+| `remote/` | the files of the engine's RHAPSODY `Session` |
+| `remote/service.json` | the engine, its name, its agents by state as it stopped, and what the stop raised |
+| `populations/p<index>/population.json` | a `remote` section, and `fleet_calls` None |
+
+The agents' rows gain `REMOTE_ROW_FIELDS`.
+
 ## Files written only when something goes wrong
 
 | File | When |

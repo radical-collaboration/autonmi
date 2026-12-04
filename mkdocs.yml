@@ -12,6 +12,7 @@ nav:
       - Populations: concepts/populations.md
       - Agent definitions: concepts/agents.md
       - Calls between agents: concepts/calls.md
+      - Remote-side agents: concepts/remote-agents.md
       - Services: concepts/services.md
       - Placement: concepts/placement.md
       - Failures: concepts/failures.md
