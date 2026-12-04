@@ -3,4 +3,4 @@
 #   pip install -r requirements-calls.txt
 # CI installs it when it has the repository's deploy key (.github/workflows/tests.yml); without it the calls
 # tests skip.
-a2a-hpc @ git+https://github.com/radical-collaboration/a2a-hpc@36183dc2f63623aa8c16959386336e2599c1c791
+a2a-hpc @ git+https://github.com/radical-collaboration/a2a-hpc@16ada54a07e94ed93f28b2cc8a0208f3c1531473
