@@ -37,10 +37,10 @@ AUTONMI's notable changes, newest first, in the format of [Keep a Changelog](htt
 
 ### Changed
 
-- Flowgentic 0.7.2 or later (`flowgentic[mcp]>=0.7.2,<0.8`). Flowgentic 0.7.1 fails to import with
-  `opentelemetry-api` 1.46.0, which takes `get_logger`'s version by keyword only; 0.7.2 imports with every
-  1.46 release. `requirements.txt` pins Flowgentic 0.7.2 and no longer caps `opentelemetry-api` below 1.46.
-  A fresh install of AUTONMI 0.1.1 already picks up Flowgentic 0.7.2.
+- Flowgentic 0.7.2 or later (`flowgentic[mcp]>=0.7.2,<0.8`), pinned in `requirements.txt`. Flowgentic 0.7.1
+  fails to import with `opentelemetry-api` 1.46.0, which takes `get_logger`'s version by keyword only, and warns
+  with 1.46.1, which deprecates `opentelemetry._logs`; 0.7.2 imports with both and does not warn.
+  `pip install autonmi-py==0.1.1` already picks up Flowgentic 0.7.2, but 0.1.1's `requirements.txt` pins 0.7.1.
 
 ## 0.1.1 - 2026-11-30
 
