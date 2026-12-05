@@ -30,7 +30,7 @@ import inspect
 import json
 import logging
 from collections import Counter
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, TypeGuard
 
@@ -48,6 +48,14 @@ log = logging.getLogger(__name__)
 RETAINED_TURNS = 1000
 """Ended turns the campaign's `Session` keeps. Flowgentic's runner never sends a uid twice, so it needs
 none kept, and a long run's kept turns, each with its messages, would fill the campaign's memory."""
+
+DRAGON_SETTINGS: tuple[str, ...] = ("max_history_messages", "start_timeout_s")
+"""`RemoteAgents`' settings that only Dragon's engine uses, with a pipeline's `model` and `hardware`:
+with another engine, the campaign refuses any value but the default (`check_campaign`)."""
+
+FLEET_SETTINGS: tuple[str, ...] = ("cap_requests", "cap_tokens", "reply_reserve", "stub_replicas")
+"""`PopulationConfig`'s settings for the fleet, which remote-side agents' model calls do not go through:
+the campaign warns for each one set (`check_campaign`)."""
 
 REMOTE_CHECKS: tuple[str, ...] = ("remote_agents_stopped", "remote_turns_reported_once", "remote_usage_complete")
 """The checks a campaign with remote-side populations adds (`checks`)."""
@@ -73,12 +81,13 @@ class RemoteAgents:
     """How a campaign's populations run their agents on the remote side (`PopulationConfig.remote`).
 
     Attributes:
-        engine: The agent backend. `"dragon"`: Dragon's agents, on RHAPSODY's `DragonAgentBackend`,
-            not wired in yet. Else `"module:factory"`: a callable of no arguments that returns one of
-            RHAPSODY's `AgentBackend`s, or an awaitable of one, such as
+        engine: The agent backend, required. `"dragon"`: Dragon's agents, on RHAPSODY's
+            `DragonAgentBackend`, not wired in yet. Else `"module:factory"`: a callable of no arguments
+            that returns one of RHAPSODY's `AgentBackend`s, or an awaitable of one, such as
             `"rhapsody.testing.echo_agent:EchoAgentBackend"`, the echo engine for tests.
         pipelines: The inference pipelines. Under Dragon, the campaign starts each one. An engine
-            that a factory gives ignores them: the names are then labels in the rows.
+            that a factory gives ignores them: the names are then labels in the rows, and a
+            pipeline's `model` and `hardware` must stay empty (`check_campaign`).
         pipeline: The pipeline of every population's agents, or one per population, in order. Not
             used with `assign`.
         assign: `"module:function"` of an agent's id that returns the name of its pipeline, in place
@@ -87,8 +96,9 @@ class RemoteAgents:
         turn_timeout_s: Seconds one turn may take in the engine (`AgentSpec.turn_timeout`); None: no
             limit.
         max_history_messages: Under Dragon, the messages an agent keeps in its context, at least 1;
-            None: all.
-        start_timeout_s: Under Dragon, seconds an agent's start may take.
+            None: all. Another engine keeps them all: the campaign refuses another value with it.
+        start_timeout_s: Under Dragon, seconds an agent's start may take. Another engine has no
+            such limit: the campaign refuses another value than the default with it.
         stop_timeout_s: Seconds each agent's stop may take (the engine's `stop_agents`), and seconds
             a population waits, once its agents have all ended, for the stops of those that were
             cancelled.
@@ -100,7 +110,7 @@ class RemoteAgents:
             `max_history_messages` is below 1; or a timeout is not a positive number.
     """
 
-    engine: str = "dragon"
+    engine: str
     pipelines: tuple[Pipeline, ...] = ()
     pipeline: str | tuple[str, ...] = "default"
     assign: str | None = None
@@ -174,7 +184,7 @@ def require(remote: RemoteAgents | None = None) -> None:
     except ImportError as exc:
         raise ImportError(
             "remote-side agents need Flowgentic's owner of remote agents (flowgentic.remote), which no "
-            "Flowgentic release has yet"
+            "Flowgentic release has yet: install Flowgentic at the commit requirements-remote.txt pins"
         ) from exc
     if remote is not None:
         if remote.engine != "dragon":
@@ -190,15 +200,38 @@ def check_campaign(remote: RemoteAgents, config: Any) -> None:
         remote: The populations' `RemoteAgents`.
         config: The campaign's `CampaignConfig`.
 
+    It also warns once for each of the fleet's settings that differs from its default
+    (`FLEET_SETTINGS`): no fleet makes remote-side agents' model calls, so none of them is used.
+
     Raises:
-        NotImplementedError: Dragon's engine, or the runtime `"dragon"`, which are not wired in yet.
-        ValueError: Calls between agents, `simulation_gpus`, or a pipeline per population whose
-            count is not the populations'.
+        NotImplementedError: Dragon's engine, or the runtime `"dragon"`, which are not wired in yet;
+            or, with another engine, a value for one of Dragon's settings (`DRAGON_SETTINGS`), which
+            no other engine uses.
+        ValueError: A population `backend` other than `"concurrent"`, calls between agents,
+            `simulation_gpus`, or a pipeline per population whose count is not the populations'.
     """
     if remote.engine == "dragon":
         raise NotImplementedError(
             "remote-side agents on Dragon are not wired in yet: give engine 'module:factory' of another agent backend"
         )
+    defaults = {f.name: f.default for f in fields(RemoteAgents)}
+    given = [n for n in DRAGON_SETTINGS if getattr(remote, n) != defaults[n]]
+    given += [f"pipeline {p.name!r}'s {w}" for p in remote.pipelines for w in ("model", "hardware") if getattr(p, w)]
+    if given:
+        raise NotImplementedError(
+            f"engine {remote.engine!r} does not use {', '.join(given)}: they are Dragon's settings, and Dragon's "
+            "engine is not wired in yet; leave them at their defaults"
+        )
+    population = config.population
+    if population.backend != "concurrent":
+        raise ValueError(
+            "remote-side populations run in the campaign's process: "
+            f"give backend 'concurrent', not {population.backend!r}"
+        )
+    population_defaults = {f.name: f.default for f in fields(type(population))}
+    for name in FLEET_SETTINGS:
+        if getattr(population, name) != population_defaults[name]:
+            log.warning("remote-side agents' model calls are the engine's: %s is the fleet's, and not used", name)
     if config.runtime != "local":
         raise NotImplementedError(
             f"remote-side populations run in the campaign's process; runtime {config.runtime!r} is not wired in yet"
@@ -249,6 +282,8 @@ class AgentService:
     async def start(self) -> None:
         """Make the engine with its factory, and a `Session` that holds it.
 
+        If the `Session` cannot be made, shut the backend down before raising: no session holds it.
+
         Raises:
             TypeError: The factory gave no `AgentBackend`.
             ImportError, AttributeError, ValueError: `engine` names no callable (`require`).
@@ -261,19 +296,27 @@ class AgentService:
         if not isinstance(backend, AgentBackend):
             raise TypeError(f"engine {self.remote.engine!r} gave a {type(backend).__name__}, not an AgentBackend")
         self.backend = backend
-        self.work_dir.mkdir(parents=True, exist_ok=True)
-        # retained_tasks: only RHAPSODY's agent contract has it (requirements-remote.txt), not 0.8.0
-        self.session = Session(
-            [backend],
-            work_dir=str(self.work_dir),
-            retained_tasks=RETAINED_TURNS,  # pyright: ignore[reportCallIssue]
-        )
+        try:
+            self.work_dir.mkdir(parents=True, exist_ok=True)
+            # retained_tasks: only RHAPSODY's agent contract has it (requirements-remote.txt), not 0.8.0
+            self.session = Session(
+                [backend],
+                work_dir=str(self.work_dir),
+                retained_tasks=RETAINED_TURNS,  # pyright: ignore[reportCallIssue]
+            )
+        except BaseException:
+            # no session holds the backend, so `stop` would not shut it down: do it here
+            try:
+                await backend.shutdown()
+            except Exception:  # the session's error is the one to raise
+                log.exception("the agent backend's shutdown failed, after its session could not be made")
+            raise
 
     async def stop(self) -> None:
         """Close the session, which shuts the backend down and stops every agent still live.
 
-        Write the agents' states as the backend reported them, and what the stop raised, into
-        `work_dir/service.json`. A second call does nothing.
+        Write into `work_dir/service.json` the agents' states as the backend reported them just
+        before the stop began, and what the stop raised. A second call does nothing.
         """
         session, self.session = self.session, None
         if session is None:
@@ -485,6 +528,7 @@ def checks(results: list[PopulationResult]) -> list[Check]:
     }
     stop_ok = all(
         all(_count(s[k]) for k in ("agents_started", "start_failures", "agents_stopped", "stop_failures"))
+        and isinstance(s["unstopped"], dict)  # by agent id, with why
         and s["agents_stopped"] == s["agents_started"]
         and not s["stop_failures"]
         and not s["unstopped"]

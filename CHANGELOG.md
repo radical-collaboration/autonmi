@@ -16,10 +16,13 @@ AUTONMI's notable changes, newest first, in the format of [Keep a Changelog](htt
   population, or each agent (`assign`), gets an inference pipeline by name. Rows gain `REMOTE_ROW_FIELDS`
   (turns, token counts, partial usage, an ended session, the pipeline), `population.json` a `remote` section,
   and the run three checks (`remote_agents_stopped`, `remote_turns_reported_once`, `remote_usage_complete`).
-  It needs RHAPSODY's agent contract and Flowgentic's owner, which no release has yet
-  (`requirements-remote.txt` pins RHAPSODY's commit; the tests run a stand-in of Flowgentic's owner). Not yet:
-  Dragon's agents and their vLLM pipelines, tools for remote-side agents, calls between them, GPUs. Clause C16
-  adds the new fields, and C11 reserves the store's `remote/` keys.
+  `RemoteAgents.engine` is required. With an engine other than Dragon's, the campaign refuses Dragon's
+  settings (`max_history_messages`, `start_timeout_s`, a pipeline's `model` and `hardware`), and warns for the
+  fleet's. It needs RHAPSODY's agent contract and Flowgentic's owner, which no release has yet
+  (`requirements-remote.txt` pins both commits; where Flowgentic has no owner, the tests run a stand-in of it).
+  Not yet: Dragon's agents and their vLLM pipelines, tools for remote-side agents, calls between them, GPUs.
+  Clause C11 reserves the store's `remote/` keys; C16 leaves `REMOTE_ROW_FIELDS` out, as the conformance kit
+  runs the local side.
 - A campaign's agents can call each other (`autonmi.calls`, `CampaignConfig.calls`), over a2a-hpc, an A2A
   transport for HPC that is not on PyPI: install it from its repository where calls are on
   (`requirements-calls.txt`). Each population answers calls through an a2a-hpc endpoint, on an agent host of

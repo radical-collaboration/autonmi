@@ -33,8 +33,10 @@ Two pieces that no release has yet:
   ```
 
 - **Flowgentic's owner of remote agents** (`flowgentic.remote`): `RemoteRunner`, the runner that
-  Flowgentic's agent host drives for each remote-side agent. Until a Flowgentic release has it, AUTONMI's
-  tests run a stand-in of it (`tests/remote_owner.py`).
+  Flowgentic's agent host drives for each remote-side agent. It is on Flowgentic's main, and
+  `requirements-remote.txt` pins the commit AUTONMI is tested with; that commit reports an older version
+  than AUTONMI requires, so it goes into the same environment. Where Flowgentic has none, AUTONMI's tests
+  run a stand-in of it (`tests/remote_owner.py`).
 
 Without them, a campaign with remote-side populations raises `ImportError` as it is made, saying what is
 missing. It also imports what `engine` and `assign` name then, so that a name that is wrong fails before
@@ -88,6 +90,10 @@ agent only.
 A campaign refuses, before it writes anything, remote-side populations with:
 
 - `engine="dragon"` or `runtime="dragon"`, not wired in yet (`NotImplementedError`);
+- with another engine, Dragon's settings: `max_history_messages` or `start_timeout_s` other than their
+  defaults, or a pipeline's `model` or `hardware` (`NotImplementedError`). That engine would not use them;
+- a population `backend` other than `"concurrent"`: remote-side populations run in the campaign's
+  process;
 - calls between agents (`CampaignConfig.calls`). A turn runs to its end: an agent whose turn waits on a
   call to an agent whose turn waits on it would wait until a timeout. Calls will need a turn that ends
   with the call pending, and gets the reply in its next turn;
@@ -95,7 +101,18 @@ A campaign refuses, before it writes anything, remote-side populations with:
 
 `PopulationConfig` refuses `remote` with `model` (the model calls are the engine's) and with `gpus`. A
 remote-side population refuses scripted agents (`TypeError`) and agents with tools
-(`NotImplementedError`), until the tool bridge is wired in.
+(`NotImplementedError`), until the tool bridge is wired in. The campaign warns for each of the fleet's
+settings that is set (`cap_requests`, `cap_tokens`, `reply_reserve`, `stub_replicas`): no fleet makes
+remote-side agents' model calls.
+
+## Scale
+
+Everything runs in the campaign's process, on its event loop: the engine, every population's agent host,
+and the runner of each agent. That holds the echo engine's tests and small runs; Dragon's engine will run
+its agents in processes of its own. After each turn that ends DONE, Flowgentic's runner also puts the
+agent's state in the store, its whole conversation so far included, so that it could start the agent
+again from it; AUTONMI never asks it to (`max_restarts=0`), and the runner deletes that state when the
+agent ends.
 
 ## Rows, stats and checks
 
@@ -105,7 +122,9 @@ Every remote-side agent's row has AUTONMI's usual fields, with:
 - `model_wait_s` and `model_service_s`: None, as the engine reports no times per model call;
 - `suspensions`: 0, as a remote-side agent never suspends.
 
-It also has `REMOTE_ROW_FIELDS`, which an application's rows must not set (C16):
+It also has `REMOTE_ROW_FIELDS`, which AUTONMI sets on remote-side rows over what the application's rows
+give. The conformance kit runs agents on the local side, so its clause C16 leaves them out: a local-side
+application may name a field of its own `turns` or `pipeline`.
 
 | Field | What |
 |---|---|
@@ -119,7 +138,7 @@ Each population's `population.json` has the runner's counts in `runner` (agents 
 stopped, and not stopped, with why), `fleet_calls` None, and a `remote` section: the engine, the agents
 by pipeline (the agents that started), the turns by end, the sends, the sessions that ended, the usage
 summed, and the turns found twice. The run directory's `remote/` holds the session's files, and
-`remote/service.json` the engine's agents by state as it stopped. In the store, the runner keeps each
+`remote/service.json` the engine's agents by state as its stop began, and what the stop raised. In the store, the runner keeps each
 live agent's state under `remote/p<index>/`, AUTONMI's prefix (C11), and deletes it when the agent ends.
 
 The campaign adds three checks:

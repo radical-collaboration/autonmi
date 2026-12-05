@@ -39,6 +39,8 @@ requires-python = ">=3.12"
 # Flowgentic from 0.7.2: from 0.7.1 its LoopRunner calls the store off the event loop, as autonmi.store.awaited
 # needs for tool-calling agents, and 0.7.2 imports with opentelemetry-api 1.46.0, which takes get_logger's
 # version by keyword only. AUTONMI names RHAPSODY itself, so of Flowgentic's extras it takes only `mcp`.
+# Remote-side agents need Flowgentic's owner of remote agents, which no release has yet (requirements-remote.txt);
+# when the release that has it is out and tested, the range moves to it.
 dependencies = [
     "numpy>=2.0",
     "flowgentic[mcp]>=0.7.2,<0.8",
