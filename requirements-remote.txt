@@ -10,4 +10,4 @@
 #   pip install --no-deps -r requirements-remote.txt
 # CI's optional job does (.github/workflows/tests.yml); elsewhere the tests of remote-side agents skip.
 rhapsody-py[testing] @ git+https://github.com/radical-cybertools/rhapsody@1ba6ffd61db5eb9cbbb3f1511792bceaf8ca0c3d
-flowgentic[mcp] @ git+https://github.com/stride-research/flowgentic@d816959b21d51e4672b6f1cada16c740b3581175
+flowgentic[mcp] @ git+https://github.com/stride-research/flowgentic@43a8f427ce477547449f3d5c7a8f3c8ea2b2a7ea
