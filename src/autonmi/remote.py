@@ -583,8 +583,8 @@ class RemoteSide:
     population's tool runtime: its spec names the bridge's URL for it, with the bridge's token, as
     its MCP server, alias `"app"`, with `turn_timeout_s` as the server's `timeout`: Dragon's MCP
     client waits that long for each request, a tool call included, and RHAPSODY's default, 5 s,
-    would end a longer call. Without a turn timeout, Dragon's gets 0, which its client reads as
-    none, and another engine RHAPSODY's default. A task tool's call holds until its task ends, inside the
+    would end a longer call. Without a turn timeout, the server gets the bridge's default, 600 s,
+    so no tool call may take longer. A task tool's call holds until its task ends, inside the
     turn, so `turn_timeout_s` must cover the longest task; a task tool's `suspend` does not apply,
     since a turn in an engine cannot suspend. The engine bounds an agent's model calls per turn
     (`max_tool_call_iterations`, the agent's `max_model_calls`): a nudged agent, with two turns, may
@@ -691,7 +691,8 @@ class RemoteSide:
         self._picked[agent.id] = name
         servers = []
         if self.bridge is not None:
-            servers = [self.bridge.server(agent.id, alias="app", **self._mcp_timeout())]
+            # None: the bridge's server_timeout, 600 s, for a turn without a limit
+            servers = [self.bridge.server(agent.id, alias="app", timeout=self.remote.turn_timeout_s)]
         return AgentSpec(
             agent_id=agent.id,
             role=self.agent.system_prompt,
@@ -700,16 +701,6 @@ class RemoteSide:
             turn_timeout=self.remote.turn_timeout_s,
             options=self.service.options(name),
         )
-
-    def _mcp_timeout(self) -> dict:
-        """Return the bridge's `MCPServer.timeout`, as keyword arguments.
-
-        It is `turn_timeout_s`. Without one: under Dragon, 0, which its MCP client (fastmcp's) reads
-        as none; else RHAPSODY's default.
-        """
-        if self.remote.turn_timeout_s is not None:
-            return {"timeout": self.remote.turn_timeout_s}
-        return {"timeout": 0.0} if self.remote.engine == "dragon" else {}
 
     def then(self, agent_id: str, record: Any) -> str | None:
         """Return the turn after `record`: the application's nudge, once, and then none.

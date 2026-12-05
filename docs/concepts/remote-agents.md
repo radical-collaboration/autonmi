@@ -110,8 +110,8 @@ The campaign keeps the runtime `"local"`, and its script runs under the Dragon l
   so `turn_timeout_s` must cover the longest task; a task tool's `suspend` does not apply, since a turn
   in an engine cannot suspend. The agent's MCP server has `turn_timeout_s` as its `timeout`: Dragon's
   MCP client waits that long for every request, a tool call included, and RHAPSODY's default of 5 s
-  would end a longer call. Without a turn timeout, on Dragon's engine the server's timeout is 0, which
-  Dragon's client (fastmcp's) reads as none; another engine gets RHAPSODY's default.
+  would end a longer call. Without a turn timeout, the server's timeout is the tool bridge's default,
+  600 s, so no tool call may take longer, though the turn has no limit.
 - **Pipelines.** Each population's agents get a pipeline by name: `pipeline` names one for every
   population, or one per population, and `assign`, `"module:function"` of an agent's id, picks one per
   agent in its place. On Dragon's engine the name picks the vLLM pipeline the agent's model calls go to:

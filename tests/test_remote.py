@@ -8,6 +8,7 @@ its tool bridge (`flowgentic.remote`), which no release of either has yet: witho
 
 import asyncio
 import dataclasses
+import inspect
 import json
 import logging
 import os
@@ -47,6 +48,10 @@ PIPELINES = (
     Pipeline("a", {"model_name": "model-a"}),
     Pipeline("b", {"model_name": "model-b", "use_async_streaming": False}, {"num_gpus": 1}),
 )
+
+
+BRIDGE_TIMEOUT = inspect.signature(_owner.ToolBridge).parameters["server_timeout"].default
+"""The MCP timeout Flowgentic's tool bridge gives an agent's server when it is given none: 600 s."""
 
 
 def _dragon(**settings) -> PopulationConfig:
@@ -277,9 +282,7 @@ def test_the_tool_calling_toy_runs_remote_side(local_campaign, tmp_path, lookups
     assert server.timeout == 600.0  # turn_timeout_s: Dragon's MCP client waits that long for a tool call
 
 
-def test_without_a_turn_timeout_a_tool_call_keeps_rhapsody_s_default(local_campaign, tmp_path):
-    from rhapsody.backends.agents import MCPServer
-
+def test_without_a_turn_timeout_a_tool_call_gets_the_bridge_s_default(local_campaign, tmp_path):
     remote_toys.ENGINES.clear()
     campaign = local_campaign(
         _Kept(2, lookups=False),
@@ -289,8 +292,7 @@ def test_without_a_turn_timeout_a_tool_call_keeps_rhapsody_s_default(local_campa
     )
     assert all(c.ok for c in campaign.checks), [c for c in campaign.checks if not c.ok]
     (engine,) = remote_toys.ENGINES
-    default = {f.name: f.default for f in dataclasses.fields(MCPServer)}["timeout"]
-    assert engine.servers["a0"][0].timeout == default  # 0 means none to fastmcp's client, maybe not to this engine
+    assert engine.servers["a0"][0].timeout == BRIDGE_TIMEOUT  # the bridge's server_timeout, not RHAPSODY's 5 s
 
 
 def test_a_cancelled_population_stops_its_agents_before_its_bridge_closes(local_campaign, tmp_path, monkeypatch):
@@ -812,9 +814,9 @@ def _dragon_tool_spec(tmp_path, turn_timeout_s):
     return asyncio.run(main())
 
 
-@pytest.mark.parametrize("turn_timeout_s, timeout", [(60.0, 60.0), (None, 0.0)])
+@pytest.mark.parametrize("turn_timeout_s, timeout", [(60.0, 60.0), (None, BRIDGE_TIMEOUT)])
 def test_under_dragon_the_bridge_s_server_waits_as_long_as_a_turn(tmp_path, fake_dragon, turn_timeout_s, timeout):
-    """The bridge's server has the turn's timeout; without one 0, which Dragon's MCP client reads as none."""
+    """The bridge's server has the turn's timeout; without one, the bridge's default."""
     fake = fake_dragon()
     spec = _dragon_tool_spec(tmp_path, turn_timeout_s)
     (server,) = spec.mcp_servers
@@ -824,7 +826,7 @@ def test_under_dragon_the_bridge_s_server_waits_as_long_as_a_turn(tmp_path, fake
     )
 
 
-@pytest.mark.parametrize("turn_timeout_s, timeout", [(60.0, 60.0), (None, 0.0)])
+@pytest.mark.parametrize("turn_timeout_s, timeout", [(60.0, 60.0), (None, BRIDGE_TIMEOUT)])
 def test_rhapsody_and_dragon_carry_the_timeout_to_dragon_s_mcp_client(tmp_path, fake_dragon, turn_timeout_s, timeout):
     """RHAPSODY's backend makes Dragon's spec from AUTONMI's, and Dragon's runtime makes each agent's MCP
     client from it (`_default_mcp_factory`): the client gets the spec's timeout."""
