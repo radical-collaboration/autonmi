@@ -2,14 +2,13 @@
 #
 # RHAPSODY's agent contract and its echo engine. This commit has all of RHAPSODY 0.8.0 and reports that version;
 # installing it replaces the release's code in the environment.
-# Flowgentic's owner of remote agents and its tool bridge (flowgentic.remote), at stride-research/flowgentic#197's
-# commit. This commit reports 0.7.1, an older version than AUTONMI requires: it has all of 0.7.2 that AUTONMI uses
-# but 0.7.2's import with opentelemetry-api 1.46.0, so give that environment another opentelemetry-api (1.46.1
-# imports it).
+# Flowgentic's owner of remote agents and its tool bridge (flowgentic.remote), on Flowgentic's main. This commit
+# reports 0.7.1, an older version than AUTONMI requires: it has all of 0.7.2 that AUTONMI uses but 0.7.2's import
+# with opentelemetry-api 1.46.0, so give that environment another opentelemetry-api (1.46.1 imports it).
 #
 # Install them over AUTONMI's install, without their dependencies, which that install already has, in an
 # environment of its own for remote-side agents:
 #   pip install --no-deps -r requirements-remote.txt
 # CI's optional job does (.github/workflows/tests.yml); elsewhere the tests of remote-side agents skip.
 rhapsody-py[testing] @ git+https://github.com/radical-cybertools/rhapsody@1ba6ffd61db5eb9cbbb3f1511792bceaf8ca0c3d
-flowgentic[mcp] @ git+https://github.com/stride-research/flowgentic@43a8f427ce477547449f3d5c7a8f3c8ea2b2a7ea
+flowgentic[mcp] @ git+https://github.com/stride-research/flowgentic@1da567bada16b7af87fd6c11767e063ad1c55c6d
