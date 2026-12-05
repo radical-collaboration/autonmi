@@ -88,7 +88,7 @@ class Pipeline:
 
 
 def _every_address(host: str) -> bool:
-    """Whether `host` names every address of its machine.
+    """Return whether `host` names every address of its machine.
 
     That is an IPv4 or IPv6 unspecified address, however written: `0.0.0.0`, `0`, `[::]`, `0:0:0:0:0:0:0:0`.
     """
@@ -100,6 +100,28 @@ def _every_address(host: str) -> bool:
         return socket.inet_aton(host) == bytes(4)  # the short IPv4 forms, as "0" and "0.0"
     except (OSError, ValueError):
         return False  # a name
+
+
+def _bridge_host_problem(host: Any) -> str | None:
+    """Return why `host` cannot be `bridge_host`, or None if it can.
+
+    It must be one address or name, with no spaces. Brackets and colons are for an IPv6 address
+    alone, bracketed or not, so that a port or a stray bracket fails here and not once services have
+    started. It must not name every address.
+    """
+    if not isinstance(host, str) or not host or any(c.isspace() for c in host):
+        return "give one address or name, with no spaces"
+    bracketed = host.startswith("[") and host.endswith("]")
+    if bracketed or any(c in host for c in ":[]"):
+        try:
+            ipv6 = ipaddress.ip_address(host[1:-1] if bracketed else host).version == 6
+        except ValueError:
+            ipv6 = False
+        if not ipv6:
+            return "brackets and colons are for an IPv6 address alone: give no port"
+    if _every_address(host):
+        return "give an address on a network only the engine's workers reach, not every address"
+    return None
 
 
 @dataclass(frozen=True)
@@ -137,8 +159,8 @@ class RemoteAgents:
             `"module:function"`; two pipelines share a name; `pipeline` is empty, or, without
             `assign`, names a pipeline that `pipelines`, when given, does not define;
             `max_history_messages` is below 1; a timeout is not a positive number; or `bridge_host`
-            is empty, has spaces around it, or names every address (`0.0.0.0` or `::`, however
-            written).
+            is empty, has spaces, has brackets or colons but is no IPv6 address (a port, say), or
+            names every address (`0.0.0.0` or `::`, however written).
     """
 
     engine: str
@@ -176,12 +198,9 @@ class RemoteAgents:
             isinstance(self.max_history_messages, int) and self.max_history_messages >= 1
         ):
             raise ValueError(f"max_history_messages is {self.max_history_messages!r}: give at least 1, or None")
-        host = self.bridge_host
-        if not isinstance(host, str) or not host or host != host.strip() or _every_address(host):
-            raise ValueError(
-                f"bridge_host is {host!r}: give one address, without spaces, on a network only the engine's "
-                "workers reach, not every address (the bridge serves plain HTTP)"
-            )
+        problem = _bridge_host_problem(self.bridge_host)
+        if problem is not None:
+            raise ValueError(f"bridge_host is {self.bridge_host!r}: {problem} (the bridge serves plain HTTP)")
 
     def pipelines_named(self) -> tuple[str, ...]:
         """Return the pipeline names `pipeline` gives: one, or one per population."""
@@ -246,7 +265,8 @@ def check_campaign(remote: RemoteAgents, config: Any) -> None:
             or, with another engine, a value for one of Dragon's settings (`DRAGON_SETTINGS`), which
             no other engine uses.
         ValueError: A population `backend` other than `"concurrent"`, calls between agents,
-            `simulation_gpus`, or a pipeline per population whose count is not the populations'.
+            `simulation_gpus`, a pipeline per population whose count is not the populations', or a
+            `bridge_host` name that does not resolve, or resolves to every address.
     """
     if remote.engine == "dragon":
         raise NotImplementedError(
@@ -260,6 +280,7 @@ def check_campaign(remote: RemoteAgents, config: Any) -> None:
             f"engine {remote.engine!r} does not use {', '.join(given)}: they are Dragon's settings, and Dragon's "
             "engine is not wired in yet; leave them at their defaults"
         )
+    _resolve_bridge_host(remote.bridge_host)
     population = config.population
     if population.backend != "concurrent":
         raise ValueError(
@@ -284,6 +305,28 @@ def check_campaign(remote: RemoteAgents, config: Any) -> None:
         raise ValueError(
             f"pipeline names {len(remote.pipeline)} pipelines for {config.populations} populations: "
             "give one name, or one per population"
+        )
+
+
+def _resolve_bridge_host(host: str) -> None:
+    """Refuse a `bridge_host` name that does not resolve, or that resolves to every address.
+
+    An address needs no lookup: `RemoteAgents` has checked it.
+    """
+    try:
+        ipaddress.ip_address(host[1:-1] if host.startswith("[") else host)
+        return
+    except ValueError:
+        pass
+    try:
+        found = sorted({str(info[4][0]) for info in socket.getaddrinfo(host, None)})
+    except OSError as exc:
+        raise ValueError(f"bridge_host {host!r} does not resolve: {exc}") from exc
+    every = [a for a in found if _every_address(a.partition("%")[0])]
+    if every:
+        raise ValueError(
+            f"bridge_host {host!r} resolves to every address ({', '.join(every)}): give an address on a "
+            "network only the engine's workers reach (the bridge serves plain HTTP)"
         )
 
 
@@ -386,11 +429,11 @@ class RemoteSide:
     An agent with tools reaches them through `bridge`, Flowgentic's `ToolBridge` over the
     population's tool runtime: its spec names the bridge's URL for it, with the bridge's token, as
     its MCP server, alias `"app"`. A task tool's call holds until its task ends, inside the turn, so
-    `turn_timeout_s` must cover the longest task; a task tool's `suspend` does not apply, since a
-    turn in an engine cannot suspend. The engine bounds an agent's model calls per turn
-    (`max_tool_call_iterations`, the agent's `max_model_calls`): a nudged agent, with two turns, may
-    make up to twice as many as its `max_model_calls`, where a local-side one makes at most that many
-    over its whole run.
+    `turn_timeout_s` must cover the longest task. A task tool's `suspend` does not apply: in today's
+    agent contract a turn runs to its end (RHAPSODY's D3 reserves a suspended turn). The engine
+    bounds an agent's model calls per turn (`max_tool_call_iterations`, the agent's
+    `max_model_calls`): a nudged agent, with two turns, may make up to twice as many as its
+    `max_model_calls`, where a local-side one makes at most that many over its whole run.
 
     Args:
         service: The campaign's `AgentService`, started.
@@ -398,8 +441,8 @@ class RemoteSide:
         agent: The population's `ToolAgent` (`definition.build`).
         index: The population's index.
         store: The campaign's store, where the runner keeps each live agent's state.
-        runtime: The population's `ToolRuntime`, which runs the agent's tools; needed when it has
-            tools.
+        runtime: The population's `ToolRuntime`, which runs the agent's tools; None will do when it
+            has none.
 
     Attributes:
         bridge: The population's `ToolBridge`, when the agent has tools; else None.
@@ -413,7 +456,7 @@ class RemoteSide:
     """
 
     def __init__(
-        self, service: AgentService, remote: RemoteAgents, agent: Any, index: int, store: Any, runtime: Any = None
+        self, service: AgentService, remote: RemoteAgents, agent: Any, index: int, store: Any, runtime: Any
     ) -> None:
         if not isinstance(agent, ToolAgent):
             raise TypeError(
@@ -587,6 +630,8 @@ def checks(results: list[PopulationResult]) -> list[Check]:
       refused no request for want of its token, and had no call still in flight once its agents
       had stopped. A tool's own error is the model's to read, not a failure; nor are the calls the
       bridge refused or dropped because their turn or agent had ended, which a turn timeout makes.
+      A request without the token fails it, even a port scan's: on a network that only the engine's
+      workers reach, none should come, so one is worth a look.
 
     A count the runner does not report fails its check.
     """

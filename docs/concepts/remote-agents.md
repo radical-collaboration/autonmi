@@ -79,8 +79,8 @@ Every population of the campaign is then remote-side. `RemoteAgents`' settings a
   population's engine, MCP tools through the campaign's tool services, and inline tools in the
   population, as a local-side agent's do, and the rows count the tasks as before. A tool's error goes
   back to the model as an error result. A task tool's call holds until its task ends, inside the turn,
-  so `turn_timeout_s` must cover the longest task; a task tool's `suspend` does not apply, since a turn
-  in an engine cannot suspend.
+  so `turn_timeout_s` must cover the longest task. A task tool's `suspend` does not apply: in today's
+  agent contract a turn runs to its end (RHAPSODY's D3 reserves a suspended turn).
 - **Pipelines.** Each population's agents get a pipeline by name: `pipeline` names one for every
   population, or one per population, and `assign`, `"module:function"` of an agent's id, picks one per
   agent in its place. Under Dragon the name will pick the vLLM pipeline the agent's model calls go to; on another
@@ -112,7 +112,9 @@ makes remote-side agents' model calls.
 
 The tool bridge serves plain HTTP: the bearer token crosses the network in the clear. `bridge_host` must
 be an address on a network only the engine's workers reach. `RemoteAgents` refuses an address for
-every interface (`0.0.0.0` or `::`, however written), and one with spaces around it.
+every interface (`0.0.0.0` or `::`, however written), one with spaces, and brackets or colons around
+anything but an IPv6 address (a port, say). The campaign also resolves a name before anything starts,
+and refuses one that does not resolve, or resolves to every interface.
 
 ## Scale
 
@@ -129,7 +131,7 @@ Every remote-side agent's row has AUTONMI's usual fields, with:
 
 - `model_calls`: the engine's model calls, summed over the agent's turns;
 - `model_wait_s` and `model_service_s`: None, as the engine reports no times per model call;
-- `suspensions`: 0, as a remote-side agent never suspends.
+- `suspensions`: 0, as no remote-side turn suspends today.
 
 It also has `REMOTE_ROW_FIELDS`, which AUTONMI sets on remote-side rows over what the application's rows
 give. The conformance kit runs agents on the local side, so its clause C16 leaves them out: a local-side
@@ -149,8 +151,8 @@ by pipeline (the agents that started), the turns by end, the sends, the sessions
 summed, the turns found twice, and the tool bridge's counts in `bridge` (None without tools): its calls
 by kind and by end, the requests it refused, and its set-up errors. The run directory's `remote/` holds
 the session's files, and `remote/service.json` the engine's agents by state as its stop began, and what
-the stop raised. In the store, the runner keeps each
-live agent's state under `remote/p<index>/`, AUTONMI's prefix (C11), and deletes it when the agent ends.
+the stop raised. In the store, the runner keeps each live agent's state under `remote/p<index>/`,
+AUTONMI's prefix (C11), and deletes it when the agent ends.
 
 The campaign adds four checks:
 
@@ -162,7 +164,8 @@ The campaign adds four checks:
 - `remote_usage_complete`: every turn the engine ran reported its usage, none of it partial;
 - `remote_tools_served`: each population's tool bridge had no set-up errors, refused no request for
   want of its token, and had no call still in flight once its agents had ended. A tool's own error is
-  the model's to read, not a failure.
+  the model's to read, not a failure. A request without the token fails it, even a port scan's: on a
+  network that only the engine's workers reach, none should come, so one is worth a look.
 
 The run compares no fleet's calls with the rows, and no model server's tokens: no fleet makes
 remote-side agents' model calls, so it registers neither `fleet_calls_match_the_rows` nor

@@ -261,7 +261,8 @@ async def run_population(
         OSError: With `cfg.remote` and agents with tools, the tool bridge cannot listen on
             `bridge_host`.
         RuntimeError: Under Dragon, the population runs on another node than its `host`, or with
-            CPU workers on a RHAPSODY whose native backend cannot keep them to one node.
+            CPU workers on a RHAPSODY whose native backend cannot keep them to one node; with
+            `cfg.remote` and agents with tools, the tool bridge's server ended as it started.
     """
     run_dir = Path(run_dir)
     if cfg.remote is not None:

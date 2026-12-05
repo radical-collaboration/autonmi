@@ -298,7 +298,7 @@ def test_an_agent_with_tools_needs_the_tool_runtime_and_the_bridge(tmp_path, mon
         try:
             agent = ToolAgent(system_prompt="Echo.", tools=[lambda: None])
             with pytest.raises(ValueError, match="tool runtime"):
-                RemoteSide(service, RemoteAgents(engine=ECHO), agent, 0, None)
+                RemoteSide(service, RemoteAgents(engine=ECHO), agent, 0, None, None)
             from flowgentic.tools import ToolRuntime
 
             from autonmi.conformance.toy import LOOKUP
@@ -431,6 +431,10 @@ def test_without_flowgentic_s_owner_a_campaign_says_what_is_missing(tmp_path, mo
         ({"bridge_host": " 127.0.0.1"}, "bridge_host"),
         ({"bridge_host": "127.0.0.1\n"}, "bridge_host"),
         ({"bridge_host": None}, "bridge_host"),
+        *(
+            ({"bridge_host": host}, "bridge_host")
+            for host in ("0.0.0.0:8080", "[::]:80", "127.0.0.1 x", "[127.0.0.1]", "localhost:80", "[::1", "node]")
+        ),
     ],
 )
 def test_remote_agents_refuse_settings_that_cannot_hold(settings, match):
@@ -438,9 +442,57 @@ def test_remote_agents_refuse_settings_that_cannot_hold(settings, match):
         RemoteAgents(**{"engine": ECHO, **settings})
 
 
-@pytest.mark.parametrize("host", ["127.0.0.1", "::1", "10.1.2.3", "localhost", "node-0.cluster"])
+@pytest.mark.parametrize(
+    "host", ["127.0.0.1", "::1", "[::1]", "fe80::1%lo0", "10.1.2.3", "localhost", "node-0.cluster"]
+)
 def test_bridge_host_takes_one_address_or_name(host):
     assert RemoteAgents(engine=ECHO, bridge_host=host).bridge_host == host
+
+
+@pytest.mark.parametrize(
+    "found, refused",
+    [
+        ([("127.0.0.1", 0)], None),
+        ([("10.0.0.5", 0), ("0.0.0.0", 0)], "resolves to every address"),
+        ([("::", 0, 0, 0)], "resolves to every address"),
+        (OSError("no such name"), "does not resolve"),
+    ],
+    ids=["an-address", "every-address-among-them", "every-ipv6-address", "no-such-name"],
+)
+def test_a_campaign_resolves_a_bridge_host_name_before_it_starts(tmp_path, monkeypatch, found, refused):
+    import socket
+
+    from autonmi import CampaignConfig
+    from autonmi.remote import check_campaign
+
+    def getaddrinfo(host, port, *args, **kwargs):
+        assert host == "node-0.cluster"
+        if isinstance(found, Exception):
+            raise found
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", address) for address in found]
+
+    monkeypatch.setattr(socket, "getaddrinfo", getaddrinfo)
+    remote = RemoteAgents(engine=ECHO, bridge_host="node-0.cluster")
+    config = CampaignConfig(run_dir=str(tmp_path), telemetry=None, population=PopulationConfig(remote=remote))
+    if refused is None:
+        check_campaign(remote, config)
+    else:
+        with pytest.raises(ValueError, match=refused):
+            check_campaign(remote, config)
+
+
+def test_an_address_needs_no_lookup(tmp_path, monkeypatch):
+    import socket
+
+    from autonmi import CampaignConfig
+    from autonmi.remote import check_campaign
+
+    monkeypatch.setattr(socket, "getaddrinfo", lambda *a, **k: pytest.fail("looked up an address"))
+    for host in ("127.0.0.1", "::1", "[::1]"):
+        remote = RemoteAgents(engine=ECHO, bridge_host=host)
+        check_campaign(
+            remote, CampaignConfig(run_dir=str(tmp_path), telemetry=None, population=PopulationConfig(remote=remote))
+        )
 
 
 def test_with_assign_pipeline_may_name_what_pipelines_do_not_define():
@@ -573,7 +625,9 @@ def test_a_turn_reported_twice_is_found(tmp_path):
         service = AgentService(RemoteAgents(engine=ECHO), tmp_path)
         await service.start()
         try:
-            side = RemoteSide(service, RemoteAgents(engine=ECHO), ToolAgent(system_prompt="Echo.", tools=[]), 0, None)
+            side = RemoteSide(
+                service, RemoteAgents(engine=ECHO), ToolAgent(system_prompt="Echo.", tools=[]), 0, None, None
+            )
             usage = {
                 "prompt_tokens": 1,
                 "output_tokens": 1,
