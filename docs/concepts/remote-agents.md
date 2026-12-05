@@ -32,7 +32,7 @@ Two pieces that no release has yet:
 - **Flowgentic's owner of remote agents** (`flowgentic.remote`): `RemoteRunner`, the runner that
   Flowgentic's agent host drives for each remote-side agent, and `ToolBridge`, which serves an agent's
   tools to the engine over MCP. `requirements-remote.txt` pins the Flowgentic commit AUTONMI is tested
-  with, installed in the same way.
+  with; that commit reports an older version than AUTONMI requires, so it goes into the same environment.
 
 Dragon's engine also needs a Dragon build that has its agent package (`dragon.ai.agent.batch`), which no
 Dragon release has yet, and the dependencies of RHAPSODY's Dragon inference backend (RHAPSODY's `ai`
@@ -107,11 +107,12 @@ The campaign keeps the runtime `"local"`, and its script runs under the Dragon l
   population's engine, MCP tools through the campaign's tool services, and inline tools in the
   population, as a local-side agent's do, and the rows count the tasks as before. A tool's error goes
   back to the model as an error result. A task tool's call holds until its task ends, inside the turn,
-  so `turn_timeout_s` must cover the longest task; a task tool's `suspend` does not apply, since a turn
-  in an engine cannot suspend. The agent's MCP server has `turn_timeout_s` as its `timeout`: Dragon's
-  MCP client waits that long for every request, a tool call included, and RHAPSODY's default of 5 s
-  would end a longer call. Without a turn timeout, the server's timeout is the tool bridge's default,
-  600 s, so no tool call may take longer, though the turn has no limit.
+  so `turn_timeout_s` must cover the longest task. A task tool's `suspend` does not apply: in today's
+  agent contract a turn runs to its end (RHAPSODY's D3 reserves a suspended turn). The agent's MCP
+  server has `turn_timeout_s` as its `timeout`: Dragon's MCP client waits that long for every request, a
+  tool call included, and RHAPSODY's default of 5 s would end a longer call. Without a turn timeout, the
+  server's timeout is the tool bridge's default, 600 s, so no tool call may take longer, though the turn
+  has no limit.
 - **Pipelines.** Each population's agents get a pipeline by name: `pipeline` names one for every
   population, or one per population, and `assign`, `"module:function"` of an agent's id, picks one per
   agent in its place. On Dragon's engine the name picks the vLLM pipeline the agent's model calls go to:
@@ -134,6 +135,11 @@ A campaign refuses, before it writes anything, remote-side populations with:
 - `runtime="dragon"`, not wired in yet (`NotImplementedError`): the populations run in the campaign's
   process, which holds the engine's session, so Dragon's engine runs with the runtime `"local"`, under
   the Dragon launcher;
+- with another engine, Dragon's settings: `max_history_messages`, `start_timeout_s` or `batch` other
+  than their defaults, or a pipeline's `model` or `hardware` (`NotImplementedError`). That engine would
+  not use them;
+- a population `backend` other than `"concurrent"`: remote-side populations run in the campaign's
+  process;
 - calls between agents (`CampaignConfig.calls`). A turn runs to its end: an agent whose turn waits on a
   call to an agent whose turn waits on it would wait until a timeout. Calls will need a turn that ends
   with the call pending, and gets the reply in its next turn;
@@ -149,11 +155,25 @@ needs a `bridge_host` that every host reaches: a population refuses a loopback a
 
 `PopulationConfig` refuses `remote` with `model` (the model calls are the engine's) and with `gpus`. A
 remote-side population refuses scripted agents (`TypeError`), and its tool bridge refuses agent tools
-and, without the campaign's tool services, MCP tools (`ValueError`).
+and, without the campaign's tool services, MCP tools (`ValueError`). The campaign warns for each of the
+fleet's settings that is set (`cap_requests`, `cap_tokens`, `reply_reserve`, `stub_replicas`): no fleet
+makes remote-side agents' model calls.
 
 The tool bridge serves plain HTTP: the bearer token crosses the network in the clear. `bridge_host` must
 be an address on a network only the engine's workers reach. `RemoteAgents` refuses an address for
-every interface (`0.0.0.0` or `::`, however written), and one with spaces around it.
+every interface (`0.0.0.0` or `::`, however written), one with spaces, and brackets or colons around
+anything but an IPv6 address (a port, say). The campaign also resolves a name before anything starts,
+and refuses one that does not resolve, or resolves to every interface.
+
+## Scale
+
+Every population's agent host and tool bridge, and the runner of each agent, run in the campaign's
+process, on its event loop, and so does an engine that a factory gives, such as the echo engine. Dragon's
+engine runs its agents in Dragon's Batch runtime and their model calls in its vLLM pipelines, in processes
+of their own, on one node for now. After each turn that ends DONE,
+Flowgentic's runner also puts the agent's state in the store, its whole conversation so far included, so
+that it could start the agent again from it; AUTONMI never asks it to (`max_restarts=0`), and the runner
+deletes that state when the agent ends.
 
 ## Rows, stats and checks
 
@@ -161,9 +181,11 @@ Every remote-side agent's row has AUTONMI's usual fields, with:
 
 - `model_calls`: the engine's model calls, summed over the agent's turns;
 - `model_wait_s` and `model_service_s`: None, as the engine reports no times per model call;
-- `suspensions`: 0, as a remote-side agent never suspends.
+- `suspensions`: 0, as no remote-side turn suspends today.
 
-It also has `REMOTE_ROW_FIELDS`, which an application's rows must not set (C16):
+It also has `REMOTE_ROW_FIELDS`, which AUTONMI sets on remote-side rows over what the application's rows
+give. The conformance kit runs agents on the local side, so its clause C16 leaves them out: a local-side
+application may name a field of its own `turns` or `pipeline`.
 
 | Field | What |
 |---|---|
@@ -178,9 +200,10 @@ stopped, and not stopped, with why), `fleet_calls` None, and a `remote` section:
 by pipeline (the agents that started), the turns by end, the sends, the sessions that ended, the usage
 summed, the turns found twice, and the tool bridge's counts in `bridge` (None without tools): its calls
 by kind and by end, the requests it refused, and its set-up errors. The run directory's `remote/` holds
-the session's files, and `remote/service.json` the engine's agents by state as it stopped, and on
-Dragon's engine the Batch runtime's hosts and the pipelines. In the store, the runner keeps each
-live agent's state under `remote/p<index>/`, AUTONMI's prefix (C11), and deletes it when the agent ends.
+the session's files, and `remote/service.json` the engine's agents by state as its stop began, what the
+stop raised, and on Dragon's engine the Batch runtime's hosts and the pipelines. In the store, the runner
+keeps each live agent's state under `remote/p<index>/`, AUTONMI's prefix (C11), and deletes it when the
+agent ends.
 
 The campaign adds four checks:
 
@@ -192,7 +215,8 @@ The campaign adds four checks:
 - `remote_usage_complete`: every turn the engine ran reported its usage, none of it partial;
 - `remote_tools_served`: each population's tool bridge had no set-up errors, refused no request for
   want of its token, and had no call still in flight once its agents had ended. A tool's own error is
-  the model's to read, not a failure.
+  the model's to read, not a failure. A request without the token fails it, even a port scan's: on a
+  network that only the engine's workers reach, none should come, so one is worth a look.
 
 The run compares no fleet's calls with the rows, and no model server's tokens: no fleet makes
 remote-side agents' model calls, so it registers neither `fleet_calls_match_the_rows` nor

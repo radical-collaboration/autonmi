@@ -19,16 +19,20 @@ AUTONMI's notable changes, newest first, in the format of [Keep a Changelog](htt
   `REMOTE_ROW_FIELDS` (turns, token counts, partial usage, an ended session, the pipeline), `population.json`
   a `remote` section, and the run four checks (`remote_agents_stopped`, `remote_turns_reported_once`,
   `remote_usage_complete`, `remote_tools_served`). It needs RHAPSODY's agent contract and Flowgentic's owner
-  of remote agents and tool bridge, which no release has yet (`requirements-remote.txt` pins both commits).
+  of remote agents and tool bridge, which no release has yet (`requirements-remote.txt` pins both commits;
+  where Flowgentic has no owner, the tests of agents without tools run a stand-in of it).
   On Dragon's engine (`engine="dragon"`) the campaign starts a Dragon Batch runtime (`batch`), a vLLM
   inference pipeline per `Pipeline` (RHAPSODY's `DragonVllmInferenceBackend`, in async streaming by default),
   and Dragon's agents (`dragon.ai.agent.batch`, through RHAPSODY's `DragonAgentBackend`), in a campaign that
   the Dragon launcher runs on one node, and stops the agents first and the Batch runtime last. Each agent's
   spec maps every host to its pipeline's input queue, and its MCP server waits `turn_timeout_s` for a tool
   call (RHAPSODY's default, 5 s, would end a longer one). The Hugging Face token comes from `HF_TOKEN`.
-  `RemoteAgents`' default engine is Dragon's, so `RemoteAgents()` needs `pipelines`; another engine needs
-  its `engine`. Pipelines on one node share its first GPUs. Not yet: Dragon's engine on several nodes, the runtime `"dragon"` for remote-side populations, calls between
-  agents, GPUs for simulations. Clause C16 adds the new fields, and C11 reserves the store's `remote/` keys.
+  `RemoteAgents.engine` is required; Dragon's engine needs `pipelines`. With another engine, the campaign
+  refuses Dragon's settings (`max_history_messages`, `start_timeout_s`, `batch`, a pipeline's `model` and
+  `hardware`), and it warns for the fleet's settings on every engine. Pipelines on one node share its first
+  GPUs. Not yet: Dragon's engine on several nodes, the runtime `"dragon"` for remote-side populations, calls
+  between agents, GPUs for simulations. Clause C11 reserves the store's `remote/` keys; C16 leaves
+  `REMOTE_ROW_FIELDS` out, as the conformance kit runs the local side.
 - A campaign's agents can call each other (`autonmi.calls`, `CampaignConfig.calls`), over a2a-hpc, an A2A
   transport for HPC that is not on PyPI: install it from its repository where calls are on
   (`requirements-calls.txt`). Each population answers calls through an a2a-hpc endpoint, on an agent host of

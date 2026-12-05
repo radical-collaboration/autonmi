@@ -40,7 +40,7 @@ import math
 import os
 import socket
 from collections import Counter
-from dataclasses import dataclass, field
+from dataclasses import MISSING, dataclass, field, fields
 from pathlib import Path
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, NoReturn, TypeGuard
@@ -59,6 +59,14 @@ log = logging.getLogger(__name__)
 RETAINED_TURNS = 1000
 """Ended turns the campaign's `Session` keeps. Flowgentic's runner never sends a uid twice, so it needs
 none kept, and a long run's kept turns, each with its messages, would fill the campaign's memory."""
+
+DRAGON_SETTINGS: tuple[str, ...] = ("max_history_messages", "start_timeout_s", "batch")
+"""`RemoteAgents`' settings that only Dragon's engine uses, with a pipeline's `model` and `hardware`:
+with another engine, the campaign refuses any value but the default (`check_campaign`)."""
+
+FLEET_SETTINGS: tuple[str, ...] = ("cap_requests", "cap_tokens", "reply_reserve", "stub_replicas")
+"""`PopulationConfig`'s settings for the fleet, which remote-side agents' model calls do not go through:
+the campaign warns for each one set (`check_campaign`)."""
 
 REMOTE_CHECKS: tuple[str, ...] = (
     "remote_agents_stopped",
@@ -109,7 +117,7 @@ class Pipeline:
 
 
 def _every_address(host: str) -> bool:
-    """Whether `host` names every address of its machine.
+    """Return whether `host` names every address of its machine.
 
     That is an IPv4 or IPv6 unspecified address, however written: `0.0.0.0`, `0`, `[::]`, `0:0:0:0:0:0:0:0`.
     """
@@ -123,19 +131,41 @@ def _every_address(host: str) -> bool:
         return False  # a name
 
 
+def _bridge_host_problem(host: Any) -> str | None:
+    """Return why `host` cannot be `bridge_host`, or None if it can.
+
+    It must be one address or name, with no spaces. Brackets and colons are for an IPv6 address
+    alone, bracketed or not, so that a port or a stray bracket fails here and not once services have
+    started. It must not name every address.
+    """
+    if not isinstance(host, str) or not host or any(c.isspace() for c in host):
+        return "give one address or name, with no spaces"
+    bracketed = host.startswith("[") and host.endswith("]")
+    if bracketed or any(c in host for c in ":[]"):
+        try:
+            ipv6 = ipaddress.ip_address(host[1:-1] if bracketed else host).version == 6
+        except ValueError:
+            ipv6 = False
+        if not ipv6:
+            return "brackets and colons are for an IPv6 address alone: give no port"
+    if _every_address(host):
+        return "give an address on a network only the engine's workers reach, not every address"
+    return None
+
+
 @dataclass(frozen=True)
 class RemoteAgents:
     """How a campaign's populations run their agents on the remote side (`PopulationConfig.remote`).
 
     Attributes:
-        engine: The agent backend. `"dragon"`: Dragon's agents, on RHAPSODY's `DragonAgentBackend`,
-            over a Dragon Batch runtime and `pipelines`, in a campaign that the Dragon launcher runs
-            (`dragon -s` on one node). Else `"module:factory"`: a callable of no arguments that
-            returns one of RHAPSODY's `AgentBackend`s, or an awaitable of one, such as
+        engine: The agent backend, required. `"dragon"`: Dragon's agents, on RHAPSODY's
+            `DragonAgentBackend`, over a Dragon Batch runtime and `pipelines`, in a campaign that the
+            Dragon launcher runs (`dragon -s` on one node). Else `"module:factory"`: a callable of no
+            arguments that returns one of RHAPSODY's `AgentBackend`s, or an awaitable of one, such as
             `"rhapsody.testing.echo_agent:EchoAgentBackend"`, the echo engine for tests.
         pipelines: The inference pipelines. Under Dragon, the campaign starts each one, and needs at
             least one. An engine that a factory gives ignores them: the names are then labels in
-            the rows.
+            the rows, and a pipeline's `model` and `hardware` must stay empty (`check_campaign`).
         pipeline: The pipeline of every population's agents, or one per population, in order. Not
             used with `assign`.
         assign: `"module:function"` of an agent's id that returns the name of its pipeline, in place
@@ -144,8 +174,9 @@ class RemoteAgents:
         turn_timeout_s: Seconds one turn may take in the engine (`AgentSpec.turn_timeout`); None: no
             limit.
         max_history_messages: Under Dragon, the messages an agent keeps in its context, at least 1;
-            None: all.
-        start_timeout_s: Under Dragon, seconds an agent's start may take.
+            None: all. Another engine keeps them all: the campaign refuses another value with it.
+        start_timeout_s: Under Dragon, seconds an agent's start may take. Another engine has no
+            such limit: the campaign refuses another value than the default with it.
         stop_timeout_s: Seconds each agent's stop may take (the engine's `stop_agents`), and seconds
             a population waits, once its agents have all ended, for the stops of those that were
             cancelled.
@@ -154,7 +185,8 @@ class RemoteAgents:
             a network only the engine's workers reach, never every address.
         batch: Under Dragon, the arguments of Dragon's Batch runtime, which runs the agents
             (RHAPSODY's `DragonExecutionBackend(batch_kwargs=...)`), such as
-            `{"num_nodes": 1, "workers_per_node": 8}`; empty: Dragon's defaults.
+            `{"num_nodes": 1, "workers_per_node": 8}`; empty: Dragon's defaults. Another engine
+            has no Batch runtime: the campaign refuses a non-empty one with it.
 
     Raises:
         ValueError: `engine` is neither `"dragon"` nor `"module:factory"`; `assign` is not
@@ -162,11 +194,12 @@ class RemoteAgents:
             `assign`, names a pipeline that `pipelines`, when given, does not define; under Dragon,
             no pipelines, one whose `model` names no `model_name`, or a `stop_timeout_s` of zero;
             `max_history_messages` is below 1; a timeout is not a finite positive number (zero
-            seconds for `stop_timeout_s`, but for Dragon); or `bridge_host` is empty, has spaces
-            around it, or names every address (`0.0.0.0` or `::`, however written).
+            seconds for `stop_timeout_s`, but for Dragon); or `bridge_host` is empty, has spaces,
+            has brackets or colons but is no IPv6 address (a port, say), or names every address
+            (`0.0.0.0` or `::`, however written).
     """
 
-    engine: str = "dragon"
+    engine: str
     pipelines: tuple[Pipeline, ...] = ()
     pipeline: str | tuple[str, ...] = "default"
     assign: str | None = None
@@ -210,12 +243,9 @@ class RemoteAgents:
             isinstance(self.max_history_messages, int) and self.max_history_messages >= 1
         ):
             raise ValueError(f"max_history_messages is {self.max_history_messages!r}: give at least 1, or None")
-        host = self.bridge_host
-        if not isinstance(host, str) or not host or host != host.strip() or _every_address(host):
-            raise ValueError(
-                f"bridge_host is {host!r}: give one address, without spaces, on a network only the engine's "
-                "workers reach, not every address (the bridge serves plain HTTP)"
-            )
+        problem = _bridge_host_problem(self.bridge_host)
+        if problem is not None:
+            raise ValueError(f"bridge_host is {self.bridge_host!r}: {problem} (the bridge serves plain HTTP)")
 
     def pipelines_named(self) -> tuple[str, ...]:
         """Return the pipeline names `pipeline` gives: one, or one per population."""
@@ -258,7 +288,7 @@ def require(remote: RemoteAgents | None = None) -> None:
     except ImportError as exc:
         raise ImportError(
             "remote-side agents need Flowgentic's owner of remote agents (flowgentic.remote), which no "
-            "Flowgentic release has yet"
+            "Flowgentic release has yet: install Flowgentic at the commit requirements-remote.txt pins"
         ) from exc
     if remote is not None:
         if remote.engine != "dragon":
@@ -307,12 +337,38 @@ def check_campaign(remote: RemoteAgents, config: Any) -> None:
         remote: The populations' `RemoteAgents`.
         config: The campaign's `CampaignConfig`.
 
+    It also warns once for each of the fleet's settings that differs from its default
+    (`FLEET_SETTINGS`): no fleet makes remote-side agents' model calls, so none of them is used.
+
     Raises:
         NotImplementedError: The runtime `"dragon"`, which is not wired in yet: Dragon's engine runs in a
-            campaign with the runtime `"local"`, which the Dragon launcher runs.
-        ValueError: Calls between agents, `simulation_gpus`, or a pipeline per population whose
-            count is not the populations'.
+            campaign with the runtime `"local"`, which the Dragon launcher runs. With an engine other
+            than Dragon's, a value for one of Dragon's settings (`DRAGON_SETTINGS`), which that
+            engine would not use.
+        ValueError: A population `backend` other than `"concurrent"`, calls between agents,
+            `simulation_gpus`, a pipeline per population whose count is not the populations', or a
+            `bridge_host` name that does not resolve, or resolves to every address.
     """
+    if remote.engine != "dragon":
+        given = [n for n in DRAGON_SETTINGS if getattr(remote, n) != _default(RemoteAgents, n)]
+        given += [
+            f"pipeline {p.name!r}'s {w}" for p in remote.pipelines for w in ("model", "hardware") if getattr(p, w)
+        ]
+        if given:
+            raise NotImplementedError(
+                f"engine {remote.engine!r} does not use {', '.join(given)}: they are Dragon's settings; "
+                "leave them at their defaults, or give engine 'dragon'"
+            )
+    _resolve_bridge_host(remote.bridge_host)
+    population = config.population
+    if population.backend != "concurrent":
+        raise ValueError(
+            "remote-side populations run in the campaign's process: "
+            f"give backend 'concurrent', not {population.backend!r}"
+        )
+    for name in FLEET_SETTINGS:
+        if getattr(population, name) != _default(type(population), name):
+            log.warning("remote-side agents' model calls are the engine's: %s is the fleet's, and not used", name)
     if config.runtime != "local":
         hint = ""
         if remote.engine == "dragon":
@@ -331,6 +387,28 @@ def check_campaign(remote: RemoteAgents, config: Any) -> None:
         raise ValueError(
             f"pipeline names {len(remote.pipeline)} pipelines for {config.populations} populations: "
             "give one name, or one per population"
+        )
+
+
+def _resolve_bridge_host(host: str) -> None:
+    """Refuse a `bridge_host` name that does not resolve, or that resolves to every address.
+
+    An address needs no lookup: `RemoteAgents` has checked it.
+    """
+    try:
+        ipaddress.ip_address(host[1:-1] if host.startswith("[") else host)
+        return
+    except ValueError:
+        pass
+    try:
+        found = sorted({str(info[4][0]) for info in socket.getaddrinfo(host, None)})
+    except OSError as exc:
+        raise ValueError(f"bridge_host {host!r} does not resolve: {exc}") from exc
+    every = [a for a in found if _every_address(a.partition("%")[0])]
+    if every:
+        raise ValueError(
+            f"bridge_host {host!r} resolves to every address ({', '.join(every)}): give an address on a "
+            "network only the engine's workers reach (the bridge serves plain HTTP)"
         )
 
 
@@ -456,6 +534,8 @@ class AgentService:
         fails, shut down those that started, the latest first. Else make the engine with its
         factory. When the session cannot be made, shut down every backend, in stop order.
 
+        If the `Session` cannot be made, shut the backend down before raising: no session holds it.
+
         Raises:
             TypeError: The factory gave no `AgentBackend`.
             ImportError, AttributeError, ValueError: `engine` names no callable (`require`).
@@ -537,8 +617,8 @@ class AgentService:
     async def stop(self) -> None:
         """Stop every backend, the agent backend first, even past one that fails or is cancelled.
 
-        Write the agents' states as the backend reported them, and what the stop raised, into
-        `work_dir/service.json`. A second call does nothing.
+        Write into `work_dir/service.json` the agents' states as the backend reported them just
+        before the stop began, and what the stop raised. A second call does nothing.
 
         Raises:
             BaseException: A cancellation that reached a backend's shutdown or the session's close,
@@ -585,11 +665,11 @@ class RemoteSide:
     client waits that long for each request, a tool call included, and RHAPSODY's default, 5 s,
     would end a longer call. Without a turn timeout, the server gets the bridge's default, 600 s,
     so no tool call may take longer. A task tool's call holds until its task ends, inside the
-    turn, so `turn_timeout_s` must cover the longest task; a task tool's `suspend` does not apply,
-    since a turn in an engine cannot suspend. The engine bounds an agent's model calls per turn
-    (`max_tool_call_iterations`, the agent's `max_model_calls`): a nudged agent, with two turns, may
-    make up to twice as many as its `max_model_calls`, where a local-side one makes at most that many
-    over its whole run.
+    turn, so `turn_timeout_s` must cover the longest task. A task tool's `suspend` does not apply:
+    in today's agent contract a turn runs to its end (RHAPSODY's D3 reserves a suspended turn). The
+    engine bounds an agent's model calls per turn (`max_tool_call_iterations`, the agent's
+    `max_model_calls`): a nudged agent, with two turns, may make up to twice as many as its
+    `max_model_calls`, where a local-side one makes at most that many over its whole run.
 
     Args:
         service: The campaign's `AgentService`, started.
@@ -597,8 +677,8 @@ class RemoteSide:
         agent: The population's `ToolAgent` (`definition.build`).
         index: The population's index.
         store: The campaign's store, where the runner keeps each live agent's state.
-        runtime: The population's `ToolRuntime`, which runs the agent's tools; needed when it has
-            tools.
+        runtime: The population's `ToolRuntime`, which runs the agent's tools; None will do when it
+            has none.
 
     Attributes:
         bridge: The population's `ToolBridge`, when the agent has tools; else None.
@@ -613,7 +693,7 @@ class RemoteSide:
     """
 
     def __init__(
-        self, service: AgentService, remote: RemoteAgents, agent: Any, index: int, store: Any, runtime: Any = None
+        self, service: AgentService, remote: RemoteAgents, agent: Any, index: int, store: Any, runtime: Any
     ) -> None:
         if not isinstance(agent, ToolAgent):
             raise TypeError(
@@ -797,6 +877,8 @@ def checks(results: list[PopulationResult]) -> list[Check]:
       refused no request for want of its token, and had no call still in flight once its agents
       had stopped. A tool's own error is the model's to read, not a failure; nor are the calls the
       bridge refused or dropped because their turn or agent had ended, which a turn timeout makes.
+      A request without the token fails it, even a port scan's: on a network that only the engine's
+      workers reach, none should come, so one is worth a look.
 
     A count the runner does not report fails its check.
     """
@@ -808,6 +890,7 @@ def checks(results: list[PopulationResult]) -> list[Check]:
     }
     stop_ok = all(
         all(_count(s[k]) for k in ("agents_started", "start_failures", "agents_stopped", "stop_failures"))
+        and isinstance(s["unstopped"], dict)  # by agent id, with why
         and s["agents_stopped"] == s["agents_started"]
         and not s["stop_failures"]
         and not s["unstopped"]
@@ -869,6 +952,12 @@ def _seconds(value: Any) -> bool:
 
 def _count(value: Any) -> TypeGuard[int]:
     return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _default(cls: type, name: str) -> Any:
+    """Return the default of dataclass `cls`'s field `name`, from its factory if it has one."""
+    f = next(f for f in fields(cls) if f.name == name)
+    return f.default_factory() if f.default_factory is not MISSING else f.default
 
 
 def _split_ref(ref: Any, what: str) -> tuple[str, str]:
