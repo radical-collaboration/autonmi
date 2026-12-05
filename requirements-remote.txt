@@ -3,8 +3,7 @@
 # RHAPSODY's agent contract and its echo engine. This commit has all of RHAPSODY 0.8.0 and reports that version;
 # installing it replaces the release's code in the environment.
 # Flowgentic's owner of remote agents and its tool bridge (flowgentic.remote), on Flowgentic's main. This commit
-# reports 0.7.1, an older version than AUTONMI requires: it has all of 0.7.2 that AUTONMI uses but 0.7.2's import
-# with opentelemetry-api 1.46.0, so give that environment another opentelemetry-api (1.46.1 imports it).
+# reports 0.7.1, an older version than AUTONMI requires, but it has all of 0.7.2 that AUTONMI uses.
 #
 # Install them over AUTONMI's install, without their dependencies, which that install already has, in an
 # environment of its own for remote-side agents:

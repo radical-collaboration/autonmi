@@ -32,7 +32,8 @@ Two pieces that no release has yet:
 - **Flowgentic's owner of remote agents** (`flowgentic.remote`): `RemoteRunner`, the runner that
   Flowgentic's agent host drives for each remote-side agent, and `ToolBridge`, which serves an agent's
   tools to the engine over MCP. `requirements-remote.txt` pins the Flowgentic commit AUTONMI is tested
-  with; that commit reports an older version than AUTONMI requires, so it goes into the same environment.
+  with. That commit reports an older version than AUTONMI requires, but it has all of the release that
+  AUTONMI uses.
 
 Dragon's engine also needs a Dragon build that has its agent package (`dragon.ai.agent.batch`), which no
 Dragon release has yet, and the dependencies of RHAPSODY's Dragon inference backend (RHAPSODY's `ai`

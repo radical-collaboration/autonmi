@@ -94,6 +94,9 @@ jobs:
           pip install -r requirements.txt -e '.[test]'
           pip install --no-deps -e ../workflow-mini-apps
           pip install --no-deps -r requirements-remote.txt
+      - name: RHAPSODY's agent contract and Flowgentic's runner import
+        # Without them the tests of remote-side agents would skip: fail here instead.
+        run: python -c "import rhapsody.api.session, rhapsody.testing.echo_agent; from flowgentic.remote import RemoteRunner, ToolBridge"
       - name: Test
         run: pytest -q -rs
 

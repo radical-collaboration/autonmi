@@ -20,7 +20,7 @@ AUTONMI's notable changes, newest first, in the format of [Keep a Changelog](htt
   a `remote` section, and the run four checks (`remote_agents_stopped`, `remote_turns_reported_once`,
   `remote_usage_complete`, `remote_tools_served`). It needs RHAPSODY's agent contract and Flowgentic's owner
   of remote agents and tool bridge, which no release has yet (`requirements-remote.txt` pins both commits;
-  where Flowgentic has no owner, the tests of agents without tools run a stand-in of it).
+  without them, the tests of remote-side agents skip).
   On Dragon's engine (`engine="dragon"`) the campaign starts a Dragon Batch runtime (`batch`), a vLLM
   inference pipeline per `Pipeline` (RHAPSODY's `DragonVllmInferenceBackend`, in async streaming by default),
   and Dragon's agents (`dragon.ai.agent.batch`, through RHAPSODY's `DragonAgentBackend`), in a campaign that

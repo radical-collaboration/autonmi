@@ -147,7 +147,10 @@ def _bridge_host_problem(host: Any) -> str | None:
         except ValueError:
             ipv6 = False
         if not ipv6:
-            return "brackets and colons are for an IPv6 address alone: give no port"
+            return (
+                "brackets and colons are for an IPv6 address alone, bracketed or not: give no port, and no other "
+                "brackets"
+            )
     if _every_address(host):
         return "give an address on a network only the engine's workers reach, not every address"
     return None
@@ -333,12 +336,12 @@ def _require_dragon(remote: RemoteAgents) -> None:
 def check_campaign(remote: RemoteAgents, config: Any) -> None:
     """Refuse a campaign's settings that remote-side populations cannot run with, before anything starts.
 
+    It also warns once for each of the fleet's settings that differs from its default
+    (`FLEET_SETTINGS`): no fleet makes remote-side agents' model calls, so none of them is used.
+
     Args:
         remote: The populations' `RemoteAgents`.
         config: The campaign's `CampaignConfig`.
-
-    It also warns once for each of the fleet's settings that differs from its default
-    (`FLEET_SETTINGS`): no fleet makes remote-side agents' model calls, so none of them is used.
 
     Raises:
         NotImplementedError: The runtime `"dragon"`, which is not wired in yet: Dragon's engine runs in a
@@ -402,7 +405,7 @@ def _resolve_bridge_host(host: str) -> None:
         pass
     try:
         found = sorted({str(info[4][0]) for info in socket.getaddrinfo(host, None)})
-    except OSError as exc:
+    except (OSError, UnicodeError) as exc:  # UnicodeError: a name that IDNA refuses, as "a..b"
         raise ValueError(f"bridge_host {host!r} does not resolve: {exc}") from exc
     every = [a for a in found if _every_address(a.partition("%")[0])]
     if every:
