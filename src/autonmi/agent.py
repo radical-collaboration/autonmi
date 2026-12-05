@@ -66,6 +66,7 @@ from typing import Any, Protocol
 
 __all__ = [
     "CALL_COUNTS",
+    "REMOTE_ROW_FIELDS",
     "ROW_FIELDS",
     "TASK_COUNTS",
     "AgentDefinition",
@@ -92,6 +93,20 @@ CALL_COUNTS: dict[str, str] = {
 """The call counts AUTONMI adds to every row when the agents call each other: each field, and the
 outcome it counts among the calls the row's agent made (`autonmi.calls.CALL_OUTCOMES`)."""
 
+REMOTE_ROW_FIELDS: tuple[str, ...] = (
+    "turns",
+    "turns_failed",
+    "prompt_tokens",
+    "output_tokens",
+    "cached_prompt_tokens",
+    "usage_partial",
+    "session_ended",
+    "pipeline",
+)
+"""The fields AUTONMI adds to every row of a remote-side agent (`autonmi.remote`): its turns that ended
+and that failed, the engine's token counts summed over its turns, its turns whose usage was missing or
+partial, whether its session ended, and its inference pipeline."""
+
 ROW_FIELDS: tuple[str, ...] = (
     "status",
     "error",
@@ -103,9 +118,10 @@ ROW_FIELDS: tuple[str, ...] = (
     "model_service_s",
     *TASK_COUNTS,
     *CALL_COUNTS,
+    *REMOTE_ROW_FIELDS,
 )
-"""The fields AUTONMI adds to every row, `CALL_COUNTS` when the agents call each other; an
-application's rows set none of them."""
+"""The fields AUTONMI adds to every row, `CALL_COUNTS` when the agents call each other and
+`REMOTE_ROW_FIELDS` when they run on the remote side; an application's rows set none of them."""
 
 
 @dataclass(frozen=True)

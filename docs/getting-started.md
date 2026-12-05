@@ -50,6 +50,14 @@ access to its repository:
 uv pip install -r requirements-calls.txt
 ```
 
+For [remote-side agents](concepts/remote-agents.md), experimental, install RHAPSODY's agent contract,
+without its dependencies. It is a RHAPSODY commit, not a release, that replaces the release's code, so
+give it an environment of its own:
+
+```bash
+uv pip install --no-deps -r requirements-remote.txt
+```
+
 ## A first run
 
 A campaign of the conformance kit's toy application, 100 agents in two populations, with its stub

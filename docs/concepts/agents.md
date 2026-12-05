@@ -83,8 +83,8 @@ when its words change, a new clause takes the next number, and a number is never
 - **C9.** A scripted agent uses each `call_id` once.
 - **C10.** Callbacks (`on_call`, `on_task`, `on_done`, and a scripted agent's `lookup`, `remember` and
   `report`) are quick and never block the event loop, and no code catches `asyncio.CancelledError`.
-- **C11.** The store's keys under `script/`, `loop/` and `calls/` are AUTONMI's: they hold suspended
-  agents' state and the populations' endpoints.
+- **C11.** The store's keys under `script/`, `loop/`, `remote/` and `calls/` are AUTONMI's: they hold
+  suspended agents' state, remote-side agents' state and the populations' endpoints.
 - **C12.** An agent should keep what it needs to go on in its saved state and the store, so that it can
   resume in another process; not required until a population's agents can resume elsewhere.
 
@@ -97,7 +97,8 @@ when its words change, a new clause takes the next number, and a number is never
   agent's included.
 - **C16.** No row sets a field AUTONMI adds: `status`, `error`, `t_start`, `t_end`, `suspensions`,
   `model_calls`, `model_wait_s`, `model_service_s`, `tasks_ok`, `tasks_failed`, `tasks_cancelled`,
-  `tasks_refused`, `calls_answered`, `calls_failed`, `calls_refused`.
+  `tasks_refused`, `calls_answered`, `calls_failed`, `calls_refused`, `turns`, `turns_failed`,
+  `prompt_tokens`, `output_tokens`, `cached_prompt_tokens`, `usage_partial`, `session_ended`, `pipeline`.
 - **C17.** `verify(rows, store)` returns the application's checks and does not raise; under the stub
   they pass.
 - **C18.** Under the stub, every agent ends done and finished.

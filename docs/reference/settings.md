@@ -49,6 +49,7 @@ configure the job scripts, the tests and debugging.
 | `rhapsody_telemetry` | True | RHAPSODY's telemetry, checkpoint and `MiniApp` part for the population's engine |
 | `node_samplers` | None | under Dragon, whether that telemetry samples the nodes; None: on one node yes, across nodes no |
 | `resource_poll_interval` | 1.0 | seconds between RHAPSODY's samples of resources |
+| `remote` | None | experimental: the agents run on the remote side, on an agent backend of RHAPSODY's (below); None: on the local side ([Remote-side agents](../concepts/remote-agents.md)) |
 
 ## `Calls`
 
@@ -63,6 +64,23 @@ with `can_be_called` ([Calls between agents](../concepts/calls.md)).
 | `tls`, `token` | True, True | TLS between the populations, and a token every call carries, both minted for the run |
 | `ready_timeout_s` | 300.0 | how long the campaign waits for every population's endpoint; past it the run fails |
 | `a2a` | `{}` | a2a-hpc's own settings, by section (`"endpoint"`, `"client"`), for tuning; AUTONMI sets the endpoint's name, address and port, and the client's address |
+
+## `RemoteAgents`
+
+`autonmi.remote.RemoteAgents`, how the populations run their agents on the remote side. Experimental;
+it needs RHAPSODY's agent contract and Flowgentic's owner of remote agents, which no release has yet
+([Remote-side agents](../concepts/remote-agents.md)).
+
+| Field | Default | What it sets |
+|---|---|---|
+| `engine` | `"dragon"` | the agent backend: `"module:factory"` of one of RHAPSODY's `AgentBackend`s, such as `"rhapsody.testing.echo_agent:EchoAgentBackend"`; `"dragon"`, Dragon's agents, is not wired in yet |
+| `pipelines` | `()` | the inference pipelines, each an `autonmi.remote.Pipeline`: `name`, and under Dragon the `model` and `hardware` fields of RHAPSODY's `ModelConfig` and `HardwareConfig` |
+| `pipeline` | `"default"` | the pipeline of every population's agents, or a tuple of one per population; not used with `assign` |
+| `assign` | None | `"module:function"` of an agent's id that returns its pipeline's name, in place of `pipeline` |
+| `turn_timeout_s` | 600.0 | how long one turn may take in the engine; None: no limit |
+| `max_history_messages` | None | under Dragon, the messages an agent keeps in its context, at least 1; None: all |
+| `start_timeout_s` | 300.0 | under Dragon, how long an agent's start may take |
+| `stop_timeout_s` | 30.0 | how long each agent's stop may take, and how long a population waits, once its agents have ended, for the stops of those that were cancelled |
 
 ## `Telemetry`
 

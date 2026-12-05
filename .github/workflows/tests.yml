@@ -70,6 +70,32 @@ jobs:
           pytest -q -rs --cov=autonmi --cov-report=term:skip-covered
           echo "Line coverage of autonmi on Python ${{ matrix.python-version }}, pytest process only: $(coverage report --format=total)%" >> "$GITHUB_STEP_SUMMARY"
 
+  tests-remote:
+    # The whole suite with RHAPSODY's agent contract, which no RHAPSODY release has yet, so that the tests of
+    # remote-side agents (tests/test_remote.py) run: RHAPSODY at requirements-remote.txt's commit, put over its
+    # release without its dependencies. The other tests show what that RHAPSODY changes.
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: workflow-mini-apps from a clone, at requirements.txt's version
+        run: |
+          git clone --quiet https://github.com/radical-cybertools/workflow-mini-apps ../workflow-mini-apps
+          git -C ../workflow-mini-apps checkout --quiet 5fcefdf1eec414168c1367454686502c5a2bfc80  # v0.3.0
+      - name: Install, then RHAPSODY's agent contract over RHAPSODY's release (requirements-remote.txt)
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt -e '.[test]'
+          pip install --no-deps -e ../workflow-mini-apps
+          pip install --no-deps -r requirements-remote.txt
+      - name: Test
+        run: pytest -q -rs
+
   pyright:
     # Pyright in basic mode ([tool.pyright] in pyproject.toml). It fails when the error count rises
     # above 53, the count when it came in, until it becomes blocking at zero.
