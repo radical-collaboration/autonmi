@@ -253,12 +253,12 @@ def require(remote: RemoteAgents | None = None) -> None:
 def check_campaign(remote: RemoteAgents, config: Any) -> None:
     """Refuse a campaign's settings that remote-side populations cannot run with, before anything starts.
 
+    It also warns once for each of the fleet's settings that differs from its default
+    (`FLEET_SETTINGS`): no fleet makes remote-side agents' model calls, so none of them is used.
+
     Args:
         remote: The populations' `RemoteAgents`.
         config: The campaign's `CampaignConfig`.
-
-    It also warns once for each of the fleet's settings that differs from its default
-    (`FLEET_SETTINGS`): no fleet makes remote-side agents' model calls, so none of them is used.
 
     Raises:
         NotImplementedError: Dragon's engine, or the runtime `"dragon"`, which are not wired in yet;
