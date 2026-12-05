@@ -1,15 +1,17 @@
 """Remote-side agents (`autonmi.remote`), on RHAPSODY's echo engine, in campaigns in this process.
 
-They need RHAPSODY's agent contract and its echo engine, which no RHAPSODY release has yet: without
-them they skip (requirements-remote.txt installs them). Flowgentic's owner of remote agents is the
-stand-in in `remote_owner.py` until a Flowgentic release has `flowgentic.remote`.
+They need RHAPSODY's agent contract and its echo engine, and Flowgentic's owner of remote agents and
+its tool bridge (`flowgentic.remote`), which no release of either has yet: without them they skip
+(requirements-remote.txt installs them).
 """
 
 import asyncio
 import json
 import logging
+import socket
 import subprocess
 import sys
+import threading
 import uuid
 from pathlib import Path
 
@@ -17,26 +19,20 @@ import pytest
 
 pytest.importorskip("rhapsody.backends.agents", reason="needs RHAPSODY's agent contract: requirements-remote.txt")
 pytest.importorskip("rhapsody.testing.echo_agent", reason="needs RHAPSODY's echo engine: requirements-remote.txt")
+pytest.importorskip("flowgentic.remote", reason="needs Flowgentic's owner of remote agents: requirements-remote.txt")
 
+import flowgentic.remote as _owner
 import remote_toys
 from remote_toys import Echoes
 
+from autonmi.conformance.toy import ToolToy, wanted
 from autonmi.population import PopulationConfig, PopulationResult
 from autonmi.remote import REMOTE_CHECKS, REMOTE_ROW_FIELDS, AgentService, Pipeline, RemoteAgents, RemoteSide, checks
 
+if not hasattr(_owner, "ToolBridge"):
+    pytest.skip("needs Flowgentic's tool bridge: requirements-remote.txt", allow_module_level=True)
+
 ECHO = "rhapsody.testing.echo_agent:EchoAgentBackend"
-
-
-@pytest.fixture(autouse=True)
-def owner(monkeypatch):
-    """Flowgentic's owner of remote agents: Flowgentic's own when it has one, else the stand-in."""
-    try:
-        import flowgentic.remote as found
-    except ImportError:
-        import remote_owner as found
-
-        monkeypatch.setitem(sys.modules, "flowgentic.remote", found)
-    return found
 
 
 def _remote(**settings) -> PopulationConfig:
@@ -75,6 +71,7 @@ def test_a_remote_side_campaign_runs_every_agent_on_the_engine(local_campaign, t
         assert stats["runner"]["agents_started"] == stats["runner"]["agents_stopped"] == 3
         assert stats["remote"]["turns"] == {"done": 3, "failed": 0} and stats["remote"]["sends"] == 3
         assert stats["remote"]["pipelines"] == {"default": 3} and stats["remote"]["usage"]["model_calls"] == 3
+        assert stats["remote"]["bridge"] is None  # no tools, no tool bridge
     service = json.loads((run / "remote" / "service.json").read_text())
     assert service == {"engine": ECHO, "backend": "agents", "agents": {"STOPPED": 6}}
     config = json.loads((run / "campaign.json").read_text())["config"]["population"]["remote"]
@@ -215,6 +212,109 @@ def test_local_only_settings_are_warned_about(local_campaign, tmp_path, caplog):
     assert "model_kwargs and on_call not used" in caplog.text
 
 
+class _Kept(ToolToy):
+    """The tool-calling toy, keeping what the store holds under `remote/` when the run verifies."""
+
+    def verify(self, rows, store):
+        self.left = sorted(k for k in store.keys() if k.startswith("remote/"))  # noqa: SIM118 - the store's own
+        return super().verify(rows, store)
+
+
+@pytest.mark.parametrize("lookups", [False, True], ids=["task-and-inline-tools", "with-mcp-lookups"])
+def test_the_tool_calling_toy_runs_remote_side(local_campaign, tmp_path, lookups):
+    """The conformance kit's toy: `double` as tasks of the population's engine, `report` inline, and
+    `lookup` through the campaign's tool services; the engine calls them over the tool bridge."""
+    remote_toys.ENGINES.clear()
+    toy = _Kept(4, lookups=lookups)
+    campaign = local_campaign(
+        toy, tmp_path, check=True, populations=2, population=_remote(engine="remote_toys:stub_engine")
+    )
+    assert all(c.ok for c in campaign.checks), [c for c in campaign.checks if not c.ok]
+    assert {"every_sum_is_right", "remote_tools_served"} <= {c.name for c in campaign.checks}
+    rows = _rows(campaign)
+    for i in range(4):
+        r = rows[f"a{i}"]
+        assert r["status"] == "done" and r["finished"] and r["tasks_ok"] == wanted(i) and r["tasks_failed"] == 0
+        assert r["model_calls"] == lookups + wanted(i) + 2  # each tool call, the report, and the answer
+        assert r["turns"] == 1 and r["usage_partial"] == 0
+    assert toy.left == []  # the runner keeps no agent's state once it has ended
+    bridge = _population(campaign.run_dir)["remote"]["bridge"]
+    assert bridge["task_calls"] == wanted(0) + wanted(1) and bridge["inline_calls"] == 2
+    assert bridge["service_calls"] == (2 if lookups else 0) and bridge["errors"] == bridge["refused"] == 0
+    (engine,) = remote_toys.ENGINES
+    server = engine.servers["a0"][0]
+    assert server.alias == "app" and server.token
+    assert server.url.startswith("http://127.0.0.1:") and server.url.endswith("/agents/a0/mcp")  # on bridge_host
+
+
+def test_a_cancelled_population_stops_its_agents_before_its_bridge_closes(local_campaign, tmp_path, monkeypatch):
+    """Cancelled while task calls hold, a population stops its agents, then closes its bridge: no call is
+    left in flight, and the bridge listens no more."""
+    import autonmi.conformance.toy as toy_module
+
+    events, ports, stats, gate = [], [], {}, threading.Event()
+    double, aclose, stop = toy_module.double, RemoteSide.aclose, _owner.ToolBridge.stop
+
+    def held(x: float) -> dict:
+        gate.wait(10)  # held until the bridge has closed
+        return double(x)
+
+    async def closing(self):
+        events.append("agents stopped")
+        await aclose(self)
+
+    async def stopping(self):
+        events.append("bridge closed")
+        ports.append(self.port)
+        try:
+            await stop(self)
+        finally:
+            gate.set()
+            stats.update(self.stats())
+
+    monkeypatch.setattr(toy_module, "double", held)
+    monkeypatch.setattr(RemoteSide, "aclose", closing)
+    monkeypatch.setattr(_owner.ToolBridge, "stop", stopping)
+    population = _remote(engine="remote_toys:stub_engine", stop_timeout_s=5.0)
+    try:
+        with pytest.raises(TimeoutError):
+            local_campaign(ToolToy(2), tmp_path, populations=1, population=population, timeout_s=2.0)
+    finally:
+        gate.set()
+    assert events[:2] == ["agents stopped", "bridge closed"], events
+    assert stats["active"] == 0 and stats["task_calls"] >= 1  # a task call held when the run was cancelled
+    with socket.socket() as s, pytest.raises(OSError):
+        s.settimeout(1.0)
+        s.connect(("127.0.0.1", ports[0]))
+
+
+def test_an_agent_with_tools_needs_the_tool_runtime_and_the_bridge(tmp_path, monkeypatch):
+    from autonmi.agent import ToolAgent
+    from autonmi.remote import RemoteSide
+
+    async def main():
+        service = AgentService(RemoteAgents(engine=ECHO), tmp_path)
+        await service.start()
+        try:
+            agent = ToolAgent(system_prompt="Echo.", tools=[lambda: None])
+            with pytest.raises(ValueError, match="tool runtime"):
+                RemoteSide(service, RemoteAgents(engine=ECHO), agent, 0, None)
+            from flowgentic.tools import ToolRuntime
+
+            from autonmi.conformance.toy import LOOKUP
+
+            looks_up = ToolAgent(system_prompt="Echo.", tools=[LOOKUP])
+            with pytest.raises(ValueError, match="tool service"):  # the bridge's own refusal
+                RemoteSide(service, RemoteAgents(engine=ECHO), looks_up, 0, None, ToolRuntime())
+            monkeypatch.delattr(_owner, "ToolBridge")
+            with pytest.raises(ImportError, match="tool bridge"):
+                RemoteSide(service, RemoteAgents(engine=ECHO), agent, 0, None, runtime=object())
+        finally:
+            await service.stop()
+
+    asyncio.run(main())
+
+
 # --- what remote-side populations refuse -------------------------------------------------------------
 
 
@@ -273,11 +373,23 @@ def test_without_flowgentic_s_owner_a_campaign_says_what_is_missing(tmp_path, mo
         ({"stop_timeout_s": -1}, "zero or more"),
         ({"stop_timeout_s": "5"}, "zero or more"),
         ({"max_history_messages": 0}, "at least 1"),
+        *(
+            ({"bridge_host": host}, "bridge_host")
+            for host in ("", "0.0.0.0", "0", "0.0", "000.000.000.000", "::", "[::]", "::0", "0:0:0:0:0:0:0:0")
+        ),
+        ({"bridge_host": " 127.0.0.1"}, "bridge_host"),
+        ({"bridge_host": "127.0.0.1\n"}, "bridge_host"),
+        ({"bridge_host": None}, "bridge_host"),
     ],
 )
 def test_remote_agents_refuse_settings_that_cannot_hold(settings, match):
     with pytest.raises(ValueError, match=match):
         RemoteAgents(**{"engine": ECHO, **settings})
+
+
+@pytest.mark.parametrize("host", ["127.0.0.1", "::1", "10.1.2.3", "localhost", "node-0.cluster"])
+def test_bridge_host_takes_one_address_or_name(host):
+    assert RemoteAgents(engine=ECHO, bridge_host=host).bridge_host == host
 
 
 def test_with_assign_pipeline_may_name_what_pipelines_do_not_define():
@@ -312,17 +424,12 @@ def test_a_population_config_refuses_remote_with_a_model_or_gpus():
         PopulationConfig(remote=RemoteAgents(engine=ECHO), gpus=[0])
 
 
-@pytest.mark.parametrize(
-    "toy, refused",
-    [("toy", TypeError), ("tools", NotImplementedError)],
-    ids=["scripted-agents", "agents-with-tools"],
-)
-def test_a_remote_side_population_refuses_agents_it_cannot_run(tmp_path, toy, refused):
-    from autonmi.conformance.toy import ToolToy, Toy
+def test_a_remote_side_population_refuses_scripted_agents(tmp_path):
+    from autonmi.conformance.toy import Toy
     from autonmi.population import run_population
     from autonmi.store import forget_store, open_store
 
-    definition = Toy(2) if toy == "toy" else ToolToy(2)
+    definition = Toy(2)
     spec = f"memory:test-{uuid.uuid4().hex}"
 
     async def main():
@@ -336,7 +443,7 @@ def test_a_remote_side_population_refuses_agents_it_cannot_run(tmp_path, toy, re
             await service.stop()
 
     try:
-        with pytest.raises(refused):
+        with pytest.raises(TypeError):
             asyncio.run(main())
     finally:
         forget_store(spec)
@@ -438,7 +545,12 @@ def test_a_turn_reported_twice_is_found(tmp_path):
     runner = {"agents_started": 1, "start_failures": 0, "agents_stopped": 1, "stop_failures": 0, "unstopped": {}}
     runner |= {"turns_sent": 2, "turns_done": 2, "turns_failed": 0}
     found = {c.name: c.ok for c in checks([PopulationResult(0, 1, [], {"runner": runner, "remote": stats})])}
-    assert found == {"remote_agents_stopped": True, "remote_turns_reported_once": False, "remote_usage_complete": True}
+    assert found == {
+        "remote_agents_stopped": True,
+        "remote_turns_reported_once": False,
+        "remote_usage_complete": True,
+        "remote_tools_served": True,
+    }
 
 
 def test_the_service_stops_once(tmp_path):
@@ -492,6 +604,10 @@ def _result(index: int, runner: dict | None = None, remote: dict | None = None) 
         ({"turns_sent": 1}, {}, {"remote_turns_reported_once"}),
         ({"turns_sent": None}, {}, {"remote_turns_reported_once"}),
         ({"turns_sent": 3}, {}, set()),
+        ({}, {"bridge": {"setup_errors": 0, "unauthorized": 0, "active": 0, "errors": 3}}, set()),
+        ({}, {"bridge": {"setup_errors": 1, "unauthorized": 0, "active": 0}}, {"remote_tools_served"}),
+        ({}, {"bridge": {"setup_errors": 0, "unauthorized": 2, "active": 0}}, {"remote_tools_served"}),
+        ({}, {"bridge": {"setup_errors": 0, "unauthorized": 0, "active": 1}}, {"remote_tools_served"}),
     ],
     ids=[
         "clean",
@@ -505,6 +621,10 @@ def _result(index: int, runner: dict | None = None, remote: dict | None = None) 
         "sends-unreported",
         "sends-not-counted",
         "a-cancelled-send",
+        "tool-errors-are-the-model-s",
+        "bridge-set-up-wrong",
+        "bridge-refused-a-request",
+        "a-call-left-in-flight",
     ],
 )
 def test_the_remote_checks(runner, remote, failed):

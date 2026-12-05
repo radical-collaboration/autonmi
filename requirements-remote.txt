@@ -1,7 +1,13 @@
-# RHAPSODY's agent contract and its echo engine, for remote-side agents (autonmi.remote), at the commit AUTONMI is
-# tested with. No RHAPSODY release has them yet. This commit has all of RHAPSODY 0.8.0 and reports that version;
-# installing it replaces the release's code in the environment. Install it over AUTONMI's install, without its
-# dependencies, which that install already has, in an environment of its own for remote-side agents:
+# What remote-side agents (autonmi.remote) need, at the commits AUTONMI is tested with. No release has them yet.
+#
+# RHAPSODY's agent contract and its echo engine. This commit has all of RHAPSODY 0.8.0 and reports that version;
+# installing it replaces the release's code in the environment.
+# Flowgentic's owner of remote agents and its tool bridge (flowgentic.remote). This commit reports an older
+# version than AUTONMI requires, though it has every change AUTONMI needs.
+#
+# Install them over AUTONMI's install, without their dependencies, which that install already has, in an
+# environment of its own for remote-side agents:
 #   pip install --no-deps -r requirements-remote.txt
 # CI's optional job does (.github/workflows/tests.yml); elsewhere the tests of remote-side agents skip.
 rhapsody-py[testing] @ git+https://github.com/radical-cybertools/rhapsody@1ba6ffd61db5eb9cbbb3f1511792bceaf8ca0c3d
+flowgentic[mcp] @ git+https://github.com/stride-research/flowgentic@43a8f427ce477547449f3d5c7a8f3c8ea2b2a7ea

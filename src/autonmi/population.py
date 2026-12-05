@@ -251,13 +251,15 @@ async def run_population(
             without `rhapsody_telemetry`; for scripted agents, a negative `retries` or
             `max_retries`, or an unknown `task_errors`; under Dragon, a GPU that is not on the
             population's node, or several GPUs for tool-calling agents; with `cfg.remote`, no
-            `agents`, a `backend` other than `"concurrent"`, or `calls`. Flowgentic's fleet and host
+            `agents`, a `backend` other than `"concurrent"`, `calls`, or tools Flowgentic's tool bridge
+            refuses (an agent tool, an MCP tool without tool services). Flowgentic's fleet and host
             check `share`, the caps, `stub_replicas`, `reply_reserve`, `stagger_batch` and
             `gc_threshold` too.
         TypeError: `reuse_event_loop` on a RHAPSODY whose Concurrent backend does not take it; with
             `cfg.remote`, scripted agents.
-        NotImplementedError: With `cfg.remote`, agents with tools, which the remote side cannot
-            reach yet.
+        ImportError: With `cfg.remote`, agents with tools, and a Flowgentic without its tool bridge.
+        OSError: With `cfg.remote` and agents with tools, the tool bridge cannot listen on
+            `bridge_host`.
         RuntimeError: Under Dragon, the population runs on another node than its `host`, or with
             CPU workers on a RHAPSODY whose native backend cannot keep them to one node.
     """
@@ -331,8 +333,10 @@ async def run_population(
             if cfg.remote is not None:  # the engine makes the model calls: no fleet
                 from autonmi.remote import RemoteSide
 
-                side = RemoteSide(agents, cfg.remote, agent, index, store)
-                stack.push_async_callback(side.aclose)  # once every agent has ended, before the engine stops
+                side = RemoteSide(agents, cfg.remote, agent, index, store, runtime)
+                if side.bridge is not None:  # serves the agents' tools until they have stopped
+                    await stack.enter_async_context(side.bridge)
+                stack.push_async_callback(side.aclose)  # before the bridge closes and the engine stops
                 runner = side.runner
             else:
                 if cfg.model:  # the model job's servers, waited out when one goes away

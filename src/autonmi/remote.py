@@ -5,13 +5,17 @@ through the population's fleet. A remote-side agent runs in an agent backend of 
 engine: the engine makes the agent's model calls, and AUTONMI sends it turns. `PopulationConfig.remote`
 (a `RemoteAgents`) makes a campaign's populations remote-side.
 
-Three pieces share the work:
+Four pieces share the work:
 
 - **The campaign** holds one engine for all its populations, in a RHAPSODY `Session` of its own, in
   the campaign's process (`AgentService`), from `Campaign.start_services` until `stop_services`.
 - **Flowgentic's owner of remote agents**, `flowgentic.remote.RemoteRunner`, is the population's
   runner on Flowgentic's agent host: for each agent it builds the agent's spec with AUTONMI's factory,
   starts the agent, sends its turns, and stops it when it ends, however it ends.
+- **Flowgentic's tool bridge**, `flowgentic.remote.ToolBridge`, serves the agent's tools to the engine
+  over MCP, one URL per agent, from the population's tool runtime: task tools run as tasks of the
+  population's engine, MCP tools through the campaign's tool services, and inline tools in the
+  population, as a local-side agent's do.
 - **AUTONMI** builds each agent's spec from the application's `ToolAgent`, gives each population, or
   each agent, an inference pipeline, nudges an agent once as a local-side one is, and records the turns
   into the rows, the population's stats and the run's checks.
@@ -19,16 +23,18 @@ Three pieces share the work:
 Remote-side populations run in the campaign's process, as AsyncFlow blocks, as local ones do.
 RHAPSODY's agent contract and Flowgentic's owner are not in a release of either yet: without them
 the campaign raises `ImportError` as it is made. This version runs an engine that a `"module:factory"`
-names, such as RHAPSODY's echo engine for tests; Dragon's engine, its inference pipelines, and the
-tools of remote-side agents come later. The documentation's page "Remote-side agents" describes it.
+names, such as RHAPSODY's echo engine for tests; Dragon's engine and its inference pipelines come
+later. The documentation's page "Remote-side agents" describes it.
 """
 
 from __future__ import annotations
 
 import importlib
 import inspect
+import ipaddress
 import json
 import logging
+import socket
 from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -49,7 +55,12 @@ RETAINED_TURNS = 1000
 """Ended turns the campaign's `Session` keeps. Flowgentic's runner never sends a uid twice, so it needs
 none kept, and a long run's kept turns, each with its messages, would fill the campaign's memory."""
 
-REMOTE_CHECKS: tuple[str, ...] = ("remote_agents_stopped", "remote_turns_reported_once", "remote_usage_complete")
+REMOTE_CHECKS: tuple[str, ...] = (
+    "remote_agents_stopped",
+    "remote_turns_reported_once",
+    "remote_usage_complete",
+    "remote_tools_served",
+)
 """The checks a campaign with remote-side populations adds (`checks`)."""
 
 
@@ -66,6 +77,21 @@ class Pipeline:
     name: str
     model: dict = field(default_factory=dict)
     hardware: dict = field(default_factory=dict)
+
+
+def _every_address(host: str) -> bool:
+    """Whether `host` names every address of its machine.
+
+    That is an IPv4 or IPv6 unspecified address, however written: `0.0.0.0`, `0`, `[::]`, `0:0:0:0:0:0:0:0`.
+    """
+    try:
+        return ipaddress.ip_address(host.strip("[]")).is_unspecified
+    except ValueError:
+        pass
+    try:
+        return socket.inet_aton(host) == bytes(4)  # the short IPv4 forms, as "0" and "0.0"
+    except (OSError, ValueError):
+        return False  # a name
 
 
 @dataclass(frozen=True)
@@ -92,12 +118,17 @@ class RemoteAgents:
         stop_timeout_s: Seconds each agent's stop may take (the engine's `stop_agents`), and seconds
             a population waits, once its agents have all ended, for the stops of those that were
             cancelled.
+        bridge_host: The address each population's tool bridge listens on, which the engine's
+            workers must reach. The bridge serves plain HTTP with a bearer token: give an address on
+            a network only the engine's workers reach, never every address.
 
     Raises:
         ValueError: `engine` is neither `"dragon"` nor `"module:factory"`; `assign` is not
             `"module:function"`; two pipelines share a name; `pipeline` is empty, or, without
             `assign`, names a pipeline that `pipelines`, when given, does not define;
-            `max_history_messages` is below 1; or a timeout is not a positive number.
+            `max_history_messages` is below 1; a timeout is not a positive number; or `bridge_host`
+            is empty, has spaces around it, or names every address (`0.0.0.0` or `::`, however
+            written).
     """
 
     engine: str = "dragon"
@@ -108,6 +139,7 @@ class RemoteAgents:
     max_history_messages: int | None = None
     start_timeout_s: float | None = 300.0
     stop_timeout_s: float = 30.0
+    bridge_host: str = "127.0.0.1"
 
     def __post_init__(self) -> None:
         if self.engine != "dragon":
@@ -134,6 +166,12 @@ class RemoteAgents:
             isinstance(self.max_history_messages, int) and self.max_history_messages >= 1
         ):
             raise ValueError(f"max_history_messages is {self.max_history_messages!r}: give at least 1, or None")
+        host = self.bridge_host
+        if not isinstance(host, str) or not host or host != host.strip() or _every_address(host):
+            raise ValueError(
+                f"bridge_host is {host!r}: give one address, without spaces, on a network only the engine's "
+                "workers reach, not every address (the bridge serves plain HTTP)"
+            )
 
     def pipelines_named(self) -> tuple[str, ...]:
         """Return the pipeline names `pipeline` gives: one, or one per population."""
@@ -296,11 +334,17 @@ class AgentService:
 
 
 class RemoteSide:
-    """One remote-side population: Flowgentic's runner, AUTONMI's spec factory, and the turns' records.
+    """One remote-side population: Flowgentic's runner and tool bridge, AUTONMI's spec factory, the records.
 
     The population makes it in place of its fleet and its loop runner, and drives `runner` on its
-    agent host. Each turn that ends, or is refused, is recorded by agent, for the rows (`row`) and
-    the population's stats (`stats`). The engine bounds an agent's model calls per turn
+    agent host, inside `bridge` when the agent has tools. Each turn that ends, or is refused, is
+    recorded by agent, for the rows (`row`) and the population's stats (`stats`).
+
+    An agent with tools reaches them through `bridge`, Flowgentic's `ToolBridge` over the
+    population's tool runtime: its spec names the bridge's URL for it, with the bridge's token, as
+    its MCP server, alias `"app"`. A task tool's call holds until its task ends, inside the turn, so
+    `turn_timeout_s` must cover the longest task; a task tool's `suspend` does not apply, since a
+    turn in an engine cannot suspend. The engine bounds an agent's model calls per turn
     (`max_tool_call_iterations`, the agent's `max_model_calls`): a nudged agent, with two turns, may
     make up to twice as many as its `max_model_calls`, where a local-side one makes at most that many
     over its whole run.
@@ -311,23 +355,30 @@ class RemoteSide:
         agent: The population's `ToolAgent` (`definition.build`).
         index: The population's index.
         store: The campaign's store, where the runner keeps each live agent's state.
+        runtime: The population's `ToolRuntime`, which runs the agent's tools; needed when it has
+            tools.
+
+    Attributes:
+        bridge: The population's `ToolBridge`, when the agent has tools; else None.
 
     Raises:
         TypeError: `agent` is not a `ToolAgent`.
-        NotImplementedError: The agent has tools, which remote-side agents cannot reach yet.
+        ImportError: The agent has tools, and Flowgentic has no tool bridge.
+        ValueError: The agent has tools, and no runtime was given; or the tool bridge refuses one of
+            them: an agent tool, an MCP tool without the campaign's tool services, or a task tool the
+            runtime cannot run.
     """
 
-    def __init__(self, service: AgentService, remote: RemoteAgents, agent: Any, index: int, store: Any) -> None:
+    def __init__(
+        self, service: AgentService, remote: RemoteAgents, agent: Any, index: int, store: Any, runtime: Any = None
+    ) -> None:
         if not isinstance(agent, ToolAgent):
             raise TypeError(
                 f"remote-side agents are tool-calling agents (ToolAgent), not {type(agent).__name__}: "
                 "run scripted agents on the local side"
             )
-        if agent.tools:
-            raise NotImplementedError(
-                "remote-side agents cannot reach tools yet (Flowgentic's tool bridge is not wired in): give the "
-                "remote side's agents no tools"
-            )
+        if agent.tools and runtime is None:
+            raise ValueError("a remote-side agent with tools needs the population's tool runtime")
         unused = [n for n, v in (("model_kwargs", agent.model_kwargs), ("on_call", agent.on_call)) if v]
         if unused:  # the engine makes the model calls: neither reaches them
             log.warning(
@@ -364,6 +415,18 @@ class RemoteSide:
             stop_timeout=remote.stop_timeout_s,
             keep_failed=False,
         )
+        self.bridge: Any = None
+        if agent.tools:
+            try:
+                from flowgentic.remote import ToolBridge
+            except ImportError as exc:
+                raise ImportError(
+                    "remote-side agents with tools need Flowgentic's tool bridge (flowgentic.remote.ToolBridge): "
+                    "install Flowgentic at the commit requirements-remote.txt pins"
+                ) from exc
+            self.bridge = ToolBridge(
+                runtime, agent.tools, runner=self.runner, host=remote.bridge_host, name=f"autonmi-p{index:03d}"
+            )
 
     def spec(self, agent: Any) -> Any:
         """Return the `AgentSpec` that starts `agent`, a Flowgentic `Agent`, on the engine.
@@ -377,9 +440,11 @@ class RemoteSide:
         if self._defined and name not in self._defined:
             raise ValueError(f"agent {agent.id}: pipeline {name!r} is not one of {sorted(self._defined)}")
         self._picked[agent.id] = name
+        servers = [] if self.bridge is None else [self.bridge.server(agent.id, alias="app")]
         return AgentSpec(
             agent_id=agent.id,
             role=self.agent.system_prompt,
+            mcp_servers=servers,
             max_tool_call_iterations=self.agent.max_model_calls,
             turn_timeout=self.remote.turn_timeout_s,
         )
@@ -458,6 +523,7 @@ class RemoteSide:
             "keys_done_twice_count": len(twice_keys),
             "sends_reported_twice": twice_uids[:20],
             "sends_reported_twice_count": len(twice_uids),
+            "bridge": None if self.bridge is None else self.bridge.stats(),
         }
 
 
@@ -474,6 +540,10 @@ def checks(results: list[PopulationResult]) -> list[Check]:
       AUTONMI recorded; and the runner sent at least the turns AUTONMI recorded. A send whose agent
       was cancelled during its turn is never reported, so the runner may count more.
     - `remote_usage_complete`: every turn the engine ran reported its usage, none of it partial.
+    - `remote_tools_served`: each population's tool bridge, where it had one, had no set-up errors,
+      refused no request for want of its token, and had no call still in flight once its agents
+      had stopped. A tool's own error is the model's to read, not a failure; nor are the calls the
+      bridge refused or dropped because their turn or agent had ended, which a turn timeout makes.
 
     A count the runner does not report fails its check.
     """
@@ -508,10 +578,17 @@ def checks(results: list[PopulationResult]) -> list[Check]:
         if side.get("keys_done_twice_count") or side.get("sends_reported_twice_count"):
             wrong.setdefault(p, {}).update({k: side.get(k) for k in ("keys_done_twice", "sends_reported_twice")})
     partial = {p: s.get("usage_partial", 0) for p, s in sides.items()}
+    bridges = {p: s["bridge"] for p, s in sides.items() if s.get("bridge") is not None}
+    served = {
+        p: {k: b.get(k) for k in ("setup_errors", "unauthorized", "active")}
+        for p, b in bridges.items()
+        if not all(b.get(k) == 0 for k in ("setup_errors", "unauthorized", "active"))
+    }
     return [
         Check("remote_agents_stopped", stop_ok, stopped),
         Check("remote_turns_reported_once", not wrong, wrong or None),
         Check("remote_usage_complete", not any(partial.values()), {"usage_partial": partial}),
+        Check("remote_tools_served", not served, served or None),
     ]
 
 

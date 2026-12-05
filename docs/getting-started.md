@@ -50,9 +50,9 @@ access to its repository:
 uv pip install -r requirements-calls.txt
 ```
 
-For [remote-side agents](concepts/remote-agents.md), experimental, install RHAPSODY's agent contract,
-without its dependencies. It is a RHAPSODY commit, not a release, that replaces the release's code, so
-give it an environment of its own:
+For [remote-side agents](concepts/remote-agents.md), experimental, install RHAPSODY's agent contract
+and Flowgentic's owner of remote agents, without their dependencies. They are commits, not releases,
+that replace the releases' code, so give them an environment of their own:
 
 ```bash
 uv pip install --no-deps -r requirements-remote.txt
