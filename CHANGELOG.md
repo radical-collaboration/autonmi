@@ -22,7 +22,7 @@ AUTONMI's notable changes, newest first, in the format of [Keep a Changelog](htt
   than Dragon's, the campaign refuses Dragon's settings (`max_history_messages`, `start_timeout_s`, a
   pipeline's `model` and `hardware`), and warns for the fleet's. It needs RHAPSODY's agent contract and
   Flowgentic's owner of remote agents and tool bridge, which no release has yet (`requirements-remote.txt`
-  pins both commits; where Flowgentic has no owner, the tests run a stand-in of it). Not yet: Dragon's agents
+  pins both commits; without them, the tests of remote-side agents skip). Not yet: Dragon's agents
   and their vLLM pipelines, calls between agents, GPUs. Clause C11 reserves the store's `remote/` keys; C16
   leaves `REMOTE_ROW_FIELDS` out, as the conformance kit runs the local side.
 - A campaign's agents can call each other (`autonmi.calls`, `CampaignConfig.calls`), over a2a-hpc, an A2A

@@ -118,7 +118,10 @@ def _bridge_host_problem(host: Any) -> str | None:
         except ValueError:
             ipv6 = False
         if not ipv6:
-            return "brackets and colons are for an IPv6 address alone: give no port"
+            return (
+                "brackets and colons are for an IPv6 address alone, bracketed or not: give no port, and no other "
+                "brackets"
+            )
     if _every_address(host):
         return "give an address on a network only the engine's workers reach, not every address"
     return None
@@ -320,7 +323,7 @@ def _resolve_bridge_host(host: str) -> None:
         pass
     try:
         found = sorted({str(info[4][0]) for info in socket.getaddrinfo(host, None)})
-    except OSError as exc:
+    except (OSError, UnicodeError) as exc:  # UnicodeError: a name that IDNA refuses, as "a..b"
         raise ValueError(f"bridge_host {host!r} does not resolve: {exc}") from exc
     every = [a for a in found if _every_address(a.partition("%")[0])]
     if every:

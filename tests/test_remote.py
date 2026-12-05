@@ -456,8 +456,9 @@ def test_bridge_host_takes_one_address_or_name(host):
         ([("10.0.0.5", 0), ("0.0.0.0", 0)], "resolves to every address"),
         ([("::", 0, 0, 0)], "resolves to every address"),
         (OSError("no such name"), "does not resolve"),
+        (UnicodeError("label empty or too long"), "bridge_host 'node-0.cluster' does not resolve: label empty"),
     ],
-    ids=["an-address", "every-address-among-them", "every-ipv6-address", "no-such-name"],
+    ids=["an-address", "every-address-among-them", "every-ipv6-address", "no-such-name", "a-name-idna-refuses"],
 )
 def test_a_campaign_resolves_a_bridge_host_name_before_it_starts(tmp_path, monkeypatch, found, refused):
     import socket
