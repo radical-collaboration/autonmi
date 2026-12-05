@@ -256,8 +256,7 @@ async def run_population(
             `gc_threshold` too.
         TypeError: `reuse_event_loop` on a RHAPSODY whose Concurrent backend does not take it; with
             `cfg.remote`, scripted agents.
-        NotImplementedError: With `cfg.remote`, agents with tools, which the remote side cannot
-            reach yet.
+        ImportError: With `cfg.remote`, agents with tools, and a Flowgentic without its tool bridge.
         RuntimeError: Under Dragon, the population runs on another node than its `host`, or with
             CPU workers on a RHAPSODY whose native backend cannot keep them to one node.
     """
@@ -331,8 +330,10 @@ async def run_population(
             if cfg.remote is not None:  # the engine makes the model calls: no fleet
                 from autonmi.remote import RemoteSide
 
-                side = RemoteSide(agents, cfg.remote, agent, index, store)
-                stack.push_async_callback(side.aclose)  # once every agent has ended, before the engine stops
+                side = RemoteSide(agents, cfg.remote, agent, index, store, runtime)
+                if side.bridge is not None:  # serves the agents' tools until they have stopped
+                    await stack.enter_async_context(side.bridge)
+                stack.push_async_callback(side.aclose)  # before the bridge closes and the engine stops
                 runner = side.runner
             else:
                 if cfg.model:  # the model job's servers, waited out when one goes away

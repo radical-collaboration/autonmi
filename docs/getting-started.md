@@ -50,9 +50,9 @@ access to its repository:
 uv pip install -r requirements-calls.txt
 ```
 
-For [remote-side agents](concepts/remote-agents.md), experimental, install RHAPSODY's agent contract,
-without its dependencies. It is a pre-release tree of RHAPSODY that replaces the release, so give it an
-environment of its own:
+For [remote-side agents](concepts/remote-agents.md), experimental, install RHAPSODY's agent contract
+and Flowgentic's owner of remote agents, without their dependencies. They are pre-release trees that
+replace the releases, so give them an environment of their own:
 
 ```bash
 uv pip install --no-deps -r requirements-remote.txt

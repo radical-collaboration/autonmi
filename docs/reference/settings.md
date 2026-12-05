@@ -81,6 +81,7 @@ it needs RHAPSODY's agent contract and Flowgentic's owner of remote agents, whic
 | `max_history_messages` | None | under Dragon, the messages an agent keeps in its context, at least 1; None: all |
 | `start_timeout_s` | 300.0 | under Dragon, how long an agent's start may take |
 | `stop_timeout_s` | 30.0 | how long each agent's stop may take, and how long a population waits, once its agents have ended, for the stops of those that were cancelled |
+| `bridge_host` | `"127.0.0.1"` | the address each population's tool bridge listens on, which the engine's workers must reach; the bridge serves plain HTTP with a bearer token, so an address on a network only they reach, never every address |
 
 ## `Telemetry`
 

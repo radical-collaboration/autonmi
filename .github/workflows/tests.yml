@@ -71,10 +71,10 @@ jobs:
           echo "Line coverage of autonmi on Python ${{ matrix.python-version }}, pytest process only: $(coverage report --format=total)%" >> "$GITHUB_STEP_SUMMARY"
 
   tests-remote:
-    # The whole suite with RHAPSODY's agent contract, which no RHAPSODY release has yet, so that the tests of
-    # remote-side agents (tests/test_remote.py) run: RHAPSODY at requirements-remote.txt's commit, put over its
-    # release without its dependencies, as that commit reports an older version than AUTONMI requires. The other
-    # tests show what that RHAPSODY changes.
+    # The whole suite with RHAPSODY's agent contract and Flowgentic's owner of remote agents and tool bridge,
+    # which no release has yet, so that the tests of remote-side agents (tests/test_remote.py) run: both at
+    # requirements-remote.txt's commits, put over their releases without their dependencies, as those commits
+    # report older versions than AUTONMI requires. The other tests show what those trees change.
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -88,7 +88,7 @@ jobs:
         run: |
           git clone --quiet https://github.com/radical-cybertools/workflow-mini-apps ../workflow-mini-apps
           git -C ../workflow-mini-apps checkout --quiet 5fcefdf1eec414168c1367454686502c5a2bfc80  # v0.3.0
-      - name: Install, then RHAPSODY's agent contract over RHAPSODY's release (requirements-remote.txt)
+      - name: Install, then RHAPSODY's and Flowgentic's trees over their releases (requirements-remote.txt)
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt -e '.[test]'

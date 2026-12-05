@@ -1,8 +1,8 @@
 """Remote-side agents (`autonmi.remote`), on RHAPSODY's echo engine, in campaigns in this process.
 
-They need RHAPSODY's agent contract and its echo engine, which no RHAPSODY release has yet: without
-them they skip (requirements-remote.txt installs them). Flowgentic's owner of remote agents is the
-stand-in in `remote_owner.py` until a Flowgentic release has `flowgentic.remote`.
+They need RHAPSODY's agent contract and its echo engine, and Flowgentic's owner of remote agents and
+its tool bridge (`flowgentic.remote`), which no release of either has yet: without them they skip
+(requirements-remote.txt installs them).
 """
 
 import asyncio
@@ -17,26 +17,20 @@ import pytest
 
 pytest.importorskip("rhapsody.backends.agents", reason="needs RHAPSODY's agent contract: requirements-remote.txt")
 pytest.importorskip("rhapsody.testing.echo_agent", reason="needs RHAPSODY's echo engine: requirements-remote.txt")
+pytest.importorskip("flowgentic.remote", reason="needs Flowgentic's owner of remote agents: requirements-remote.txt")
 
+import flowgentic.remote as _owner
 import remote_toys
 from remote_toys import Echoes
 
+from autonmi.conformance.toy import ToolToy, wanted
 from autonmi.population import PopulationConfig, PopulationResult
 from autonmi.remote import REMOTE_CHECKS, REMOTE_ROW_FIELDS, AgentService, Pipeline, RemoteAgents, RemoteSide, checks
 
+if not hasattr(_owner, "ToolBridge"):
+    pytest.skip("needs Flowgentic's tool bridge: requirements-remote.txt", allow_module_level=True)
+
 ECHO = "rhapsody.testing.echo_agent:EchoAgentBackend"
-
-
-@pytest.fixture(autouse=True)
-def owner(monkeypatch):
-    """Flowgentic's owner of remote agents: Flowgentic's own when it has one, else the stand-in."""
-    try:
-        import flowgentic.remote as found
-    except ImportError:
-        import remote_owner as found
-
-        monkeypatch.setitem(sys.modules, "flowgentic.remote", found)
-    return found
 
 
 def _remote(**settings) -> PopulationConfig:
@@ -215,6 +209,60 @@ def test_local_only_settings_are_warned_about(local_campaign, tmp_path, caplog):
     assert "model_kwargs and on_call not used" in caplog.text
 
 
+class _Kept(ToolToy):
+    """The tool-calling toy, keeping what the store holds under `remote/` when the run verifies."""
+
+    def verify(self, rows, store):
+        self.left = sorted(k for k in store.keys() if k.startswith("remote/"))  # noqa: SIM118 - the store's own
+        return super().verify(rows, store)
+
+
+@pytest.mark.parametrize("lookups", [False, True], ids=["task-and-inline-tools", "with-mcp-lookups"])
+def test_the_tool_calling_toy_runs_remote_side(local_campaign, tmp_path, lookups):
+    """The conformance kit's toy: `double` as tasks of the population's engine, `report` inline, and
+    `lookup` through the campaign's tool services; the engine calls them over the tool bridge."""
+    remote_toys.ENGINES.clear()
+    toy = _Kept(4, lookups=lookups)
+    campaign = local_campaign(
+        toy, tmp_path, check=True, populations=2, population=_remote(engine="remote_toys:stub_engine")
+    )
+    assert all(c.ok for c in campaign.checks), [c for c in campaign.checks if not c.ok]
+    assert {"every_sum_is_right", "remote_tools_served"} <= {c.name for c in campaign.checks}
+    rows = _rows(campaign)
+    for i in range(4):
+        r = rows[f"a{i}"]
+        assert r["status"] == "done" and r["finished"] and r["tasks_ok"] == wanted(i) and r["tasks_failed"] == 0
+        assert r["model_calls"] == lookups + wanted(i) + 2  # each tool call, the report, and the answer
+        assert r["turns"] == 1 and r["usage_partial"] == 0
+    assert toy.left == []  # the runner keeps no agent's state once it has ended
+    bridge = _population(campaign.run_dir)["remote"]["bridge"]
+    assert bridge["task_calls"] == wanted(0) + wanted(1) and bridge["inline_calls"] == 2
+    assert bridge["service_calls"] == (2 if lookups else 0) and bridge["errors"] == bridge["refused"] == 0
+    (engine,) = remote_toys.ENGINES
+    server = engine.servers["a0"][0]
+    assert server.alias == "app" and server.url.endswith("/agents/a0/mcp") and server.token
+
+
+def test_an_agent_with_tools_needs_the_tool_runtime_and_the_bridge(tmp_path, monkeypatch):
+    from autonmi.agent import ToolAgent
+    from autonmi.remote import RemoteSide
+
+    async def main():
+        service = AgentService(RemoteAgents(engine=ECHO), tmp_path)
+        await service.start()
+        try:
+            agent = ToolAgent(system_prompt="Echo.", tools=[lambda: None])
+            with pytest.raises(ValueError, match="tool runtime"):
+                RemoteSide(service, RemoteAgents(engine=ECHO), agent, 0, None)
+            monkeypatch.delattr(_owner, "ToolBridge")
+            with pytest.raises(ImportError, match="tool bridge"):
+                RemoteSide(service, RemoteAgents(engine=ECHO), agent, 0, None, runtime=object())
+        finally:
+            await service.stop()
+
+    asyncio.run(main())
+
+
 # --- what remote-side populations refuse -------------------------------------------------------------
 
 
@@ -273,6 +321,8 @@ def test_without_flowgentic_s_owner_a_campaign_says_what_is_missing(tmp_path, mo
         ({"stop_timeout_s": -1}, "zero or more"),
         ({"stop_timeout_s": "5"}, "zero or more"),
         ({"max_history_messages": 0}, "at least 1"),
+        ({"bridge_host": "0.0.0.0"}, "bridge_host"),
+        ({"bridge_host": ""}, "bridge_host"),
     ],
 )
 def test_remote_agents_refuse_settings_that_cannot_hold(settings, match):
@@ -312,17 +362,12 @@ def test_a_population_config_refuses_remote_with_a_model_or_gpus():
         PopulationConfig(remote=RemoteAgents(engine=ECHO), gpus=[0])
 
 
-@pytest.mark.parametrize(
-    "toy, refused",
-    [("toy", TypeError), ("tools", NotImplementedError)],
-    ids=["scripted-agents", "agents-with-tools"],
-)
-def test_a_remote_side_population_refuses_agents_it_cannot_run(tmp_path, toy, refused):
-    from autonmi.conformance.toy import ToolToy, Toy
+def test_a_remote_side_population_refuses_scripted_agents(tmp_path):
+    from autonmi.conformance.toy import Toy
     from autonmi.population import run_population
     from autonmi.store import forget_store, open_store
 
-    definition = Toy(2) if toy == "toy" else ToolToy(2)
+    definition, refused = Toy(2), TypeError
     spec = f"memory:test-{uuid.uuid4().hex}"
 
     async def main():
@@ -438,7 +483,12 @@ def test_a_turn_reported_twice_is_found(tmp_path):
     runner = {"agents_started": 1, "start_failures": 0, "agents_stopped": 1, "stop_failures": 0, "unstopped": {}}
     runner |= {"turns_sent": 2, "turns_done": 2, "turns_failed": 0}
     found = {c.name: c.ok for c in checks([PopulationResult(0, 1, [], {"runner": runner, "remote": stats})])}
-    assert found == {"remote_agents_stopped": True, "remote_turns_reported_once": False, "remote_usage_complete": True}
+    assert found == {
+        "remote_agents_stopped": True,
+        "remote_turns_reported_once": False,
+        "remote_usage_complete": True,
+        "remote_tools_served": True,
+    }
 
 
 def test_the_service_stops_once(tmp_path):
@@ -492,6 +542,10 @@ def _result(index: int, runner: dict | None = None, remote: dict | None = None) 
         ({"turns_sent": 1}, {}, {"remote_turns_reported_once"}),
         ({"turns_sent": None}, {}, {"remote_turns_reported_once"}),
         ({"turns_sent": 3}, {}, set()),
+        ({}, {"bridge": {"setup_errors": 0, "unauthorized": 0, "active": 0, "errors": 3}}, set()),
+        ({}, {"bridge": {"setup_errors": 1, "unauthorized": 0, "active": 0}}, {"remote_tools_served"}),
+        ({}, {"bridge": {"setup_errors": 0, "unauthorized": 2, "active": 0}}, {"remote_tools_served"}),
+        ({}, {"bridge": {"setup_errors": 0, "unauthorized": 0, "active": 1}}, {"remote_tools_served"}),
     ],
     ids=[
         "clean",
@@ -505,6 +559,10 @@ def _result(index: int, runner: dict | None = None, remote: dict | None = None) 
         "sends-unreported",
         "sends-not-counted",
         "a-cancelled-send",
+        "tool-errors-are-the-model-s",
+        "bridge-set-up-wrong",
+        "bridge-refused-a-request",
+        "a-call-left-in-flight",
     ],
 )
 def test_the_remote_checks(runner, remote, failed):
