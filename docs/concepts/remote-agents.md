@@ -26,10 +26,11 @@ Two pieces that no release has yet:
   `AgentBackend` every engine implements, with its echo engine (`rhapsody.testing.echo_agent`).
   `requirements-remote.txt` pins the RHAPSODY commit AUTONMI is tested with. That commit has all of
   RHAPSODY 0.8.0, and reports that version, but it is not a release: installing it replaces the
-  release's code, so install it, without its dependencies, in an environment of its own:
+  release's code, so install it, without its dependencies, in an environment of its own. As it reports
+  the release's version, force the reinstall:
 
   ```bash
-  uv pip install --no-deps -r requirements-remote.txt
+  uv pip install --no-deps --reinstall -r requirements-remote.txt
   ```
 
 - **Flowgentic's owner of remote agents** (`flowgentic.remote`): `RemoteRunner`, the runner that
