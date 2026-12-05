@@ -34,9 +34,9 @@ Two pieces that no release has yet:
 
 - **Flowgentic's owner of remote agents** (`flowgentic.remote`): `RemoteRunner`, the runner that
   Flowgentic's agent host drives for each remote-side agent. It is on Flowgentic's main, and
-  `requirements-remote.txt` pins the commit AUTONMI is tested with; that commit reports an older version
-  than AUTONMI requires, so it goes into the same environment. Where Flowgentic has none, AUTONMI's tests
-  run a stand-in of it (`tests/remote_owner.py`).
+  `requirements-remote.txt` pins the commit AUTONMI is tested with. That commit reports an older version
+  than AUTONMI requires, but it has all of the release that AUTONMI uses. Where Flowgentic has none,
+  AUTONMI's tests run a stand-in of it (`tests/remote_owner.py`).
 
 Without them, a campaign with remote-side populations raises `ImportError` as it is made, saying what is
 missing. It also imports what `engine` and `assign` name then, so that a name that is wrong fails before
@@ -138,8 +138,9 @@ Each population's `population.json` has the runner's counts in `runner` (agents 
 stopped, and not stopped, with why), `fleet_calls` None, and a `remote` section: the engine, the agents
 by pipeline (the agents that started), the turns by end, the sends, the sessions that ended, the usage
 summed, and the turns found twice. The run directory's `remote/` holds the session's files, and
-`remote/service.json` the engine's agents by state as its stop began, and what the stop raised. In the store, the runner keeps each
-live agent's state under `remote/p<index>/`, AUTONMI's prefix (C11), and deletes it when the agent ends.
+`remote/service.json` the engine's agents by state as its stop began, and what the stop raised. In the
+store, the runner keeps each live agent's state under `remote/p<index>/`, AUTONMI's prefix (C11), and
+deletes it when the agent ends.
 
 The campaign adds three checks:
 

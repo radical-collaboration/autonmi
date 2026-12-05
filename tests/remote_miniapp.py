@@ -2,8 +2,8 @@
 
 As `docs/examples/toy_miniapp.py`, with the campaign's OpenTelemetry export and the run's `MiniApp`,
 so that the run's own checks and its summary (`autonmi.assemble`) see remote-side rows. Flowgentic's
-owner of remote agents is the stand-in in `remote_owner.py` until Flowgentic has one. It prints the
-run's summary as JSON, and exits 0 when the run's checks pass.
+owner of remote agents is Flowgentic's own runner where it is installed, else the stand-in in
+`remote_owner.py`. It prints the run's summary as JSON, and exits 0 when the run's checks pass.
 """
 
 import asyncio
