@@ -24,10 +24,9 @@ Two pieces that no release has yet:
 
 - **RHAPSODY's agent contract** (`rhapsody.backends.agents`): `AgentSpec`, `TurnResult` and the
   `AgentBackend` every engine implements, with its echo engine (`rhapsody.testing.echo_agent`).
-  `requirements-remote.txt` pins the RHAPSODY commit AUTONMI is tested with. That commit is a pre-release
-  tree: it reports an older version than AUTONMI requires, and lacks some of the release's changes.
-  Installing it replaces RHAPSODY's release, so install it, without its dependencies, in an environment
-  of its own:
+  `requirements-remote.txt` pins the RHAPSODY commit AUTONMI is tested with. That commit has all of
+  RHAPSODY 0.8.0, and reports that version, but it is not a release: installing it replaces the
+  release's code, so install it, without its dependencies, in an environment of its own:
 
   ```bash
   uv pip install --no-deps -r requirements-remote.txt

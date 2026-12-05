@@ -73,8 +73,7 @@ jobs:
   tests-remote:
     # The whole suite with RHAPSODY's agent contract, which no RHAPSODY release has yet, so that the tests of
     # remote-side agents (tests/test_remote.py) run: RHAPSODY at requirements-remote.txt's commit, put over its
-    # release without its dependencies, as that commit reports an older version than AUTONMI requires. The other
-    # tests show what that RHAPSODY changes.
+    # release without its dependencies. The other tests show what that RHAPSODY changes.
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
