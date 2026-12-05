@@ -159,7 +159,8 @@ class Campaign:
             `store_timeout_s` is neither None nor a positive number; or, with remote-side
             populations (`population.remote`), a setting they cannot run with
             (`autonmi.remote.check_campaign`).
-        NotImplementedError: Remote-side populations on Dragon, which are not wired in yet.
+        NotImplementedError: Remote-side populations with the runtime `"dragon"`, which is not wired in
+            yet (Dragon's engine runs with the runtime `"local"`, under the Dragon launcher).
         ImportError: With `calls`, a2a-hpc is missing, or not a version AUTONMI supports; with
             remote-side populations, RHAPSODY's agent contract or Flowgentic's owner of remote
             agents is missing.
@@ -337,7 +338,8 @@ class Campaign:
         Raises:
             TimeoutError: The tool services did not all report done within `service_timeout_s`.
             RuntimeError: A tool service failed.
-            Exception: What closing the agent backend's session raised (`AgentService.stop`).
+            BaseException: What stopping the agent backend's session raised (`AgentService.stop`): a
+                cancellation, else the first error of a backend's shutdown or of the session's close.
         """
         try:
             try:

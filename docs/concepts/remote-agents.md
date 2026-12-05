@@ -10,9 +10,10 @@ goes through the population's fleet ([Populations](populations.md)). A **remote-
 agent backend of RHAPSODY's, the *engine*. The engine holds the agent's conversation and makes its model
 calls. AUTONMI sends it turns.
 
-This version runs remote-side agents on an engine that a factory gives, such as RHAPSODY's echo engine
-for tests, with their tools served by Flowgentic's tool bridge. Still to come: Dragon's agents
-(`dragon.ai.agent.batch`, through RHAPSODY's `DragonAgentBackend`) and their vLLM inference pipelines.
+This version runs remote-side agents on Dragon's agents (`dragon.ai.agent.batch`, through RHAPSODY's
+`DragonAgentBackend`), with a Dragon Batch runtime and vLLM inference pipelines, on one node; or on an
+engine that a factory gives, such as RHAPSODY's echo engine for tests. Flowgentic's tool bridge serves
+the agents' tools.
 
 ## What it needs
 
@@ -33,6 +34,10 @@ Two pieces that no release has yet:
   tools to the engine over MCP. `requirements-remote.txt` pins the Flowgentic commit AUTONMI is tested
   with, installed in the same way.
 
+Dragon's engine also needs a Dragon build that has its agent package (`dragon.ai.agent.batch`), which no
+Dragon release has yet, and the dependencies of RHAPSODY's Dragon inference backend (RHAPSODY's `ai`
+extra, without vLLM where a test stands in for the model).
+
 Without them, a campaign with remote-side populations raises `ImportError` as it is made, saying what is
 missing; a population whose agents have tools raises it without the tool bridge. The campaign also
 imports what `engine` and `assign` name then, so that a name that is wrong fails before anything starts.
@@ -51,11 +56,34 @@ config = CampaignConfig(run_dir="runs/remote", populations=2, population=Populat
 Every population of the campaign is then remote-side. `RemoteAgents`' settings are in
 [Settings](../reference/settings.md#remoteagents).
 
+On Dragon's engine, each `Pipeline` names a model, and the populations' agents send their model calls to
+the pipeline that `pipeline` (or `assign`) names:
+
+```python
+from autonmi.remote import Pipeline, RemoteAgents
+
+remote = RemoteAgents(
+    engine="dragon",
+    pipelines=(Pipeline("qwen", {"model_name": "Qwen/Qwen3-8B"}, {"num_gpus": 1}),),
+    pipeline="qwen",
+    batch={"num_nodes": 1},
+)
+```
+
+The campaign keeps the runtime `"local"`, and its script runs under the Dragon launcher, on one node:
+`dragon -s script.py`. A model that needs a Hugging Face token reads it from `HF_TOKEN`.
+
 ## How a run goes
 
-- **The engine.** `Campaign.start_services` makes the engine with its factory, in the campaign's
-  process, in a RHAPSODY `Session` of its own (`autonmi.remote.AgentService`). One engine serves every
-  population. `stop_services` closes the session, which stops every agent still live.
+- **The engine.** `Campaign.start_services` starts the engine in the campaign's process, in a RHAPSODY
+  `Session` of its own (`autonmi.remote.AgentService`). One engine serves every population. On
+  Dragon's engine it starts a Batch runtime (RHAPSODY's `DragonExecutionBackend`, with `batch`), then
+  each pipeline (a `DragonVllmInferenceBackend`, in async streaming unless the pipeline's `model` turns
+  it off), then the agents (`DragonAgentBackend`), each agent a session of the Batch runtime; if one
+  fails to start, or the session cannot be made, it shuts down those that started. On another engine
+  it calls the factory. `stop_services` stops the agent backend first, which stops every agent still
+  live, then each pipeline, then the Batch runtime, each one even when one before it failed or was
+  cancelled; then it raises the cancellation, or else the first error.
 - **The populations** run as AsyncFlow blocks in the campaign's process, as local ones do. Each one runs
   its agents on Flowgentic's agent host, which starts at most `max_live` at once, with Flowgentic's
   `RemoteRunner` as their runner in place of the loop and the fleet.
@@ -80,11 +108,20 @@ Every population of the campaign is then remote-side. `RemoteAgents`' settings a
   population, as a local-side agent's do, and the rows count the tasks as before. A tool's error goes
   back to the model as an error result. A task tool's call holds until its task ends, inside the turn,
   so `turn_timeout_s` must cover the longest task; a task tool's `suspend` does not apply, since a turn
-  in an engine cannot suspend.
+  in an engine cannot suspend. The agent's MCP server has `turn_timeout_s` as its `timeout`: Dragon's
+  MCP client waits that long for every request, a tool call included, and RHAPSODY's default of 5 s
+  would end a longer call. Without a turn timeout, the server's timeout is the tool bridge's default,
+  600 s, so no tool call may take longer, though the turn has no limit.
 - **Pipelines.** Each population's agents get a pipeline by name: `pipeline` names one for every
   population, or one per population, and `assign`, `"module:function"` of an agent's id, picks one per
-  agent in its place. Under Dragon the name will pick the vLLM pipeline the agent's model calls go to; on another
-  engine it is a label in the rows.
+  agent in its place. On Dragon's engine the name picks the vLLM pipeline the agent's model calls go to:
+  its spec's Dragon options (`DragonAgentOptions`) map every host of the Batch runtime to that pipeline's
+  input queue, and set `max_history_messages`. The agents of one pipeline share those options. On another
+  engine the name is a label in the rows.
+- **GPUs.** Dragon places every pipeline on the first GPUs of its nodes (`hardware`'s `num_gpus`, all of
+  them by default), so pipelines on one node share GPUs. vLLM takes 95% of a GPU's memory by default:
+  give each pipeline a `gpu_memory_utilization` in its `model` that leaves room for the others, such as
+  `0.45` for each of two.
 
 An agent that does not start (its spec could not be built, `assign` raised, or the engine refused it) fails. So does an
 agent whose turn fails, or whose session ends; nothing starts it again. Each agent's failure ends that
@@ -94,11 +131,21 @@ agent only.
 
 A campaign refuses, before it writes anything, remote-side populations with:
 
-- `engine="dragon"` or `runtime="dragon"`, not wired in yet (`NotImplementedError`);
+- `runtime="dragon"`, not wired in yet (`NotImplementedError`): the populations run in the campaign's
+  process, which holds the engine's session, so Dragon's engine runs with the runtime `"local"`, under
+  the Dragon launcher;
 - calls between agents (`CampaignConfig.calls`). A turn runs to its end: an agent whose turn waits on a
   call to an agent whose turn waits on it would wait until a timeout. Calls will need a turn that ends
   with the call pending, and gets the reply in its next turn;
 - `simulation_gpus`, or a pipeline per population whose count is not the populations'.
+
+`RemoteAgents` refuses Dragon's engine without pipelines, a pipeline whose `model` names no
+`model_name`, and a `stop_timeout_s` of zero, and refuses any timeout that is not a finite number.
+`Pipeline` refuses a `model` or `hardware` that is not a dict, and a `model` with `hf_token`, which
+`campaign.json` would record. On Dragon's engine, the campaign refuses a field that Dragon's
+`ModelConfig` or `HardwareConfig` does not have; Dragon checks the fields' values only as the pipeline
+starts. Dragon's engine has run on one node only. On more, an agent with tools
+needs a `bridge_host` that every host reaches: a population refuses a loopback address there.
 
 `PopulationConfig` refuses `remote` with `model` (the model calls are the engine's) and with `gpus`. A
 remote-side population refuses scripted agents (`TypeError`), and its tool bridge refuses agent tools
@@ -131,7 +178,8 @@ stopped, and not stopped, with why), `fleet_calls` None, and a `remote` section:
 by pipeline (the agents that started), the turns by end, the sends, the sessions that ended, the usage
 summed, the turns found twice, and the tool bridge's counts in `bridge` (None without tools): its calls
 by kind and by end, the requests it refused, and its set-up errors. The run directory's `remote/` holds
-the session's files, and `remote/service.json` the engine's agents by state as it stopped. In the store, the runner keeps each
+the session's files, and `remote/service.json` the engine's agents by state as it stopped, and on
+Dragon's engine the Batch runtime's hosts and the pipelines. In the store, the runner keeps each
 live agent's state under `remote/p<index>/`, AUTONMI's prefix (C11), and deletes it when the agent ends.
 
 The campaign adds four checks:

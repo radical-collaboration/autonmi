@@ -73,15 +73,16 @@ release has yet ([Remote-side agents](../concepts/remote-agents.md)).
 
 | Field | Default | What it sets |
 |---|---|---|
-| `engine` | `"dragon"` | the agent backend: `"module:factory"` of one of RHAPSODY's `AgentBackend`s, such as `"rhapsody.testing.echo_agent:EchoAgentBackend"`; `"dragon"`, Dragon's agents, is not wired in yet |
-| `pipelines` | `()` | the inference pipelines, each an `autonmi.remote.Pipeline`: `name`, and under Dragon the `model` and `hardware` fields of RHAPSODY's `ModelConfig` and `HardwareConfig` |
+| `engine` | `"dragon"` | the agent backend: `"dragon"`, Dragon's agents on RHAPSODY's `DragonAgentBackend`, in a campaign the Dragon launcher runs, on one node; or `"module:factory"` of one of RHAPSODY's `AgentBackend`s, such as `"rhapsody.testing.echo_agent:EchoAgentBackend"` |
+| `pipelines` | `()` | the inference pipelines, each an `autonmi.remote.Pipeline`: `name`, and under Dragon the `model` and `hardware` fields of Dragon's `ModelConfig` and `HardwareConfig`. `model` needs `model_name`; `use_async_streaming` is True and `tp_size` 1 unless it says otherwise; the Hugging Face token comes from `HF_TOKEN`, never from `model`. Dragon's engine needs at least one |
 | `pipeline` | `"default"` | the pipeline of every population's agents, or a tuple of one per population; not used with `assign` |
 | `assign` | None | `"module:function"` of an agent's id that returns its pipeline's name, in place of `pipeline` |
 | `turn_timeout_s` | 600.0 | how long one turn may take in the engine; None: no limit |
 | `max_history_messages` | None | under Dragon, the messages an agent keeps in its context, at least 1; None: all |
 | `start_timeout_s` | 300.0 | under Dragon, how long an agent's start may take |
-| `stop_timeout_s` | 30.0 | how long each agent's stop may take, and how long a population waits, once its agents have ended, for the stops of those that were cancelled |
+| `stop_timeout_s` | 30.0 | how long each agent's stop may take, and how long a population waits, once its agents have ended, for the stops of those that were cancelled; under Dragon more than zero |
 | `bridge_host` | `"127.0.0.1"` | the address each population's tool bridge listens on, which the engine's workers must reach; the bridge serves plain HTTP with a bearer token, so an address on a network only they reach, never one for every interface (`0.0.0.0`, `::`) |
+| `batch` | `{}` | under Dragon, the arguments of the Batch runtime that runs the agents (RHAPSODY's `DragonExecutionBackend(batch_kwargs=...)`), such as `{"num_nodes": 1, "workers_per_node": 8}`; empty: Dragon's defaults |
 
 ## `Telemetry`
 
@@ -102,9 +103,10 @@ calls.
 | Variable | Read by | What it sets |
 |---|---|---|
 | `AUTONMI_STACKS` | the example mini-app, populations under Dragon | write every thread's stack every so many seconds ([Run under Dragon](../guides/dragon.md)) |
-| `AUTONMI_DRAGON_TEST`, `AUTONMI_DRAGON_GPU`, `AUTONMI_DRAGON_GPUS`, `AUTONMI_DRAGON_LAUNCH`, `AUTONMI_DRAGON_POPULATIONS`, `AUTONMI_DRAGON_NODE_GPUS`, `AUTONMI_DRAGON_AGENTS`, `AUTONMI_DRAGON_CUDA`, `AUTONMI_KILL_GRACE` | the Dragon tests; the conformance kit reads `AUTONMI_DRAGON_TEST` | which Dragon tests run, and how ([Run under Dragon](../guides/dragon.md)) |
+| `AUTONMI_DRAGON_TEST`, `AUTONMI_DRAGON_GPU`, `AUTONMI_DRAGON_GPUS`, `AUTONMI_DRAGON_LAUNCH`, `AUTONMI_DRAGON_POPULATIONS`, `AUTONMI_DRAGON_NODE_GPUS`, `AUTONMI_DRAGON_AGENTS`, `AUTONMI_DRAGON_CUDA`, `AUTONMI_KILL_GRACE`, `AUTONMI_RHAPSODY_FAKES` | the Dragon tests; the conformance kit reads `AUTONMI_DRAGON_TEST` | which Dragon tests run, and how ([Run under Dragon](../guides/dragon.md)) |
 | `AUTONMI_VENV`, `AUTONMI_OVERLAY`, `AUTONMI_RUNS`, `AUTONMI_MODEL`, `AUTONMI_CUDART` | the job scripts, from `jobs/local.env` | the environment, more paths on `PYTHONPATH`, the run directories, the model's weights, the CUDA runtime for Dragon |
 | `AUTONMI_MODEL_NAME`, `AUTONMI_TOOL_PARSER`, `AUTONMI_REASONING`, `AUTONMI_REASONING_START`, `AUTONMI_REASONING_END`, `AUTONMI_TP`, `AUTONMI_VLLM_ARGS`, `AUTONMI_VLLM_RESTARTS` | the model job | the model servers ([Model servers](../guides/model-servers.md)) |
+| `HF_TOKEN` | remote-side agents on Dragon's engine | the Hugging Face token of every pipeline's model |
 | `AUTONMI_LIVE_STATE` | `live/stack.sh` | the live dashboard's state directory |
 | `AUTONMI_REPO`, `AUTONMI_COMMIT` | the job scripts | set by `jobs/submit` and `jobs/env.sh`: the checkout the jobs run from, and its commit, which each job prints |
 
