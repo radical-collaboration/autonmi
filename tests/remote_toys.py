@@ -3,7 +3,8 @@
 The engines are RHAPSODY's echo engine (`rhapsody.testing.echo_agent`) and variants of it, made by
 the factories below, which `RemoteAgents.engine` names as `"remote_toys:<factory>"`. The echo engine
 answers each turn with `"<agent id> re: <prompt>"`. `StubEngine` calls tools over MCP instead, as
-Dragon's agents do, playing the conformance kit's tool-calling toy's model.
+Dragon's agents do, playing the conformance kit's tool-calling toy's model. `FakeDragon` stands in for
+RHAPSODY's Dragon backends, without Dragon.
 """
 
 from __future__ import annotations
@@ -307,3 +308,158 @@ def stub_engine() -> StubEngine:
     engine = StubEngine()
     ENGINES.append(engine)
     return engine
+
+
+NAP_S = 6.0
+"""How long `Naps`' tool sleeps: longer than RHAPSODY's default MCP server timeout, 5 s."""
+
+
+async def nap(seconds: float) -> dict:
+    """Sleep `seconds` seconds, then say so."""
+    await asyncio.sleep(seconds)
+    return {"slept": seconds}
+
+
+class Naps(Echoes):
+    """`Echoes` whose agents have one tool, `nap`."""
+
+    name = "naps"
+
+    def build(self, pop):
+        return dataclasses.replace(super().build(pop), tools=[nap])
+
+
+class DragonClientEngine(StubEngine):
+    """An engine whose turns call `nap` once, for `NAP_S`, through Dragon's own MCP client
+    (`dragon.ai.agent.tools.mcp_tool.MCPServerClient`), with the agent's server's `timeout`, or with
+    RHAPSODY's default when `default_timeout`. The turn's answer is the call's result."""
+
+    def __init__(self, name: str = "agents", default_timeout: bool = False) -> None:
+        super().__init__(name)
+        self.default_timeout = default_timeout
+
+    async def _steps(self, agent, prompt: str, server) -> tuple[list[dict], int]:
+        from dragon.ai.agent.tools.mcp_tool import MCPServerClient
+        from rhapsody.backends.agents import MCPServer
+
+        timeout = MCPServer(url=server.url, alias=server.alias).timeout if self.default_timeout else server.timeout
+        client = MCPServerClient(alias=server.alias, max_retries=1, timeout=timeout)
+        await client.start(server.url, server.token)
+        try:
+            result = await client.call_tool(f"{server.alias}__nap", {"seconds": NAP_S})
+        finally:
+            await client.close()
+        text = result if isinstance(result, str) else json.dumps(result)  # the tool's text, or its structured content
+        return [{"role": "user", "content": prompt}, {"role": "assistant", "content": text}], 1
+
+
+def dragon_client_engine() -> DragonClientEngine:
+    engine = DragonClientEngine()
+    ENGINES.append(engine)
+    return engine
+
+
+def dragon_client_engine_default() -> DragonClientEngine:
+    engine = DragonClientEngine(default_timeout=True)
+    ENGINES.append(engine)
+    return engine
+
+
+# --- a stand-in for RHAPSODY's Dragon backends -------------------------------------------------------
+
+
+class FakeDragon:
+    """Stands in for RHAPSODY's Dragon backends (`autonmi.remote._dragon`), without Dragon.
+
+    It records what the campaign starts and with what (`made`, in order), the agents' specs as they
+    start (`specs`), and each backend's shutdown, in order (`shutdowns`). The agents are echo agents
+    on `hosts`; each pipeline's input queue is the string `"queue of <its name>"`; Dragon's configs
+    are namespaces of their fields; `DragonAgentOptions` is RHAPSODY's own. A pipeline named in
+    `fail_pipeline` fails as it starts; a backend named in `fail_shutdown` raises at each shutdown.
+    """
+
+    def __init__(self, hosts=("node-0",), fail_pipeline: str | None = None, fail_shutdown=()) -> None:
+        from types import SimpleNamespace
+
+        from rhapsody.backends.agents.dragon import DragonAgentOptions
+
+        self.hosts = tuple(hosts)
+        self.made: list = []
+        self.specs: list = []
+        self.shutdowns: list[str] = []
+        fake = self
+
+        class Backend:
+            def __init__(self, name: str) -> None:
+                self.name = name
+                fake.made.append(self)
+
+            def __await__(self):
+                return self._init().__await__()
+
+            async def _init(self):
+                return self
+
+            async def shutdown(self) -> None:
+                fake.shutdowns.append(self.name)
+                if self.name in fail_shutdown:
+                    raise RuntimeError(f"{self.name} did not shut down")
+
+        class Batch(Backend):
+            def __init__(self, batch_kwargs=None, name="dragon") -> None:
+                super().__init__(name)
+                self.batch_kwargs = batch_kwargs
+
+        class Pipeline(Backend):
+            def __init__(self, model, hardware=None, batching=None, use_service=True, name="vllm") -> None:
+                super().__init__(name)
+                self.model, self.hardware, self.batching, self.use_service = model, hardware, batching, use_service
+
+            async def _init(self):
+                if self.name == f"pipeline-{fail_pipeline}":
+                    raise RuntimeError(f"{self.name} did not start")
+                return self
+
+            def input_queue(self) -> str:
+                return f"queue of {self.name}"
+
+        class Agents(EchoAgentBackend):
+            def __init__(self, name="agents", **kwargs) -> None:
+                super().__init__(name)
+                self.kwargs = kwargs
+                fake.made.append(self)
+
+            @classmethod
+            def is_available(cls) -> bool:
+                return True
+
+            @property
+            def hosts(self) -> tuple[str, ...]:
+                return fake.hosts
+
+            def __await__(self):
+                async def init():
+                    return self
+
+                return init().__await__()
+
+            async def start_agents(self, specs):
+                specs = list(specs)
+                fake.specs += specs
+                return await super().start_agents(specs)
+
+            async def shutdown(self) -> None:
+                fake.shutdowns.append(self.name)
+                await super().shutdown()
+                if self.name in fail_shutdown:
+                    raise RuntimeError(f"{self.name} did not shut down")
+
+        self.ns = SimpleNamespace(
+            DragonExecutionBackend=Batch,
+            DragonVllmInferenceBackend=Pipeline,
+            DragonAgentBackend=Agents,
+            DragonAgentOptions=DragonAgentOptions,
+            ModelConfig=SimpleNamespace,
+            HardwareConfig=SimpleNamespace,
+            BatchingConfig=SimpleNamespace,
+        )

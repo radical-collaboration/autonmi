@@ -22,9 +22,11 @@ Four pieces share the work:
 
 Remote-side populations run in the campaign's process, as AsyncFlow blocks, as local ones do.
 RHAPSODY's agent contract and Flowgentic's owner are not in a release of either yet: without them
-the campaign raises `ImportError` as it is made. This version runs an engine that a `"module:factory"`
-names, such as RHAPSODY's echo engine for tests; Dragon's engine and its inference pipelines come
-later. The documentation's page "Remote-side agents" describes it.
+the campaign raises `ImportError` as it is made. The engine is Dragon's agents
+(`dragon.ai.agent.batch`, through RHAPSODY's `DragonAgentBackend`), with a Batch runtime and one vLLM
+inference pipeline per `Pipeline`, in a campaign that the Dragon launcher runs, on one node; or one
+that a `"module:factory"` names, such as RHAPSODY's echo engine for tests. The documentation's page
+"Remote-side agents" describes it.
 """
 
 from __future__ import annotations
@@ -34,10 +36,12 @@ import inspect
 import ipaddress
 import json
 import logging
+import os
 import socket
 from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, TypeGuard
 
 from autonmi.agent import REMOTE_ROW_FIELDS, Check, ToolAgent
@@ -68,15 +72,34 @@ REMOTE_CHECKS: tuple[str, ...] = (
 class Pipeline:
     """One inference pipeline that remote-side agents send their model calls to.
 
+    Under Dragon, the campaign starts each pipeline as RHAPSODY's `DragonVllmInferenceBackend`, in
+    async streaming unless `model` says `"use_async_streaming": False` (then Dragon's dynamic
+    batching, which cannot cancel a call a turn's timeout ends). `model` must name `model_name`;
+    `tp_size` is 1 unless it says otherwise, and the Hugging Face token comes from the environment's
+    `HF_TOKEN`, never from `model`, which the run's `campaign.json` records.
+
     Attributes:
         name: The pipeline's name, as `RemoteAgents.pipeline` and `RemoteAgents.assign` give it.
-        model: Under Dragon, the fields of RHAPSODY's `ModelConfig` for the pipeline's vLLM.
+        model: Under Dragon, the fields of RHAPSODY's `ModelConfig` for the pipeline's vLLM, such as
+            `{"model_name": "Qwen/Qwen3-8B"}`.
         hardware: Under Dragon, the fields of RHAPSODY's `HardwareConfig`: its GPUs and nodes.
+
+    Raises:
+        ValueError: `name` is empty, or `model` holds `hf_token`.
     """
 
     name: str
     model: dict = field(default_factory=dict)
     hardware: dict = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.name, str) or not self.name:
+            raise ValueError(f"pipeline name {self.name!r}: give a non-empty name")
+        if "hf_token" in self.model:
+            raise ValueError(
+                f"pipeline {self.name!r}: give the Hugging Face token in HF_TOKEN, not in model, "
+                "which campaign.json records"
+            )
 
 
 def _every_address(host: str) -> bool:
@@ -100,11 +123,13 @@ class RemoteAgents:
 
     Attributes:
         engine: The agent backend. `"dragon"`: Dragon's agents, on RHAPSODY's `DragonAgentBackend`,
-            not wired in yet. Else `"module:factory"`: a callable of no arguments that returns one of
-            RHAPSODY's `AgentBackend`s, or an awaitable of one, such as
+            over a Dragon Batch runtime and `pipelines`, in a campaign that the Dragon launcher runs
+            (`dragon -s` on one node). Else `"module:factory"`: a callable of no arguments that
+            returns one of RHAPSODY's `AgentBackend`s, or an awaitable of one, such as
             `"rhapsody.testing.echo_agent:EchoAgentBackend"`, the echo engine for tests.
-        pipelines: The inference pipelines. Under Dragon, the campaign starts each one. An engine
-            that a factory gives ignores them: the names are then labels in the rows.
+        pipelines: The inference pipelines. Under Dragon, the campaign starts each one, and needs at
+            least one. An engine that a factory gives ignores them: the names are then labels in
+            the rows.
         pipeline: The pipeline of every population's agents, or one per population, in order. Not
             used with `assign`.
         assign: `"module:function"` of an agent's id that returns the name of its pipeline, in place
@@ -121,14 +146,17 @@ class RemoteAgents:
         bridge_host: The address each population's tool bridge listens on, which the engine's
             workers must reach. The bridge serves plain HTTP with a bearer token: give an address on
             a network only the engine's workers reach, never every address.
+        batch: Under Dragon, the arguments of Dragon's Batch runtime, which runs the agents
+            (RHAPSODY's `DragonExecutionBackend(batch_kwargs=...)`), such as
+            `{"num_nodes": 1, "workers_per_node": 8}`; empty: Dragon's defaults.
 
     Raises:
         ValueError: `engine` is neither `"dragon"` nor `"module:factory"`; `assign` is not
             `"module:function"`; two pipelines share a name; `pipeline` is empty, or, without
-            `assign`, names a pipeline that `pipelines`, when given, does not define;
-            `max_history_messages` is below 1; a timeout is not a positive number; or `bridge_host`
-            is empty, has spaces around it, or names every address (`0.0.0.0` or `::`, however
-            written).
+            `assign`, names a pipeline that `pipelines`, when given, does not define; under Dragon,
+            no pipelines, one whose `model` names no `model_name`, or a `stop_timeout_s` of zero;
+            `max_history_messages` is below 1; a timeout is not a positive number; or `bridge_host` is empty, has spaces
+            around it, or names every address (`0.0.0.0` or `::`, however written).
     """
 
     engine: str = "dragon"
@@ -140,10 +168,19 @@ class RemoteAgents:
     start_timeout_s: float | None = 300.0
     stop_timeout_s: float = 30.0
     bridge_host: str = "127.0.0.1"
+    batch: dict = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         if self.engine != "dragon":
             _split_ref(self.engine, "engine")
+        elif not self.pipelines:
+            raise ValueError("Dragon's engine sends the agents' model calls to its pipelines: give pipelines")
+        else:
+            nameless = [p.name for p in self.pipelines if not p.model.get("model_name")]
+            if nameless:
+                raise ValueError(f"pipelines {nameless}: under Dragon each pipeline's model needs its model_name")
+            if not (_number(self.stop_timeout_s) and self.stop_timeout_s > 0):
+                raise ValueError(f"stop_timeout_s is {self.stop_timeout_s!r}: under Dragon give more than zero seconds")
         if self.assign is not None:
             _split_ref(self.assign, "assign")
         names = [p.name for p in self.pipelines]
@@ -193,7 +230,8 @@ def require(remote: RemoteAgents | None = None) -> None:
     Remote-side agents need RHAPSODY's agent contract (`rhapsody.backends.agents`) and Flowgentic's
     owner of remote agents (`flowgentic.remote`). Neither is in a release yet. With `remote`, also
     import what its `engine` and `assign` name, so that a name that is wrong fails here, before
-    anything starts.
+    anything starts; Dragon's engine needs RHAPSODY's Dragon backends, with their dependencies (its
+    `ai` extra), and Dragon's agent package (`dragon.ai.agent.batch`).
 
     Raises:
         ImportError: A piece is missing, or `engine` or `assign` names a module that is.
@@ -217,6 +255,19 @@ def require(remote: RemoteAgents | None = None) -> None:
     if remote is not None:
         if remote.engine != "dragon":
             _load(remote.engine, "engine")
+        else:
+            try:
+                available = _dragon().DragonAgentBackend.is_available()
+            except ImportError as exc:
+                raise ImportError(
+                    "remote-side agents on Dragon need RHAPSODY's Dragon backends and their dependencies: "
+                    "install RHAPSODY with its ai extra"
+                ) from exc
+            if not available:
+                raise ImportError(
+                    "remote-side agents on Dragon need Dragon's agent package (dragon.ai.agent.batch), which no "
+                    "Dragon release has yet"
+                )
         if remote.assign is not None:
             _load(remote.assign, "assign")
 
@@ -229,17 +280,15 @@ def check_campaign(remote: RemoteAgents, config: Any) -> None:
         config: The campaign's `CampaignConfig`.
 
     Raises:
-        NotImplementedError: Dragon's engine, or the runtime `"dragon"`, which are not wired in yet.
+        NotImplementedError: The runtime `"dragon"`, which is not wired in yet: Dragon's engine runs in a
+            campaign with the runtime `"local"`, which the Dragon launcher runs.
         ValueError: Calls between agents, `simulation_gpus`, or a pipeline per population whose
             count is not the populations'.
     """
-    if remote.engine == "dragon":
-        raise NotImplementedError(
-            "remote-side agents on Dragon are not wired in yet: give engine 'module:factory' of another agent backend"
-        )
     if config.runtime != "local":
         raise NotImplementedError(
-            f"remote-side populations run in the campaign's process; runtime {config.runtime!r} is not wired in yet"
+            f"remote-side populations run in the campaign's process; runtime {config.runtime!r} is not wired in "
+            "yet: give runtime 'local' (Dragon's engine then runs in the process the Dragon launcher starts)"
         )
     if config.calls is not None:
         # a turn runs to its end: an agent whose turn waits on a call to an agent whose turn waits on
@@ -257,12 +306,44 @@ def check_campaign(remote: RemoteAgents, config: Any) -> None:
 # --- the campaign's engine ---------------------------------------------------------------------------
 
 
+def _dragon() -> SimpleNamespace:
+    """RHAPSODY's Dragon backends and Dragon's configs, imported on use (the tests replace this).
+
+    Raises:
+        ImportError: RHAPSODY has no Dragon agent backend (`rhapsody.backends.agents.dragon`).
+    """
+    from rhapsody.backends.agents.dragon import DragonAgentBackend, DragonAgentOptions
+    from rhapsody.backends.ai.config import (  # Dragon's own, None without dragon.ai.inference
+        BatchingConfig,  # pyright: ignore[reportAttributeAccessIssue]
+        HardwareConfig,  # pyright: ignore[reportAttributeAccessIssue]
+        ModelConfig,  # pyright: ignore[reportAttributeAccessIssue]
+    )
+    from rhapsody.backends.ai.vllm import DragonVllmInferenceBackend
+    from rhapsody.backends.execution.dragon import DragonExecutionBackend
+
+    return SimpleNamespace(
+        DragonExecutionBackend=DragonExecutionBackend,
+        DragonVllmInferenceBackend=DragonVllmInferenceBackend,
+        DragonAgentBackend=DragonAgentBackend,
+        DragonAgentOptions=DragonAgentOptions,
+        ModelConfig=ModelConfig,
+        HardwareConfig=HardwareConfig,
+        BatchingConfig=BatchingConfig,
+    )
+
+
 class AgentService:
     """The campaign's agent backend, in a RHAPSODY `Session` of its own, in the campaign's process.
 
     `Campaign.start_services` starts it, and `stop_services` stops it, before the tool services.
     Every remote-side population sends its agents' turns through `session`, to the backend named
     `name`.
+
+    Under Dragon (`engine="dragon"`) the session holds, in the order they stop: RHAPSODY's
+    `DragonAgentBackend`, named `"agents"`; one `DragonVllmInferenceBackend` per pipeline, named
+    `"pipeline-<name>"`; and the `DragonExecutionBackend` whose Batch runtime runs the agents, named
+    `"batch"`. The agents send each pipeline's model calls to that pipeline's input queue, on every
+    host of the Batch runtime (`options`).
 
     Args:
         remote: The populations' `RemoteAgents`.
@@ -271,6 +352,9 @@ class AgentService:
     Attributes:
         session: The `Session`, once started.
         backend: The agent backend, once started.
+        backends: Every backend of the session, in the order `stop` stops them: the agent backend
+            first.
+        hosts: Under Dragon, the Batch runtime's hosts; else empty.
     """
 
     def __init__(self, remote: RemoteAgents, work_dir: Path) -> None:
@@ -278,56 +362,146 @@ class AgentService:
         self.work_dir = Path(work_dir)
         self.session: Any = None
         self.backend: Any = None
+        self.backends: list = []
+        self.hosts: tuple[str, ...] = ()
+        self._options: dict[str, Any] = {}  # pipeline -> its DragonAgentOptions, under Dragon
 
     @property
     def name(self) -> str:
         """The backend's name in the session, which every turn names."""
         return self.backend.name
 
+    def options(self, pipeline: str) -> Any:
+        """Return the `AgentSpec.options` of an agent of `pipeline`: Dragon's options, or None.
+
+        Under Dragon, the agents of one pipeline share one `DragonAgentOptions`, which names the
+        pipeline, maps each host to its input queue, and sets `max_history_messages`.
+        """
+        return self._options.get(pipeline)
+
     async def start(self) -> None:
-        """Make the engine with its factory, and a `Session` that holds it.
+        """Start the engine, and a `Session` that holds it.
+
+        Under Dragon, start the Batch runtime, then each pipeline, then the agent backend; when one
+        fails, shut down those that started, the latest first. Else make the engine with its
+        factory.
 
         Raises:
             TypeError: The factory gave no `AgentBackend`.
             ImportError, AttributeError, ValueError: `engine` names no callable (`require`).
+            Exception: What starting a Dragon backend raised, such as RHAPSODY's `BackendError`.
         """
         from rhapsody.api.session import Session
         from rhapsody.backends.agents import AgentBackend
 
-        made = _load(self.remote.engine, "engine")()
-        backend = await made if inspect.isawaitable(made) else made
-        if not isinstance(backend, AgentBackend):
-            raise TypeError(f"engine {self.remote.engine!r} gave a {type(backend).__name__}, not an AgentBackend")
-        self.backend = backend
+        backends: list[Any]
+        if self.remote.engine == "dragon":
+            backends = await self._start_dragon()
+        else:
+            made = _load(self.remote.engine, "engine")()
+            backend = await made if inspect.isawaitable(made) else made
+            if not isinstance(backend, AgentBackend):
+                raise TypeError(f"engine {self.remote.engine!r} gave a {type(backend).__name__}, not an AgentBackend")
+            backends = [backend]
+        self.backend, self.backends = backends[0], backends
         self.work_dir.mkdir(parents=True, exist_ok=True)
-        # retained_tasks: only RHAPSODY's agent contract has it (requirements-remote.txt), not 0.8.0
+        # retained_tasks: only RHAPSODY's agent contract has it (requirements-remote.txt), not 0.8.0.
+        # The session closes its backends in this order: the agent backend first.
         self.session = Session(
-            [backend],
+            backends,
             work_dir=str(self.work_dir),
             retained_tasks=RETAINED_TURNS,  # pyright: ignore[reportCallIssue]
         )
 
+    async def _start_dragon(self) -> list:
+        """Start the Batch runtime, the pipelines and the agent backend; return them in stop order."""
+        d = _dragon()
+        remote = self.remote
+        started: list = []
+        try:
+            batch = await d.DragonExecutionBackend(batch_kwargs=dict(remote.batch), name="batch")
+            started.append(batch)
+            pipelines: dict[str, Any] = {}
+            for p in remote.pipelines:
+                model = {"use_async_streaming": True, "tp_size": 1, **p.model}
+                model["hf_token"] = os.environ.get("HF_TOKEN", "")
+                if model["use_async_streaming"]:  # Dragon's async streaming runs without its batching
+                    batching = d.BatchingConfig(enabled=False)
+                else:  # one request per call, as the agents send them
+                    batching = d.BatchingConfig(enabled=True, batch_type="dynamic")
+                llm = await d.DragonVllmInferenceBackend(
+                    model=d.ModelConfig(**model),
+                    hardware=d.HardwareConfig(**p.hardware) if p.hardware else None,
+                    batching=batching,
+                    use_service=False,
+                    name=f"pipeline-{p.name}",
+                )
+                started.append(llm)
+                pipelines[p.name] = llm
+            agents = await d.DragonAgentBackend(
+                "agents",
+                execution_backend=batch,
+                inference_backend=next(iter(pipelines.values())),  # each spec names its own pipeline's queues
+                io_bound=True,  # a running turn holds an I/O slot of the Batch runtime, not a core
+                start_timeout=remote.start_timeout_s,
+                stop_timeout=remote.stop_timeout_s,
+            )
+            started.append(agents)
+        except BaseException:
+            for backend in reversed(started):
+                try:
+                    await backend.shutdown()
+                except Exception:
+                    log.exception("remote-side agents: %s did not shut down after a failed start", backend.name)
+            raise
+        self.hosts = tuple(agents.hosts)
+        for name, llm in pipelines.items():  # one map per pipeline, shared by its agents
+            queue = llm.input_queue()
+            self._options[name] = d.DragonAgentOptions(
+                inference_queues=dict.fromkeys(self.hosts, queue),
+                pipeline=name,
+                max_history_messages=remote.max_history_messages,
+            )
+        return [agents, *pipelines.values(), batch]
+
     async def stop(self) -> None:
-        """Close the session, which shuts the backend down and stops every agent still live.
+        """Stop every backend, the agent backend first, each one even when one before it failed.
 
         Write the agents' states as the backend reported them, and what the stop raised, into
         `work_dir/service.json`. A second call does nothing.
+
+        Raises:
+            Exception: The first error a backend's shutdown, or the session's close, raised.
         """
         session, self.session = self.session, None
         if session is None:
             return
         record: dict = {"engine": self.remote.engine, "backend": self.backend.name}
+        if self.remote.engine == "dragon":
+            record["hosts"] = list(self.hosts)
+            record["pipelines"] = [p.name for p in self.remote.pipelines]
         try:
             record["agents"] = dict(Counter(s.value for s in self.backend.agents.values()))
         except Exception as exc:  # noqa: BLE001 - only the record misses them
             record["agents"] = f"{type(exc).__name__}: {exc}"
+        errors: list[BaseException] = []
         try:
-            await session.close()
-        except BaseException as exc:
-            record["stop_error"] = f"{type(exc).__name__}: {exc}"
-            raise
+            if self.remote.engine == "dragon":  # the session's close would stop at the first that fails
+                for backend in self.backends:
+                    try:
+                        await backend.shutdown()
+                    except Exception as exc:  # the next ones still stop; raised below
+                        log.exception("remote-side agents: %s did not shut down", backend.name)
+                        errors.append(exc)
+            await session.close()  # what is left; a backend's second shutdown does nothing
+        except BaseException as exc:  # noqa: BLE001 - raised below, a cancellation first
+            errors.append(exc)
         finally:
+            if errors:
+                record["stop_error"] = "; ".join(f"{type(e).__name__}: {e}" for e in errors)
             (self.work_dir / "service.json").write_text(json.dumps(record, indent=1) + "\n")
+        if errors:  # a cancellation first, else the first error
+            raise next((e for e in errors if not isinstance(e, Exception)), errors[0])
 
 
 # --- one population's agents -------------------------------------------------------------------------
@@ -342,9 +516,11 @@ class RemoteSide:
 
     An agent with tools reaches them through `bridge`, Flowgentic's `ToolBridge` over the
     population's tool runtime: its spec names the bridge's URL for it, with the bridge's token, as
-    its MCP server, alias `"app"`. A task tool's call holds until its task ends, inside the turn, so
-    `turn_timeout_s` must cover the longest task; a task tool's `suspend` does not apply, since a
-    turn in an engine cannot suspend. The engine bounds an agent's model calls per turn
+    its MCP server, alias `"app"`, with `turn_timeout_s` as the server's `timeout` (none without
+    one): Dragon's MCP client waits that long for each request, a tool call included, and RHAPSODY's
+    default, 5 s, would end a longer call. A task tool's call holds until its task ends, inside the
+    turn, so `turn_timeout_s` must cover the longest task; a task tool's `suspend` does not apply,
+    since a turn in an engine cannot suspend. The engine bounds an agent's model calls per turn
     (`max_tool_call_iterations`, the agent's `max_model_calls`): a nudged agent, with two turns, may
     make up to twice as many as its `max_model_calls`, where a local-side one makes at most that many
     over its whole run.
@@ -364,9 +540,10 @@ class RemoteSide:
     Raises:
         TypeError: `agent` is not a `ToolAgent`.
         ImportError: The agent has tools, and Flowgentic has no tool bridge.
-        ValueError: The agent has tools, and no runtime was given; or the tool bridge refuses one of
-            them: an agent tool, an MCP tool without the campaign's tool services, or a task tool the
-            runtime cannot run.
+        ValueError: The agent has tools, and no runtime was given; or the agents run on more than
+            one host and `bridge_host` is a loopback address, which the other hosts cannot reach; or
+            the tool bridge refuses one of them: an agent tool, an MCP tool without the campaign's
+            tool services, or a task tool the runtime cannot run.
     """
 
     def __init__(
@@ -379,6 +556,11 @@ class RemoteSide:
             )
         if agent.tools and runtime is None:
             raise ValueError("a remote-side agent with tools needs the population's tool runtime")
+        if agent.tools and len(service.hosts) > 1 and _loopback(remote.bridge_host):
+            raise ValueError(
+                f"the agents run on {len(service.hosts)} hosts, which cannot reach bridge_host "
+                f"{remote.bridge_host!r}: give this node's address on a network only they reach"
+            )
         unused = [n for n, v in (("model_kwargs", agent.model_kwargs), ("on_call", agent.on_call)) if v]
         if unused:  # the engine makes the model calls: neither reaches them
             log.warning(
@@ -388,6 +570,7 @@ class RemoteSide:
             )
         from flowgentic.remote import RemoteRunner
 
+        self.service = service
         self.remote = remote
         self.agent = agent
         self.index = index
@@ -440,13 +623,16 @@ class RemoteSide:
         if self._defined and name not in self._defined:
             raise ValueError(f"agent {agent.id}: pipeline {name!r} is not one of {sorted(self._defined)}")
         self._picked[agent.id] = name
-        servers = [] if self.bridge is None else [self.bridge.server(agent.id, alias="app")]
+        servers = []
+        if self.bridge is not None:  # 0: no timeout, to Dragon's MCP client (fastmcp's)
+            servers = [self.bridge.server(agent.id, alias="app", timeout=self.remote.turn_timeout_s or 0.0)]
         return AgentSpec(
             agent_id=agent.id,
             role=self.agent.system_prompt,
             mcp_servers=servers,
             max_tool_call_iterations=self.agent.max_model_calls,
             turn_timeout=self.remote.turn_timeout_s,
+            options=self.service.options(name),
         )
 
     def then(self, agent_id: str, record: Any) -> str | None:
@@ -593,6 +779,16 @@ def checks(results: list[PopulationResult]) -> list[Check]:
 
 
 # --- helpers -----------------------------------------------------------------------------------------
+
+
+def _loopback(host: str) -> bool:
+    """Whether `host` names this machine only: a loopback address, or `localhost`."""
+    if host.lower() in ("localhost", "localhost.localdomain"):
+        return True
+    try:
+        return ipaddress.ip_address(host.strip("[]")).is_loopback
+    except ValueError:
+        return False
 
 
 def _number(value: Any) -> bool:
