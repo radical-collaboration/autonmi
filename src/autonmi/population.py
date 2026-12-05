@@ -251,12 +251,15 @@ async def run_population(
             without `rhapsody_telemetry`; for scripted agents, a negative `retries` or
             `max_retries`, or an unknown `task_errors`; under Dragon, a GPU that is not on the
             population's node, or several GPUs for tool-calling agents; with `cfg.remote`, no
-            `agents`, a `backend` other than `"concurrent"`, or `calls`. Flowgentic's fleet and host
+            `agents`, a `backend` other than `"concurrent"`, `calls`, or tools Flowgentic's tool bridge
+            refuses (an agent tool, an MCP tool without tool services). Flowgentic's fleet and host
             check `share`, the caps, `stub_replicas`, `reply_reserve`, `stagger_batch` and
             `gc_threshold` too.
         TypeError: `reuse_event_loop` on a RHAPSODY whose Concurrent backend does not take it; with
             `cfg.remote`, scripted agents.
         ImportError: With `cfg.remote`, agents with tools, and a Flowgentic without its tool bridge.
+        OSError: With `cfg.remote` and agents with tools, the tool bridge cannot listen on
+            `bridge_host`.
         RuntimeError: Under Dragon, the population runs on another node than its `host`, or with
             CPU workers on a RHAPSODY whose native backend cannot keep them to one node.
     """

@@ -8,8 +8,10 @@ its tool bridge (`flowgentic.remote`), which no release of either has yet: witho
 import asyncio
 import json
 import logging
+import socket
 import subprocess
 import sys
+import threading
 import uuid
 from pathlib import Path
 
@@ -69,6 +71,7 @@ def test_a_remote_side_campaign_runs_every_agent_on_the_engine(local_campaign, t
         assert stats["runner"]["agents_started"] == stats["runner"]["agents_stopped"] == 3
         assert stats["remote"]["turns"] == {"done": 3, "failed": 0} and stats["remote"]["sends"] == 3
         assert stats["remote"]["pipelines"] == {"default": 3} and stats["remote"]["usage"]["model_calls"] == 3
+        assert stats["remote"]["bridge"] is None  # no tools, no tool bridge
     service = json.loads((run / "remote" / "service.json").read_text())
     assert service == {"engine": ECHO, "backend": "agents", "agents": {"STOPPED": 6}}
     config = json.loads((run / "campaign.json").read_text())["config"]["population"]["remote"]
@@ -240,7 +243,49 @@ def test_the_tool_calling_toy_runs_remote_side(local_campaign, tmp_path, lookups
     assert bridge["service_calls"] == (2 if lookups else 0) and bridge["errors"] == bridge["refused"] == 0
     (engine,) = remote_toys.ENGINES
     server = engine.servers["a0"][0]
-    assert server.alias == "app" and server.url.endswith("/agents/a0/mcp") and server.token
+    assert server.alias == "app" and server.token
+    assert server.url.startswith("http://127.0.0.1:") and server.url.endswith("/agents/a0/mcp")  # on bridge_host
+
+
+def test_a_cancelled_population_stops_its_agents_before_its_bridge_closes(local_campaign, tmp_path, monkeypatch):
+    """Cancelled while task calls hold, a population stops its agents, then closes its bridge: no call is
+    left in flight, and the bridge listens no more."""
+    import autonmi.conformance.toy as toy_module
+
+    events, ports, stats, gate = [], [], {}, threading.Event()
+    double, aclose, stop = toy_module.double, RemoteSide.aclose, _owner.ToolBridge.stop
+
+    def held(x: float) -> dict:
+        gate.wait(10)  # held until the bridge has closed
+        return double(x)
+
+    async def closing(self):
+        events.append("agents stopped")
+        await aclose(self)
+
+    async def stopping(self):
+        events.append("bridge closed")
+        ports.append(self.port)
+        try:
+            await stop(self)
+        finally:
+            gate.set()
+            stats.update(self.stats())
+
+    monkeypatch.setattr(toy_module, "double", held)
+    monkeypatch.setattr(RemoteSide, "aclose", closing)
+    monkeypatch.setattr(_owner.ToolBridge, "stop", stopping)
+    population = _remote(engine="remote_toys:stub_engine", stop_timeout_s=5.0)
+    try:
+        with pytest.raises(TimeoutError):
+            local_campaign(ToolToy(2), tmp_path, populations=1, population=population, timeout_s=2.0)
+    finally:
+        gate.set()
+    assert events[:2] == ["agents stopped", "bridge closed"], events
+    assert stats["active"] == 0 and stats["task_calls"] >= 1  # a task call held when the run was cancelled
+    with socket.socket() as s, pytest.raises(OSError):
+        s.settimeout(1.0)
+        s.connect(("127.0.0.1", ports[0]))
 
 
 def test_an_agent_with_tools_needs_the_tool_runtime_and_the_bridge(tmp_path, monkeypatch):
@@ -254,6 +299,13 @@ def test_an_agent_with_tools_needs_the_tool_runtime_and_the_bridge(tmp_path, mon
             agent = ToolAgent(system_prompt="Echo.", tools=[lambda: None])
             with pytest.raises(ValueError, match="tool runtime"):
                 RemoteSide(service, RemoteAgents(engine=ECHO), agent, 0, None)
+            from flowgentic.tools import ToolRuntime
+
+            from autonmi.conformance.toy import LOOKUP
+
+            looks_up = ToolAgent(system_prompt="Echo.", tools=[LOOKUP])
+            with pytest.raises(ValueError, match="tool service"):  # the bridge's own refusal
+                RemoteSide(service, RemoteAgents(engine=ECHO), looks_up, 0, None, ToolRuntime())
             monkeypatch.delattr(_owner, "ToolBridge")
             with pytest.raises(ImportError, match="tool bridge"):
                 RemoteSide(service, RemoteAgents(engine=ECHO), agent, 0, None, runtime=object())
@@ -321,13 +373,23 @@ def test_without_flowgentic_s_owner_a_campaign_says_what_is_missing(tmp_path, mo
         ({"stop_timeout_s": -1}, "zero or more"),
         ({"stop_timeout_s": "5"}, "zero or more"),
         ({"max_history_messages": 0}, "at least 1"),
-        ({"bridge_host": "0.0.0.0"}, "bridge_host"),
-        ({"bridge_host": ""}, "bridge_host"),
+        *(
+            ({"bridge_host": host}, "bridge_host")
+            for host in ("", "0.0.0.0", "0", "0.0", "000.000.000.000", "::", "[::]", "::0", "0:0:0:0:0:0:0:0")
+        ),
+        ({"bridge_host": " 127.0.0.1"}, "bridge_host"),
+        ({"bridge_host": "127.0.0.1\n"}, "bridge_host"),
+        ({"bridge_host": None}, "bridge_host"),
     ],
 )
 def test_remote_agents_refuse_settings_that_cannot_hold(settings, match):
     with pytest.raises(ValueError, match=match):
         RemoteAgents(**{"engine": ECHO, **settings})
+
+
+@pytest.mark.parametrize("host", ["127.0.0.1", "::1", "10.1.2.3", "localhost", "node-0.cluster"])
+def test_bridge_host_takes_one_address_or_name(host):
+    assert RemoteAgents(engine=ECHO, bridge_host=host).bridge_host == host
 
 
 def test_with_assign_pipeline_may_name_what_pipelines_do_not_define():
@@ -367,7 +429,7 @@ def test_a_remote_side_population_refuses_scripted_agents(tmp_path):
     from autonmi.population import run_population
     from autonmi.store import forget_store, open_store
 
-    definition, refused = Toy(2), TypeError
+    definition = Toy(2)
     spec = f"memory:test-{uuid.uuid4().hex}"
 
     async def main():
@@ -381,7 +443,7 @@ def test_a_remote_side_population_refuses_scripted_agents(tmp_path):
             await service.stop()
 
     try:
-        with pytest.raises(refused):
+        with pytest.raises(TypeError):
             asyncio.run(main())
     finally:
         forget_store(spec)

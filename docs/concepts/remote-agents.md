@@ -102,11 +102,12 @@ A campaign refuses, before it writes anything, remote-side populations with:
 - `simulation_gpus`, or a pipeline per population whose count is not the populations'.
 
 `PopulationConfig` refuses `remote` with `model` (the model calls are the engine's) and with `gpus`. A
-remote-side population refuses scripted agents (`TypeError`).
+remote-side population refuses scripted agents (`TypeError`), and its tool bridge refuses agent tools
+and, without the campaign's tool services, MCP tools (`ValueError`).
 
 The tool bridge serves plain HTTP: the bearer token crosses the network in the clear. `bridge_host` must
-be an address on a network only the engine's workers reach; `RemoteAgents` refuses every address
-(`0.0.0.0`, `::`).
+be an address on a network only the engine's workers reach. `RemoteAgents` refuses an address for
+every interface (`0.0.0.0` or `::`, however written), and one with spaces around it.
 
 ## Rows, stats and checks
 

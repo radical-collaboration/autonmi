@@ -5,7 +5,7 @@ through the population's fleet. A remote-side agent runs in an agent backend of 
 engine: the engine makes the agent's model calls, and AUTONMI sends it turns. `PopulationConfig.remote`
 (a `RemoteAgents`) makes a campaign's populations remote-side.
 
-Three pieces share the work:
+Four pieces share the work:
 
 - **The campaign** holds one engine for all its populations, in a RHAPSODY `Session` of its own, in
   the campaign's process (`AgentService`), from `Campaign.start_services` until `stop_services`.
@@ -31,8 +31,10 @@ from __future__ import annotations
 
 import importlib
 import inspect
+import ipaddress
 import json
 import logging
+import socket
 from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -77,6 +79,21 @@ class Pipeline:
     hardware: dict = field(default_factory=dict)
 
 
+def _every_address(host: str) -> bool:
+    """Whether `host` names every address of its machine.
+
+    That is an IPv4 or IPv6 unspecified address, however written: `0.0.0.0`, `0`, `[::]`, `0:0:0:0:0:0:0:0`.
+    """
+    try:
+        return ipaddress.ip_address(host.strip("[]")).is_unspecified
+    except ValueError:
+        pass
+    try:
+        return socket.inet_aton(host) == bytes(4)  # the short IPv4 forms, as "0" and "0.0"
+    except (OSError, ValueError):
+        return False  # a name
+
+
 @dataclass(frozen=True)
 class RemoteAgents:
     """How a campaign's populations run their agents on the remote side (`PopulationConfig.remote`).
@@ -110,7 +127,8 @@ class RemoteAgents:
             `"module:function"`; two pipelines share a name; `pipeline` is empty, or, without
             `assign`, names a pipeline that `pipelines`, when given, does not define;
             `max_history_messages` is below 1; a timeout is not a positive number; or `bridge_host`
-            is empty, or every address (`0.0.0.0`, `::`).
+            is empty, has spaces around it, or names every address (`0.0.0.0` or `::`, however
+            written).
     """
 
     engine: str = "dragon"
@@ -148,10 +166,11 @@ class RemoteAgents:
             isinstance(self.max_history_messages, int) and self.max_history_messages >= 1
         ):
             raise ValueError(f"max_history_messages is {self.max_history_messages!r}: give at least 1, or None")
-        if not isinstance(self.bridge_host, str) or self.bridge_host.strip() in ("", "0.0.0.0", "::"):
+        host = self.bridge_host
+        if not isinstance(host, str) or not host or host != host.strip() or _every_address(host):
             raise ValueError(
-                f"bridge_host is {self.bridge_host!r}: give the address of a network only the engine's workers "
-                "reach (the bridge serves plain HTTP)"
+                f"bridge_host is {host!r}: give one address, without spaces, on a network only the engine's "
+                "workers reach, not every address (the bridge serves plain HTTP)"
             )
 
     def pipelines_named(self) -> tuple[str, ...]:
@@ -345,7 +364,9 @@ class RemoteSide:
     Raises:
         TypeError: `agent` is not a `ToolAgent`.
         ImportError: The agent has tools, and Flowgentic has no tool bridge.
-        ValueError: The agent has tools, and no runtime was given.
+        ValueError: The agent has tools, and no runtime was given; or the tool bridge refuses one of
+            them: an agent tool, an MCP tool without the campaign's tool services, or a task tool the
+            runtime cannot run.
     """
 
     def __init__(
@@ -521,7 +542,8 @@ def checks(results: list[PopulationResult]) -> list[Check]:
     - `remote_usage_complete`: every turn the engine ran reported its usage, none of it partial.
     - `remote_tools_served`: each population's tool bridge, where it had one, had no set-up errors,
       refused no request for want of its token, and had no call still in flight once its agents
-      had ended. A tool's own error is the model's to read, not a failure.
+      had stopped. A tool's own error is the model's to read, not a failure; nor are the calls the
+      bridge refused or dropped because their turn or agent had ended, which a turn timeout makes.
 
     A count the runner does not report fails its check.
     """
