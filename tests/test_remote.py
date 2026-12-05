@@ -325,8 +325,26 @@ def test_an_agent_with_tools_needs_the_tool_runtime_and_the_bridge(tmp_path, mon
         ({"population": _remote(), "runtime": "dragon"}, NotImplementedError),
         ({"population": _remote(), "simulation_gpus": [0]}, ValueError),
         ({"population": _remote(pipeline=("a", "b")), "populations": 3}, ValueError),
+        ({"population": _remote(max_history_messages=3)}, NotImplementedError),
+        ({"population": _remote(start_timeout_s=10.0)}, NotImplementedError),
+        ({"population": _remote(pipelines=(Pipeline("default", model={"model_name": "m"}),))}, NotImplementedError),
+        ({"population": _remote(pipelines=(Pipeline("default", hardware={"num_gpus": 1}),))}, NotImplementedError),
+        (
+            {"population": PopulationConfig(backend="dragon", remote=RemoteAgents(engine=ECHO))},
+            ValueError,
+        ),
     ],
-    ids=["dragon-engine", "dragon-runtime", "simulation-gpus", "pipelines-per-population"],
+    ids=[
+        "dragon-engine",
+        "dragon-runtime",
+        "simulation-gpus",
+        "pipelines-per-population",
+        "max-history",
+        "start-timeout",
+        "pipeline-model",
+        "pipeline-hardware",
+        "dragon-backend",
+    ],
 )
 def test_a_campaign_refuses_what_remote_side_populations_cannot_run(tmp_path, settings, refused):
     from autonmi import Campaign, CampaignConfig
@@ -334,6 +352,39 @@ def test_a_campaign_refuses_what_remote_side_populations_cannot_run(tmp_path, se
     with pytest.raises(refused):
         Campaign(object(), Echoes(2), CampaignConfig(run_dir=str(tmp_path / "run"), telemetry=None, **settings))
     assert not (tmp_path / "run").exists()
+
+
+def test_the_fleet_s_settings_are_warned_about(tmp_path, caplog):
+    from autonmi import CampaignConfig
+    from autonmi.remote import FLEET_SETTINGS, check_campaign
+
+    remote = RemoteAgents(engine=ECHO)
+    population = PopulationConfig(remote=remote, cap_tokens=1000, stub_replicas=2)
+    with caplog.at_level(logging.WARNING, logger="autonmi.remote"):
+        check_campaign(remote, CampaignConfig(run_dir=str(tmp_path), telemetry=None, population=population))
+    assert "cap_tokens is the fleet's" in caplog.text and "stub_replicas is the fleet's" in caplog.text
+    assert "cap_requests" not in caplog.text and set(FLEET_SETTINGS) >= {"cap_tokens", "stub_replicas"}
+
+
+def test_dragon_s_settings_at_their_defaults_pass(tmp_path):
+    from autonmi import CampaignConfig
+    from autonmi.remote import check_campaign
+
+    remote = RemoteAgents(engine=ECHO, pipelines=(Pipeline("default"),), start_timeout_s=300, max_history_messages=None)
+    check_campaign(
+        remote, CampaignConfig(run_dir=str(tmp_path), telemetry=None, population=PopulationConfig(remote=remote))
+    )
+
+
+def test_the_engine_is_required():
+    with pytest.raises(TypeError):
+        RemoteAgents()  # pyright: ignore[reportCallIssue]
+
+
+def test_remote_row_fields_are_not_reserved_on_the_local_side():
+    from autonmi.agent import ROW_FIELDS
+
+    assert not set(REMOTE_ROW_FIELDS) & set(ROW_FIELDS)
 
 
 def test_remote_side_agents_make_no_calls(tmp_path):
@@ -553,6 +604,26 @@ def test_a_turn_reported_twice_is_found(tmp_path):
     }
 
 
+def test_the_engine_shuts_down_when_its_session_cannot_be_made(tmp_path, monkeypatch):
+    import rhapsody.api.session
+    from rhapsody.testing.echo_agent import EchoAgentBackend
+
+    shut = []
+
+    async def shutdown(self):
+        shut.append(self.name)
+
+    def no_session(*args, **kwargs):
+        raise RuntimeError("no session")
+
+    monkeypatch.setattr(EchoAgentBackend, "shutdown", shutdown)
+    monkeypatch.setattr(rhapsody.api.session, "Session", no_session)
+    service = AgentService(RemoteAgents(engine=ECHO), tmp_path)
+    with pytest.raises(RuntimeError, match="no session"):
+        asyncio.run(service.start())
+    assert len(shut) == 1 and service.session is None
+
+
 def test_the_service_stops_once(tmp_path):
     async def main():
         service = AgentService(RemoteAgents(engine=ECHO), tmp_path)
@@ -608,6 +679,7 @@ def _result(index: int, runner: dict | None = None, remote: dict | None = None) 
         ({}, {"bridge": {"setup_errors": 1, "unauthorized": 0, "active": 0}}, {"remote_tools_served"}),
         ({}, {"bridge": {"setup_errors": 0, "unauthorized": 2, "active": 0}}, {"remote_tools_served"}),
         ({}, {"bridge": {"setup_errors": 0, "unauthorized": 0, "active": 1}}, {"remote_tools_served"}),
+        ({"unstopped": None}, {}, {"remote_agents_stopped"}),
     ],
     ids=[
         "clean",
@@ -625,6 +697,7 @@ def _result(index: int, runner: dict | None = None, remote: dict | None = None) 
         "bridge-set-up-wrong",
         "bridge-refused-a-request",
         "a-call-left-in-flight",
+        "unstopped-not-reported",
     ],
 )
 def test_the_remote_checks(runner, remote, failed):

@@ -105,7 +105,8 @@ REMOTE_ROW_FIELDS: tuple[str, ...] = (
 )
 """The fields AUTONMI adds to every row of a remote-side agent (`autonmi.remote`): its turns that ended
 and that failed, the engine's token counts summed over its turns, its turns whose usage was missing or
-partial, whether its session ended, and its inference pipeline."""
+partial, whether its session ended, and its inference pipeline. Not in `ROW_FIELDS`: a local-side
+application may name a field of its own `turns` or `pipeline`."""
 
 ROW_FIELDS: tuple[str, ...] = (
     "status",
@@ -118,10 +119,9 @@ ROW_FIELDS: tuple[str, ...] = (
     "model_service_s",
     *TASK_COUNTS,
     *CALL_COUNTS,
-    *REMOTE_ROW_FIELDS,
 )
-"""The fields AUTONMI adds to every row, `CALL_COUNTS` when the agents call each other and
-`REMOTE_ROW_FIELDS` when they run on the remote side; an application's rows set none of them."""
+"""The fields AUTONMI adds to every row, `CALL_COUNTS` when the agents call each other; an application's
+rows set none of them. Remote-side agents' rows also get `REMOTE_ROW_FIELDS`."""
 
 
 @dataclass(frozen=True)

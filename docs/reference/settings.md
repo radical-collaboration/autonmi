@@ -73,13 +73,13 @@ release has yet ([Remote-side agents](../concepts/remote-agents.md)).
 
 | Field | Default | What it sets |
 |---|---|---|
-| `engine` | `"dragon"` | the agent backend: `"module:factory"` of one of RHAPSODY's `AgentBackend`s, such as `"rhapsody.testing.echo_agent:EchoAgentBackend"`; `"dragon"`, Dragon's agents, is not wired in yet |
-| `pipelines` | `()` | the inference pipelines, each an `autonmi.remote.Pipeline`: `name`, and under Dragon the `model` and `hardware` fields of RHAPSODY's `ModelConfig` and `HardwareConfig` |
+| `engine` | required | the agent backend: `"module:factory"` of one of RHAPSODY's `AgentBackend`s, such as `"rhapsody.testing.echo_agent:EchoAgentBackend"`; `"dragon"`, Dragon's agents, is not wired in yet |
+| `pipelines` | `()` | the inference pipelines, each an `autonmi.remote.Pipeline`: `name`, and under Dragon the `model` and `hardware` fields of RHAPSODY's `ModelConfig` and `HardwareConfig`; with another engine, leave `model` and `hardware` empty |
 | `pipeline` | `"default"` | the pipeline of every population's agents, or a tuple of one per population; not used with `assign` |
 | `assign` | None | `"module:function"` of an agent's id that returns its pipeline's name, in place of `pipeline` |
 | `turn_timeout_s` | 600.0 | how long one turn may take in the engine; None: no limit |
-| `max_history_messages` | None | under Dragon, the messages an agent keeps in its context, at least 1; None: all |
-| `start_timeout_s` | 300.0 | under Dragon, how long an agent's start may take |
+| `max_history_messages` | None | under Dragon, the messages an agent keeps in its context, at least 1; None: all. Another engine refuses any other value |
+| `start_timeout_s` | 300.0 | under Dragon, how long an agent's start may take. Another engine refuses any other value |
 | `stop_timeout_s` | 30.0 | how long each agent's stop may take, and how long a population waits, once its agents have ended, for the stops of those that were cancelled |
 | `bridge_host` | `"127.0.0.1"` | the address each population's tool bridge listens on, which the engine's workers must reach; the bridge serves plain HTTP with a bearer token, so an address on a network only they reach, never one for every interface (`0.0.0.0`, `::`) |
 
