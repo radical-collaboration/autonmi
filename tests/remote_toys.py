@@ -373,12 +373,18 @@ class FakeDragon:
 
     It records what the campaign starts and with what (`made`, in order), the agents' specs as they
     start (`specs`), and each backend's shutdown, in order (`shutdowns`). The agents are echo agents
-    on `hosts`; each pipeline's input queue is the string `"queue of <its name>"`; Dragon's configs
-    are namespaces of their fields; `DragonAgentOptions` is RHAPSODY's own. A pipeline named in
-    `fail_pipeline` fails as it starts; a backend named in `fail_shutdown` raises at each shutdown.
+    on `hosts`; each pipeline's input queue is the string `"queue of <its name>"`; Dragon's model and
+    hardware configs are dataclasses of the fields the tests give, which refuse others, as Dragon's
+    do, and its batching config a namespace; `DragonAgentOptions` is RHAPSODY's own. A pipeline
+    named in `fail_pipeline` fails as it starts; a backend named in `fail_shutdown` raises at each
+    shutdown, and one named in `cancel_shutdown` is cancelled at its first.
     """
 
-    def __init__(self, hosts=("node-0",), fail_pipeline: str | None = None, fail_shutdown=()) -> None:
+    def __init__(
+        self, hosts=("node-0",), fail_pipeline: str | None = None, fail_shutdown=(), cancel_shutdown=()
+    ) -> None:
+        import asyncio
+        import dataclasses
         from types import SimpleNamespace
 
         from rhapsody.backends.agents.dragon import DragonAgentOptions
@@ -402,8 +408,7 @@ class FakeDragon:
 
             async def shutdown(self) -> None:
                 fake.shutdowns.append(self.name)
-                if self.name in fail_shutdown:
-                    raise RuntimeError(f"{self.name} did not shut down")
+                fake.fail(self.name)
 
         class Batch(Backend):
             def __init__(self, batch_kwargs=None, name="dragon") -> None:
@@ -451,15 +456,32 @@ class FakeDragon:
             async def shutdown(self) -> None:
                 fake.shutdowns.append(self.name)
                 await super().shutdown()
-                if self.name in fail_shutdown:
-                    raise RuntimeError(f"{self.name} did not shut down")
+                fake.fail(self.name)
 
+        @dataclasses.dataclass
+        class ModelConfig:
+            model_name: str
+            hf_token: str
+            tp_size: int
+            use_async_streaming: bool
+
+        @dataclasses.dataclass
+        class HardwareConfig:
+            num_gpus: int = -1
+
+        def fail(name: str) -> None:
+            if name in cancel_shutdown and fake.shutdowns.count(name) == 1:
+                raise asyncio.CancelledError
+            if name in fail_shutdown:
+                raise RuntimeError(f"{name} did not shut down")
+
+        self.fail = fail
         self.ns = SimpleNamespace(
             DragonExecutionBackend=Batch,
             DragonVllmInferenceBackend=Pipeline,
             DragonAgentBackend=Agents,
             DragonAgentOptions=DragonAgentOptions,
-            ModelConfig=SimpleNamespace,
-            HardwareConfig=SimpleNamespace,
+            ModelConfig=ModelConfig,
+            HardwareConfig=HardwareConfig,
             BatchingConfig=SimpleNamespace,
         )

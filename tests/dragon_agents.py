@@ -3,17 +3,19 @@
     python -m dragon -s dragon_agents.py echoes REPORT
 
 A campaign of eight echo agents (`remote_toys.Echoes`, two of them nudged) in two remote-side
-populations, on Dragon's engine: a Batch runtime on this node, one inference pipeline, and Dragon's
-agents. RHAPSODY's fake inference pipeline (`fake_agent_pipeline`, from RHAPSODY's
-`tests/integration`, which must be on `PYTHONPATH`, as Dragon's processes import it by name)
-stands in for vLLM: `FakeInference` replaces Dragon's `Inference` in RHAPSODY's
-`DragonVllmInferenceBackend`, in async streaming, so the agents' model calls go through RHAPSODY's
-and Dragon's real code to a pipeline that answers `answer:<last user message>|users=<user
-messages>` and counts what it answered. No GPU and no model are needed.
+populations, on Dragon's engine: a Batch runtime on this node, two inference pipelines, `a` for
+the first population and `b` for the second, and Dragon's agents. RHAPSODY's fake inference
+pipeline (`fake_agent_pipeline`, from RHAPSODY's `tests/integration`, which must be on
+`PYTHONPATH`, as Dragon's processes import it by name) stands in for vLLM: `FakeInference`
+replaces Dragon's `Inference` in RHAPSODY's `DragonVllmInferenceBackend`, in async streaming, so
+the agents' model calls go through RHAPSODY's and Dragon's real code to pipelines that answer
+`answer:<last user message>|users=<user messages>` and count what they answered. With two
+pipelines, an agent whose calls went to the other population's pipeline shows in the counts. No
+GPU and no model are needed.
 
 The report holds the rows, the run's checks, each population's stats, the engine's
-`service.json`, the pipeline's own report, the token counts of one model call, and what the run
-left on this node: Dragon processes and `/dev/shm` entries made since it started.
+`service.json`, each pipeline's own report, by name, the token counts of one model call, and what
+the run left on this node: Dragon processes and `/dev/shm` entries made since it started.
 
 The process ends with `os._exit` once the report is written, as `dragon_recovery.py` does.
 """
@@ -31,6 +33,7 @@ from pathlib import Path
 from typing import ClassVar
 
 NUDGED = ("a1", "a5")
+PIPELINES = ("a", "b")  # one per population, started in this order
 LEFTOVER_TIMEOUT_S = 30.0  # how long the processes and /dev/shm entries of a closed run may take to go
 PIPELINE_STOP_TIMEOUT_S = 30.0
 
@@ -109,7 +112,8 @@ async def main(mode: str, report: Path) -> dict:
     procs_before, shm_before = fake.our_processes(), fake.our_shm()
     remote = RemoteAgents(
         engine="dragon",
-        pipelines=(Pipeline("default", {"model_name": "fake-model"}),),
+        pipelines=tuple(Pipeline(name, {"model_name": f"fake-model-{name}"}) for name in PIPELINES),
+        pipeline=PIPELINES,
         batch={"num_nodes": 1, "workers_per_node": 4},
         turn_timeout_s=60.0,
         start_timeout_s=120.0,
@@ -145,7 +149,7 @@ async def main(mode: str, report: Path) -> dict:
         "nudged": list(NUDGED),
         "populations": [json.loads(p.read_text()) for p in populations],
         "service": json.loads((run_dir / "remote" / "service.json").read_text()),
-        "pipelines": [f.report for f in FakeInference.made],
+        "pipelines": dict(zip(PIPELINES, [f.report for f in FakeInference.made], strict=True)),
         "per_call": {"output": fake.OUTPUT_TOKENS, "cached": fake.CACHED_PROMPT_TOKENS},
         "left": left,
     }

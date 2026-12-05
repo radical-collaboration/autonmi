@@ -80,9 +80,10 @@ The campaign keeps the runtime `"local"`, and its script runs under the Dragon l
   Dragon's engine it starts a Batch runtime (RHAPSODY's `DragonExecutionBackend`, with `batch`), then
   each pipeline (a `DragonVllmInferenceBackend`, in async streaming unless the pipeline's `model` turns
   it off), then the agents (`DragonAgentBackend`), each agent a session of the Batch runtime; if one
-  fails to start, it shuts down those that started. On another engine it calls the factory.
-  `stop_services` stops the agent backend first, which stops every agent still live, then each
-  pipeline, then the Batch runtime, each one even when one before it failed.
+  fails to start, or the session cannot be made, it shuts down those that started. On another engine
+  it calls the factory. `stop_services` stops the agent backend first, which stops every agent still
+  live, then each pipeline, then the Batch runtime, each one even when one before it failed or was
+  cancelled; then it raises the cancellation, or else the first error.
 - **The populations** run as AsyncFlow blocks in the campaign's process, as local ones do. Each one runs
   its agents on Flowgentic's agent host, which starts at most `max_live` at once, with Flowgentic's
   `RemoteRunner` as their runner in place of the loop and the fleet.
@@ -107,15 +108,20 @@ The campaign keeps the runtime `"local"`, and its script runs under the Dragon l
   population, as a local-side agent's do, and the rows count the tasks as before. A tool's error goes
   back to the model as an error result. A task tool's call holds until its task ends, inside the turn,
   so `turn_timeout_s` must cover the longest task; a task tool's `suspend` does not apply, since a turn
-  in an engine cannot suspend. The agent's MCP server has `turn_timeout_s` as its `timeout`, none
-  without one: Dragon's MCP client waits that long for every request, a tool call included, and
-  RHAPSODY's default of 5 s would end a longer call.
+  in an engine cannot suspend. The agent's MCP server has `turn_timeout_s` as its `timeout`: Dragon's
+  MCP client waits that long for every request, a tool call included, and RHAPSODY's default of 5 s
+  would end a longer call. Without a turn timeout, on Dragon's engine the server's timeout is 0, which
+  Dragon's client (fastmcp's) reads as none; another engine gets RHAPSODY's default.
 - **Pipelines.** Each population's agents get a pipeline by name: `pipeline` names one for every
   population, or one per population, and `assign`, `"module:function"` of an agent's id, picks one per
   agent in its place. On Dragon's engine the name picks the vLLM pipeline the agent's model calls go to:
   its spec's Dragon options (`DragonAgentOptions`) map every host of the Batch runtime to that pipeline's
   input queue, and set `max_history_messages`. The agents of one pipeline share those options. On another
   engine the name is a label in the rows.
+- **GPUs.** Dragon places every pipeline on the first GPUs of its nodes (`hardware`'s `num_gpus`, all of
+  them by default), so pipelines on one node share GPUs. vLLM takes 95% of a GPU's memory by default:
+  give each pipeline a `gpu_memory_utilization` in its `model` that leaves room for the others, such as
+  `0.45` for each of two.
 
 An agent that does not start (its spec could not be built, `assign` raised, or the engine refused it) fails. So does an
 agent whose turn fails, or whose session ends; nothing starts it again. Each agent's failure ends that
@@ -134,8 +140,11 @@ A campaign refuses, before it writes anything, remote-side populations with:
 - `simulation_gpus`, or a pipeline per population whose count is not the populations'.
 
 `RemoteAgents` refuses Dragon's engine without pipelines, a pipeline whose `model` names no
-`model_name`, and a `stop_timeout_s` of zero; `Pipeline` refuses a model with `hf_token`, which
-`campaign.json` would record. Dragon's engine has run on one node only. On more, an agent with tools
+`model_name`, and a `stop_timeout_s` of zero, and refuses any timeout that is not a finite number.
+`Pipeline` refuses a `model` or `hardware` that is not a dict, and a `model` with `hf_token`, which
+`campaign.json` would record. On Dragon's engine, the campaign refuses a field that Dragon's
+`ModelConfig` or `HardwareConfig` does not have; Dragon checks the fields' values only as the pipeline
+starts. Dragon's engine has run on one node only. On more, an agent with tools
 needs a `bridge_host` that every host reaches: a population refuses a loopback address there.
 
 `PopulationConfig` refuses `remote` with `model` (the model calls are the engine's) and with `gpus`. A

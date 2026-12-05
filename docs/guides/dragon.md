@@ -80,7 +80,7 @@ The framework's Dragon tests start their own runtime, so run them on a node with
 `dragon`:
 
 ```bash
-AUTONMI_DRAGON_TEST=1 python -m pytest -m dragon tests/test_autonmi.py tests/test_recovery.py
+AUTONMI_DRAGON_TEST=1 python -m pytest -m dragon tests/test_autonmi.py tests/test_recovery.py tests/test_remote.py
 ```
 
 | Variable | Adds |

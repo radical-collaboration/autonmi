@@ -25,8 +25,9 @@ AUTONMI's notable changes, newest first, in the format of [Keep a Changelog](htt
   and Dragon's agents (`dragon.ai.agent.batch`, through RHAPSODY's `DragonAgentBackend`), in a campaign that
   the Dragon launcher runs on one node, and stops the agents first and the Batch runtime last. Each agent's
   spec maps every host to its pipeline's input queue, and its MCP server waits `turn_timeout_s` for a tool
-  call (RHAPSODY's default, 5 s, would end a longer one). The Hugging Face token comes from `HF_TOKEN`. Not
-  yet: Dragon's engine on several nodes, the runtime `"dragon"` for remote-side populations, calls between
+  call (RHAPSODY's default, 5 s, would end a longer one). The Hugging Face token comes from `HF_TOKEN`.
+  `RemoteAgents`' default engine is Dragon's, so `RemoteAgents()` needs `pipelines`; another engine needs
+  its `engine`. Pipelines on one node share its first GPUs. Not yet: Dragon's engine on several nodes, the runtime `"dragon"` for remote-side populations, calls between
   agents, GPUs for simulations. Clause C16 adds the new fields, and C11 reserves the store's `remote/` keys.
 - A campaign's agents can call each other (`autonmi.calls`, `CampaignConfig.calls`), over a2a-hpc, an A2A
   transport for HPC that is not on PyPI: install it from its repository where calls are on
