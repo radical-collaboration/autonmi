@@ -345,12 +345,12 @@ def check_campaign(remote: RemoteAgents, config: Any) -> None:
 
     Raises:
         NotImplementedError: The runtime `"dragon"`, which is not wired in yet: Dragon's engine runs in a
-            campaign with the runtime `"local"`, which the Dragon launcher runs. With an engine other
-            than Dragon's, a value for one of Dragon's settings (`DRAGON_SETTINGS`), which that
-            engine would not use.
-        ValueError: A population `backend` other than `"concurrent"`, calls between agents,
-            `simulation_gpus`, a pipeline per population whose count is not the populations', or a
-            `bridge_host` name that does not resolve, or resolves to every address.
+            campaign with the runtime `"local"`, which the Dragon launcher runs.
+        ValueError: With an engine other than Dragon's, a value for one of Dragon's settings
+            (`DRAGON_SETTINGS`), which that engine would not use; a population `backend` other than
+            `"concurrent"`, calls between agents, `simulation_gpus`, a pipeline per population whose
+            count is not the populations', or a `bridge_host` name that does not resolve, or resolves
+            to every address.
     """
     if remote.engine != "dragon":
         given = [n for n in DRAGON_SETTINGS if getattr(remote, n) != _default(RemoteAgents, n)]
@@ -358,7 +358,7 @@ def check_campaign(remote: RemoteAgents, config: Any) -> None:
             f"pipeline {p.name!r}'s {w}" for p in remote.pipelines for w in ("model", "hardware") if getattr(p, w)
         ]
         if given:
-            raise NotImplementedError(
+            raise ValueError(
                 f"engine {remote.engine!r} does not use {', '.join(given)}: they are Dragon's settings; "
                 "leave them at their defaults, or give engine 'dragon'"
             )
@@ -536,8 +536,6 @@ class AgentService:
         Under Dragon, start the Batch runtime, then each pipeline, then the agent backend; when one
         fails, shut down those that started, the latest first. Else make the engine with its
         factory. When the session cannot be made, shut down every backend, in stop order.
-
-        If the `Session` cannot be made, shut the backend down before raising: no session holds it.
 
         Raises:
             TypeError: The factory gave no `AgentBackend`.

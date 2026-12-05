@@ -373,11 +373,11 @@ def test_an_agent_with_tools_needs_the_tool_runtime_and_the_bridge(tmp_path, mon
         ({"population": _remote(), "runtime": "dragon"}, NotImplementedError),
         ({"population": _remote(), "simulation_gpus": [0]}, ValueError),
         ({"population": _remote(pipeline=("a", "b")), "populations": 3}, ValueError),
-        ({"population": _remote(max_history_messages=3)}, NotImplementedError),
-        ({"population": _remote(start_timeout_s=10.0)}, NotImplementedError),
-        ({"population": _remote(pipelines=(Pipeline("default", model={"model_name": "m"}),))}, NotImplementedError),
-        ({"population": _remote(pipelines=(Pipeline("default", hardware={"num_gpus": 1}),))}, NotImplementedError),
-        ({"population": _remote(batch={"num_nodes": 1})}, NotImplementedError),
+        ({"population": _remote(max_history_messages=3)}, ValueError),
+        ({"population": _remote(start_timeout_s=10.0)}, ValueError),
+        ({"population": _remote(pipelines=(Pipeline("default", model={"model_name": "m"}),))}, ValueError),
+        ({"population": _remote(pipelines=(Pipeline("default", hardware={"num_gpus": 1}),))}, ValueError),
+        ({"population": _remote(batch={"num_nodes": 1})}, ValueError),
         (
             {"population": PopulationConfig(backend="dragon", remote=RemoteAgents(engine=ECHO))},
             ValueError,
@@ -729,26 +729,6 @@ def test_a_turn_reported_twice_is_found(tmp_path):
     }
 
 
-def test_the_engine_shuts_down_when_its_session_cannot_be_made(tmp_path, monkeypatch):
-    import rhapsody.api.session
-    from rhapsody.testing.echo_agent import EchoAgentBackend
-
-    shut = []
-
-    async def shutdown(self):
-        shut.append(self.name)
-
-    def no_session(*args, **kwargs):
-        raise RuntimeError("no session")
-
-    monkeypatch.setattr(EchoAgentBackend, "shutdown", shutdown)
-    monkeypatch.setattr(rhapsody.api.session, "Session", no_session)
-    service = AgentService(RemoteAgents(engine=ECHO), tmp_path)
-    with pytest.raises(RuntimeError, match="no session"):
-        asyncio.run(service.start())
-    assert len(shut) == 1 and service.session is None
-
-
 def test_the_service_stops_once(tmp_path):
     async def main():
         service = AgentService(RemoteAgents(engine=ECHO), tmp_path)
@@ -772,7 +752,9 @@ def test_dragon_s_engine_starts_a_batch_runtime_a_pipeline_each_and_the_agents(
 
     monkeypatch.setenv("HF_TOKEN", "hf-secret")
     fake = fake_dragon()
-    population = _dragon(batch={"num_nodes": 1, "workers_per_node": 4}, max_history_messages=6, stop_timeout_s=5.0)
+    population = _dragon(
+        batch={"num_nodes": 1, "workers_per_node": 4}, max_history_messages=6, start_timeout_s=120.0, stop_timeout_s=5.0
+    )
     campaign = local_campaign(Echoes(4, nudge=("a1",)), tmp_path, check=True, populations=2, population=population)
     assert all(c.ok for c in campaign.checks), [c for c in campaign.checks if not c.ok]
     rows = _rows(campaign)
@@ -794,7 +776,7 @@ def test_dragon_s_engine_starts_a_batch_runtime_a_pipeline_each_and_the_agents(
         "execution_backend": batch,
         "inference_backend": pa,
         "io_bound": True,
-        "start_timeout": 300.0,
+        "start_timeout": 120.0,
         "stop_timeout": 5.0,
     }
     options = {s.agent_id: s.options for s in fake.specs}
@@ -840,12 +822,19 @@ def test_a_dragon_start_whose_shutdowns_are_cancelled_raises_the_cancellation(tm
 @pytest.mark.parametrize("engine", ["dragon", ECHO])
 def test_a_session_that_cannot_be_made_shuts_down_every_backend(tmp_path, fake_dragon, monkeypatch, engine):
     import rhapsody.api.session
+    from rhapsody.testing.echo_agent import EchoAgentBackend
 
     def refuse(*args, **kwargs):
         raise OSError("no session")
 
+    echoes_shut = []
+
+    async def shutdown(self):
+        echoes_shut.append(self)
+
     fake = fake_dragon()
     monkeypatch.setattr(rhapsody.api.session, "Session", refuse)
+    monkeypatch.setattr(EchoAgentBackend, "shutdown", shutdown)
     remote = _dragon().remote if engine == "dragon" else RemoteAgents(engine=ECHO)
     service = AgentService(remote, tmp_path)
     with pytest.raises(OSError, match="no session"):
@@ -853,6 +842,8 @@ def test_a_session_that_cannot_be_made_shuts_down_every_backend(tmp_path, fake_d
     assert service.session is None and service.backends == []
     if engine == "dragon":
         assert fake.shutdowns == ["agents", "pipeline-a", "pipeline-b", "batch"]
+    else:
+        assert len(echoes_shut) == 1
 
 
 def test_dragon_s_stop_goes_past_a_cancelled_shutdown_and_raises_the_cancellation(tmp_path, fake_dragon):

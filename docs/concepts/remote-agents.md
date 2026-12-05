@@ -137,7 +137,7 @@ A campaign refuses, before it writes anything, remote-side populations with:
   process, which holds the engine's session, so Dragon's engine runs with the runtime `"local"`, under
   the Dragon launcher;
 - with another engine, Dragon's settings: `max_history_messages`, `start_timeout_s` or `batch` other
-  than their defaults, or a pipeline's `model` or `hardware` (`NotImplementedError`). That engine would
+  than their defaults, or a pipeline's `model` or `hardware` (`ValueError`). That engine would
   not use them;
 - a population `backend` other than `"concurrent"`: remote-side populations run in the campaign's
   process;
