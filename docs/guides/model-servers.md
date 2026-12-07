@@ -157,6 +157,32 @@ there, such as `AUTONMI_VLLM_ARGS="--gpu-memory-utilization 0.5"`.
 The model's variables (`AUTONMI_MODEL`, `AUTONMI_MODEL_NAME`, `AUTONMI_TOOL_PARSER`, `AUTONMI_REASONING`
 and its two markers, `AUTONMI_VLLM_ARGS`, `AUTONMI_VLLM_RESTARTS`) are those of the table above.
 
+### On the campaign's own nodes
+
+A campaign's agents and simulations leave the GPUs of their nodes idle, unless the simulations use
+them. `jobs/with-models.sh FLEET COMMAND...` puts the model servers there: called from a job's batch
+script, it runs `jobs/model-rocm.sh` on every node of the job in a job step, waits until every server
+answers, runs `COMMAND`, then stops the servers. Its exit status is `COMMAND`'s, or 1 when the servers'
+step ends before every server is ready.
+
+```bash
+#!/bin/bash
+#SBATCH --nodes=8 --gpus-per-node=8
+FLEET=RUNS/fleet-$SLURM_JOB_ID
+jobs/with-models.sh "$FLEET" python -m dragon -w slurm -t tcp examples/miniapp.py --runtime dragon \
+    --model openai --endpoints-file "$FLEET/endpoints" --api-key-file "$FLEET/api-key" ...
+```
+
+- `FLEET/endpoints` lists every node's servers and `FLEET/api-key` is their one key. Each node's
+  `gpu.csv` and server logs are in `FLEET/<host>`, and the step's output in `FLEET/model.out`.
+- The servers' step overlaps the job's other steps on every core of each node, so the servers and the
+  campaign share the cores. The step holds the job's GPUs: `COMMAND` runs without Slurm's GPU
+  variables, so that the steps it starts do not ask for them. Simulations that need GPUs need nodes of
+  their own.
+- A job of 8 nodes with 8 MI355X each ran 6,336 agents against its own 64 servers, 792 to a node, at
+  the rate of calls the same campaign reached with its servers on 8 more nodes. The 64 servers were
+  ready after 253 s.
+
 ## A model larger than one GPU
 
 `AUTONMI_TP=k jobs/submit model ...` starts one vLLM server per k GPUs of the job

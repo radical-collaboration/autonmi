@@ -39,6 +39,9 @@ AUTONMI's notable changes, newest first, in the format of [Keep a Changelog](htt
   directory per image. The job's servers share one compile cache, which the first fills before the others start
   together; each runs in a process group of its own, which the job ends before it restarts a dead server; and the job
   cleans up when Slurm ends it.
+- `jobs/with-models.sh FLEET COMMAND...`: in a job's batch script, runs `COMMAND` with the AMD model job's servers on
+  every node of the job, so that a campaign's nodes serve its model on their own GPUs (the documentation's Model
+  servers page, "On the campaign's own nodes").
 - `AUTONMI_VLLM_ENV`: `NAME=VALUE` pairs put in every vLLM server's environment. The model jobs print the attention
   backend each server chose, or that its log named none, and stop on a word that is not `NAME=VALUE`.
 - The documentation site, https://radical-collaboration.github.io/autonmi/, for the latest release. The release

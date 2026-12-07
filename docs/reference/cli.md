@@ -74,5 +74,6 @@ check passes. `wfMiniAPI.verify` is Workflow Mini-Apps' own verifier of the run'
 |---|---|
 | `jobs/submit model FLEET [sbatch options]` | the model servers' GPU job: see [Model servers](../guides/model-servers.md) |
 | `jobs/submit model-rocm FLEET [sbatch options]` | the same on AMD GPUs, with vLLM from an apptainer image: see [Model servers](../guides/model-servers.md#amd-gpus) |
+| `jobs/with-models.sh FLEET COMMAND...` | in a job's batch script: `COMMAND` with the AMD model job's servers on every node of the job: see [Model servers](../guides/model-servers.md#on-the-campaigns-own-nodes) |
 | `jobs/submit framework-dragon [sbatch options] [-- pytest options]` | the tests with Dragon and the conformance kit's Dragon run: see [Run under Dragon](../guides/dragon.md#on-slurm) |
 | `live/stack.sh COMMAND` | the live dashboard's stack: see [Live dashboard](../guides/live-dashboard.md) |

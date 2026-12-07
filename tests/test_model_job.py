@@ -1,8 +1,8 @@
 """The model jobs: GPUs in groups of AUTONMI_TP, the servers' environment, and the job for AMD GPUs.
 
-`jobs/model.sh` and `jobs/model-rocm.sh` run as they would in a job, with stand-ins for the commands they call
-(the GPU tools, vLLM, apptainer, curl), so the tests need only bash 4.4 or later, for the jobs' empty arrays
-under `set -u`.
+`jobs/model.sh`, `jobs/model-rocm.sh` and `jobs/with-models.sh` run as they would in a job, with stand-ins for the
+commands they call (the GPU tools, vLLM, apptainer, curl, Slurm's), so the tests need only bash 4.4 or later, for
+the jobs' empty arrays under `set -u`.
 """
 
 import os
@@ -45,6 +45,9 @@ STANDINS = {
     ' echo "$*|$(env | grep ^APPTAINERENV_ | sort | tr "\\n" " ")" >> "$STANDIN_LOG";'
     ' [ -n "${APPTAINERENV_FAKE_BACKEND:-}" ] && echo "Overriding with $APPTAINERENV_FAKE_BACKEND for now";'
     " exec sleep 300",
+    # Slurm, for a job of one node: the step runs here
+    "srun": 'while [ "${1#--}" != "$1" ]; do shift; done; exec "$@"',
+    "scontrol": "hostname -s",
     # every server is healthy at once, unless the test says otherwise: none is, or none once a second one has started
     "curl": 'sleep 0.3; [ ! -e "$STANDIN_LOG.unhealthy" ] || exit 1;'  # the pause: a server logs before it is healthy
     ' [ ! -e "$STANDIN_LOG.hold" ] || [ "$(wc -l < "$STANDIN_LOG")" -lt 2 ]',
@@ -63,7 +66,8 @@ def job_env(tmp: Path, devices: str, tp: str | None, more: dict | None = None) -
     for name, body in STANDINS.items():
         (bin_ / name).write_text(f"#!/bin/sh\n{body}\n")
         (bin_ / name).chmod(0o755)
-    (bin_ / "python").symlink_to(sys.executable)
+    for python in ("python", "python3"):
+        (bin_ / python).symlink_to(sys.executable)
     log = tmp / "vllm-calls.log"
     env = {
         "PATH": f"{bin_}:/usr/bin:/bin", "HOME": str(tmp), "AUTONMI_REPO": str(repo), "AUTONMI_MODEL": "/models/fake",
@@ -290,3 +294,32 @@ def test_the_amd_job_starts_its_first_server_alone_and_the_others_together(tmp_p
     assert [out.index(f"vLLM {i} (GPU {i}) ready") for i in range(3)] == sorted(
         out.index(f"vLLM {i} (") for i in range(3)
     )
+
+
+def with_models(tmp: Path, more: dict, command: str) -> tuple[subprocess.CompletedProcess, Path]:
+    tmp.mkdir()
+    slurm = {"SLURM_JOB_NODELIST": "node", "SLURM_JOB_NUM_NODES": "1", "SLURM_CPUS_ON_NODE": "4"}
+    env, _ = job_env(tmp, "", None, AMD | slurm | {"TMPDIR": str(tmp), "SLURM_GPUS_PER_NODE": "2"} | more)
+    fleet = tmp / "fleet"
+    job = [BASH, str(REPO / "jobs" / "with-models.sh"), str(fleet), "sh", "-c", command, str(fleet)]
+    return subprocess.run(job, env=env, capture_output=True, text=True, timeout=120), fleet
+
+
+def test_a_command_runs_with_servers_on_its_own_nodes(tmp_path):
+    command = 'cat "$0/endpoints"; echo "gpus ${SLURM_GPUS_PER_NODE:-unset}, repo $AUTONMI_REPO"; exit 7'
+    done, fleet = with_models(tmp_path / "job", {"ROCR_VISIBLE_DEVICES": "0,1"}, command)
+    node = fleet / subprocess.run(["hostname", "-s"], capture_output=True, text=True).stdout.strip()
+    assert done.returncode == 7, done.stdout + done.stderr  # the command's status
+    assert "2 servers ready" in done.stdout and "model servers stopped" in done.stdout
+    # the command saw every server, and not the GPUs that the servers' step holds
+    assert done.stdout.count("http://") == 2 and f"gpus unset, repo {tmp_path}/job/repo" in done.stdout
+    assert (fleet / "endpoints").read_text() == (node / "endpoints").read_text()
+    assert (node / "api-key").read_text() == (fleet / "api-key").read_text()
+    assert (fleet / "api-key").stat().st_mode & 0o777 == 0o600 and (node / "stop").exists()
+    assert "servers: 2, GPUs per server: 1 (0 1)" in (fleet / "model.out").read_text()
+
+
+def test_a_command_does_not_run_when_the_servers_do_not_start(tmp_path):
+    done, _ = with_models(tmp_path / "job", {"AUTONMI_TP": "2"}, "echo ran")
+    assert done.returncode == 1 and "ended before every server was ready" in done.stdout
+    assert "AUTONMI_TP is set" in done.stdout and "ran" not in done.stdout.split()
