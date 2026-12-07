@@ -94,21 +94,36 @@ jobs/submit model FLEET --cpus-per-task=8 --mem=64G --time=01:30:00
 | `AUTONMI_REASONING_START`, `AUTONMI_REASONING_END` | `<think>`, `</think>` | what starts and ends the thinking |
 | `AUTONMI_TP` | 1 | GPUs per server (tensor parallelism) |
 | `AUTONMI_VLLM_ARGS` | | more `vllm serve` options; they come last, so a `--max-model-len` here replaces the 32,768 |
-| `AUTONMI_VLLM_ENV` | | `NAME=VALUE` pairs separated by spaces, put in every server's environment |
+| `AUTONMI_VLLM_ENV` | | `NAME=VALUE` pairs separated by spaces, put in every server's environment; a value cannot hold a space |
 | `AUTONMI_VLLM_RESTARTS` | 3 | restarts of a server that dies |
 
-Once a server answers, the job prints its KV cache size and the attention backend vLLM chose. Check
-the backend: vLLM's defaults are not the fastest settings on every GPU.
+Once a server answers, the job prints its KV cache size and the attention backend vLLM chose, or that
+the server's log did not name one. Check the backend: vLLM's defaults are not the fastest settings on
+every GPU.
 
 ## AMD GPUs
 
-`jobs/submit model-rocm FLEET [sbatch options]` submits `jobs/model-rocm.sh`: the same job for a node
-of AMD Instinct GPUs, with a ROCm build of vLLM run from an apptainer image. It starts one server per
-GPU, each pinned with `HIP_VISIBLE_DEVICES`, writes the same files into `FLEET` (`gpu.csv` from
-`rocm-smi`), and restarts and stops as `jobs/model.sh` does. It has no `AUTONMI_TP`.
+`jobs/submit model-rocm FLEET [sbatch options]` submits `jobs/model-rocm.sh`: the same job for AMD
+Instinct GPUs, with a ROCm build of vLLM run from an apptainer image. It starts one server per GPU of
+the job, writes the same files into `FLEET`, and restarts and stops as `jobs/model.sh` does. It has no
+tensor parallelism: with `AUTONMI_TP` set, it stops.
 
-Left to its defaults, a ROCm build of vLLM can pick its Triton attention, which is slow on long
-prompts. The job therefore serves with AITER's unified attention unless told otherwise. On one MI355X
+- The job's GPUs are those of `ROCR_VISIBLE_DEVICES`, as Slurm sets it. Each server gets one entry of
+  the list (`ROCR_VISIBLE_DEVICES=<entry>`, `HIP_VISIBLE_DEVICES=0`), so on a shared node the servers
+  stay on the job's own GPUs. Without the variable, the servers take GPUs 0 to n - 1, n being
+  `SLURM_GPUS_ON_NODE`, else the GPUs `rocm-smi` lists.
+- The servers run with a clean environment (`--cleanenv`): variables exported in `jobs/local.env`
+  reach `jobs/model.sh`'s servers, but not these. Use `AUTONMI_VLLM_ENV`.
+- `gpu.csv` has `rocm-smi`'s columns, not `nvidia-smi`'s: time, card, use, memory total and memory
+  used, every two seconds.
+- The job's servers share one compile cache, on the node's local disk (`VLLM_CACHE_ROOT`), which the
+  first server fills. The job removes it with the servers' homes when it stops, also when Slurm ends
+  it (`scancel`, the time limit).
+- A server that dies can leave vLLM's engine running, holding the GPU's memory. Each server runs in a
+  process group of its own, and the job ends the whole group before it restarts the server.
+
+Left to its defaults, a ROCm build of vLLM chooses an attention backend that is slow on long prompts.
+The job therefore serves with AITER's unified attention unless told otherwise. On one MI355X
 (288 GB), a 30B model quantized to MXFP4 and a context of 131,072 tokens:
 
 | Requests at once, tokens each | vLLM's defaults | `VLLM_ROCM_USE_AITER=1` and `--attention-backend ROCM_AITER_UNIFIED_ATTN` |
@@ -118,17 +133,26 @@ prompts. The job therefore serves with AITER's unified attention unless told oth
 | 8 of 25,000 | 33 s | 7 s |
 
 Each request generated 200 tokens. The variable alone changes nothing: the backend has to be named.
+With the backend named and `VLLM_ROCM_USE_AITER=0`, the first row took 7 s: the attention backend is
+what makes the difference.
 `--max-num-batched-tokens` is best left at vLLM's default: 131,072 gave no speed-up and shrank the KV
 cache from 10.2 M to 3.9 M tokens.
+
+vLLM uses AITER on MI300- and MI350-series GPUs only (gfx942 and gfx950). On other AMD GPUs, set
+`AUTONMI_ATTENTION=` and `AUTONMI_VLLM_ENV=VLLM_ROCM_USE_AITER=0`, and vLLM chooses.
+
+On MI300A, a GPU's memory is the node's memory, and what the servers take counts against the job's
+memory limit: 90 % for each of four servers ran a job out of memory. Give the servers a smaller share
+there, such as `AUTONMI_VLLM_ARGS="--gpu-memory-utilization 0.5"`.
 
 | Variable | Default | What it sets |
 |---|---|---|
 | `AUTONMI_SIF` | required | the apptainer image with vLLM |
 | `AUTONMI_BIND` | | directories bound into the container, separated by commas: where the model and `FLEET` are |
-| `AUTONMI_SERVERS` | the node's GPUs (`SLURM_GPUS_ON_NODE`), else 8 | servers, one per GPU from GPU 0 |
-| `AUTONMI_VLLM_ENV` | `VLLM_ROCM_USE_AITER=1` | the servers' environment; empty for none |
+| `AUTONMI_SERVERS` | one per GPU of the job | servers, on the first GPUs of the job |
+| `AUTONMI_VLLM_ENV` | | `NAME=VALUE` pairs separated by spaces, added to the servers' environment after `VLLM_ROCM_USE_AITER=1`, which `VLLM_ROCM_USE_AITER=0` here replaces |
 | `AUTONMI_ATTENTION` | `ROCM_AITER_UNIFIED_ATTN` | vLLM's `--attention-backend`; empty for vLLM's choice |
-| `AUTONMI_AITER_DIR` | | a writable directory on a shared file system for a copy of the image's AITER package, bound over the original: AITER compiles kernels into its package directory on first use, and an image is read-only. Without it, an image whose AITER kernels are not compiled yet fails at start with `No module named 'aiter.jit.module_aiter_core'` |
+| `AUTONMI_AITER_DIR` | | a writable directory on a shared file system, where AITER builds its kernels (`AITER_JIT_DIR`), in a directory per image. AITER compiles kernels on first use, by default into its package directory, which is read-only in an image. Without it, an image whose AITER kernels are not compiled yet fails at start with `No module named 'aiter.jit.module_aiter_core'` |
 
 The model's variables (`AUTONMI_MODEL`, `AUTONMI_MODEL_NAME`, `AUTONMI_TOOL_PARSER`, `AUTONMI_REASONING`
 and its two markers, `AUTONMI_VLLM_ARGS`, `AUTONMI_VLLM_RESTARTS`) are those of the table above.

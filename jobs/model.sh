@@ -20,7 +20,7 @@
 #
 # More of vLLM's settings: AUTONMI_VLLM_ARGS, options added to every `vllm serve` (a later
 # `--max-model-len` replaces the 32,768 below), and AUTONMI_VLLM_ENV, NAME=VALUE pairs separated by
-# spaces, put in every server's environment. vLLM's defaults are not the fastest settings on every GPU;
+# spaces, put in every server's environment (a value cannot hold a space). vLLM's defaults are not the fastest settings on every GPU;
 # the job prints the attention backend each server chose. For AMD GPUs see jobs/model-rocm.sh.
 #
 # The reasoning knob: with AUTONMI_REASONING set to a reasoning parser (`qwen3` for Qwen3-8B,
@@ -53,6 +53,12 @@ export VLLM_API_KEY
 rm -f "$run/stop" "$run/endpoints" "$run/endpoints.tmp"
 nvidia-smi --query-gpu=timestamp,index,utilization.gpu,memory.used --format=csv,noheader,nounits -l 1 >> "$run/gpu.csv" &
 smi=$!
+# NAME=VALUE words for the servers' environment. `read` splits on spaces without expanding a `*`; a word
+# without `=` would be taken by `env` as the command to run.
+read -ra envs <<< "${AUTONMI_VLLM_ENV:-}"
+for e in "${envs[@]}"; do
+	[[ $e == [A-Za-z_]*=* ]] || { echo "AUTONMI_VLLM_ENV: $e is not NAME=VALUE"; kill $smi; exit 1; }
+done
 reasoning=()
 if [ -n "${AUTONMI_REASONING:-}" ]; then
 	reasoning=(--reasoning-parser "$AUTONMI_REASONING" --reasoning-config
@@ -71,7 +77,7 @@ start_server() { # index
 	local i=$1
 	echo "=== start $(date -Is), job $SLURM_JOB_ID, start ${SLURM_RESTART_COUNT:-0}" >> "$run/vllm-$i.log"
 	# shellcheck disable=SC2086
-	env ${AUTONMI_VLLM_ENV:-} CUDA_VISIBLE_DEVICES="${devices[$i]}" vllm serve "$AUTONMI_MODEL" --served-model-name "${AUTONMI_MODEL_NAME:-Qwen3-8B}" \
+	env "${envs[@]}" CUDA_VISIBLE_DEVICES="${devices[$i]}" vllm serve "$AUTONMI_MODEL" --served-model-name "${AUTONMI_MODEL_NAME:-Qwen3-8B}" \
 		--host 0.0.0.0 --port "${ports[$i]}" --enable-prefix-caching --enable-auto-tool-choice \
 		--tool-call-parser "${AUTONMI_TOOL_PARSER:-hermes}" --enable-prompt-tokens-details \
 		--gpu-memory-utilization 0.9 --max-model-len 32768 "${parallel[@]}" "${reasoning[@]}" ${AUTONMI_VLLM_ARGS:-} \
@@ -97,7 +103,8 @@ for i in "${!devices[@]}"; do
 	echo "http://$(hostname -s):${ports[$i]}" >> "$run/endpoints.tmp"
 	echo "vLLM $i (devices ${devices[$i]}) ready in $(( $(date +%s) - t0 )) s on port ${ports[$i]}"
 	grep "GPU KV cache size" "$run/vllm-$i.log" | tail -1 || true
-	grep -oE "Using [A-Z0-9_]+ (attention )?backend" "$run/vllm-$i.log" | tail -1 || true
+	backend=$(grep -oE "Using [A-Z0-9_]+ (attention )?backend|Overriding with [A-Z0-9_]+" "$run/vllm-$i.log" | tail -1)
+	echo "vLLM $i: ${backend:-attention backend not reported in vllm-$i.log}"
 done
 mv "$run/endpoints.tmp" "$run/endpoints"
 while [ ! -e "$run/stop" ]; do

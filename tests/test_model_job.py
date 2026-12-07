@@ -38,10 +38,15 @@ STANDINS = {
     ' *) echo "0, Fake GPU, 1000 MiB";; esac',
     # vLLM: say which GPUs and options it got, then serve until stopped
     "vllm": 'echo "$CUDA_VISIBLE_DEVICES|$*|${VLLM_FAKE_SETTING:-}" >> "$STANDIN_LOG"; exec sleep 300',
-    # the AMD job's GPU tool and container runtime; apptainer says what it was given
+    # the AMD job's GPU tool and container runtime. apptainer says what it was given, on its command line and in
+    # APPTAINERENV_ variables, prints the backend line it is told to, and leaves a child as vLLM leaves its engine
     "rocm-smi": "echo device,value; echo card0,0",
-    "apptainer": 'echo "$*" >> "$STANDIN_LOG"; exec sleep 300',
-    "curl": "exit 0",  # every server is healthy at once
+    "apptainer": 'sleep 300 & echo "$$ $!" >> "$STANDIN_LOG.pids";'
+    ' echo "$*|$(env | grep ^APPTAINERENV_ | sort | tr "\\n" " ")" >> "$STANDIN_LOG";'
+    ' [ -n "${APPTAINERENV_FAKE_BACKEND:-}" ] && echo "Overriding with $APPTAINERENV_FAKE_BACKEND for now";'
+    " exec sleep 300",
+    # every server is healthy at once, unless the test says otherwise
+    "curl": 'sleep 0.3; [ ! -e "$STANDIN_LOG.unhealthy" ]',  # the pause: a server logs before it is healthy
 }
 
 
@@ -131,23 +136,129 @@ def test_autonmi_vllm_env_reaches_every_server(tmp_path):
     assert [c.split("|")[0] for c in calls] == ["0", "1"] and all(c.endswith("|on") for c in calls)
 
 
-def test_the_amd_job_pins_each_server_and_names_the_attention_backend(tmp_path):
-    more = {"AUTONMI_SIF": "/images/vllm.sif", "AUTONMI_SERVERS": "2", "AUTONMI_BIND": "/data", "TMPDIR": str(tmp_path)}
-    tuned, fleet, log = start(tmp_path / "tuned", "", None, more, "model-rocm.sh")
-    plain = {**more, "AUTONMI_VLLM_ENV": "", "AUTONMI_ATTENTION": "", "AUTONMI_VLLM_ARGS": "--max-model-len 131072"}
-    other, fleet0, log0 = start(tmp_path / "plain", "", None, plain, "model-rocm.sh")
+def test_a_word_of_autonmi_vllm_env_without_a_value_stops_the_job(tmp_path):
+    for job, more in (("model.sh", {}), ("model-rocm.sh", {"AUTONMI_SIF": "/images/vllm.sif"})):
+        proc, fleet, log = start(tmp_path / job, "0", None, more | {"AUTONMI_VLLM_ENV": "A=1 sleep"}, job)
+        out, _ = proc.communicate(timeout=60)
+        assert proc.returncode == 1 and "AUTONMI_VLLM_ENV: sleep is not NAME=VALUE" in out
+        assert not log.exists() and not (fleet / "endpoints").exists()
+
+
+AMD = {"AUTONMI_SIF": "/images/vllm.sif", "AUTONMI_BIND": "/data"}
+
+
+def amd(tmp: Path, more: dict) -> tuple[subprocess.Popen, Path, Path]:
+    tmp.mkdir()
+    return start(tmp, "", None, AMD | {"TMPDIR": str(tmp)} | more, "model-rocm.sh")
+
+
+def served(log: Path) -> list[tuple[str, dict]]:
+    """Each server's command line and the environment apptainer passes on, in the order of the GPUs."""
+    calls = []
+    for line in log.read_text().splitlines():
+        command, _, env = line.partition("|")
+        calls.append((command, dict(e.removeprefix("APPTAINERENV_").split("=", 1) for e in env.split())))
+    return sorted(calls, key=lambda c: c[1]["ROCR_VISIBLE_DEVICES"])
+
+
+def test_the_amd_job_gives_each_server_one_gpu_of_the_job_and_names_the_attention_backend(tmp_path):
+    # the job's GPUs are 2 and 3 of the node's, as Slurm lists them on a shared node
+    tuned, fleet, log = amd(tmp_path / "tuned", {"ROCR_VISIBLE_DEVICES": "2,3"})
+    plain = {
+        "SLURM_GPUS_ON_NODE": "2", "AUTONMI_ATTENTION": "", "AUTONMI_VLLM_ARGS": "--max-model-len 131072",
+        "AUTONMI_VLLM_ENV": "VLLM_ROCM_USE_AITER=0 FAKE_BACKEND=ROCM_ATTN PROBE=a=b:c,d*",
+    }  # fmt: skip
+    other, fleet0, log0 = amd(tmp_path / "plain", plain)
     try:
         until_ready(tuned, fleet)
         until_ready(other, fleet0)
     finally:
-        out, _ = stop(tuned, fleet), stop(other, fleet0)
-    calls = sorted(log.read_text().splitlines())
-    assert "servers: 2, GPUs per server: 1" in out and len(calls) == 2
-    for i, c in enumerate(calls):
-        assert f"--env HIP_VISIBLE_DEVICES={i} " in c and "--bind /data " in c
-        assert "--env VLLM_ROCM_USE_AITER=1 /images/vllm.sif vllm serve /models/fake" in c
-        assert "--attention-backend ROCM_AITER_UNIFIED_ATTN" in c
-    # emptied, the two settings are left to vLLM; AUTONMI_VLLM_ARGS comes last, so its context length wins
-    for c in log0.read_text().splitlines():
-        assert "AITER" not in c and "--attention-backend" not in c
-        assert c.index("--max-model-len 32768") < c.index("--max-model-len 131072")
+        out, out0 = stop(tuned, fleet), stop(other, fleet0)
+    calls = served(log)
+    key = (fleet / "api-key").read_text().strip()
+    scratch = tmp_path / "tuned" / "autonmi-model-1"
+    assert "servers: 2, GPUs per server: 1 (2 3)" in out and len(calls) == 2
+    for gpu, (command, env) in zip(("2", "3"), calls, strict=True):
+        assert env["ROCR_VISIBLE_DEVICES"] == gpu and env["HIP_VISIBLE_DEVICES"] == "0"
+        assert env["VLLM_ROCM_USE_AITER"] == "1" and env["VLLM_API_KEY"] == key and key not in command
+        assert env["VLLM_CACHE_ROOT"] == f"{scratch}/vllm-cache"  # one compile cache for the job's servers
+        assert f"--bind {scratch} --bind /data /images/vllm.sif vllm serve /models/fake" in command
+        assert "--attention-backend ROCM_AITER_UNIFIED_ATTN" in command and "--no-home" not in command
+    assert out.count("attention backend not reported") == 2  # the stand-in logs no backend
+    assert not scratch.exists()
+    # without Slurm's list, GPUs from 0. AUTONMI_VLLM_ENV comes after the default and replaces it, its values
+    # arrive whole, and with AUTONMI_ATTENTION empty the job reports the backend vLLM chose for itself.
+    calls = served(log0)
+    assert "servers: 2, GPUs per server: 1 (0 1)" in out0
+    assert [env["ROCR_VISIBLE_DEVICES"] for _, env in calls] == ["0", "1"]
+    for command, env in calls:
+        assert env["VLLM_ROCM_USE_AITER"] == "0" and env["PROBE"] == "a=b:c,d*"
+        assert "--attention-backend" not in command
+        # AUTONMI_VLLM_ARGS comes last, so its context length wins
+        assert command.index("--max-model-len 32768") < command.index("--max-model-len 131072")
+    assert out0.count("Overriding with ROCM_ATTN") == 2 and "not reported" not in out0
+
+
+def test_the_amd_job_refuses_more_servers_than_gpus_and_autonmi_tp(tmp_path):
+    for name, more, said in (
+        ("servers", {"ROCR_VISIBLE_DEVICES": "2,3", "AUTONMI_SERVERS": "3"}, "3 servers do not fit the job's 2 GPUs"),
+        ("tp", {"AUTONMI_TP": "2"}, "AUTONMI_TP is set"),
+    ):
+        proc, fleet, log = amd(tmp_path / name, more)
+        out, _ = proc.communicate(timeout=60)
+        assert proc.returncode == 1 and said in out
+        assert not log.exists() and not (fleet / "endpoints").exists()
+
+
+def test_the_amd_job_gives_aiter_a_build_directory_per_image(tmp_path):
+    proc, fleet, log = amd(tmp_path / "job", {"AUTONMI_AITER_DIR": str(tmp_path / "aiter"), "AUTONMI_SERVERS": "1"})
+    try:
+        until_ready(proc, fleet)
+    finally:
+        out = stop(proc, fleet)
+    [(command, env)] = served(log)
+    jit = tmp_path / "aiter" / "vllm"
+    assert "servers: 1, GPUs per server: 1 (0)" in out  # the one GPU the stand-in rocm-smi lists
+    assert env["AITER_JIT_DIR"] == str(jit) and f"--bind {jit} " in command and jit.is_dir()
+
+
+def alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    return True
+
+
+def until(done, what: str) -> None:
+    deadline = time.time() + 60
+    while not done():
+        assert time.time() < deadline, what
+        time.sleep(0.2)
+
+
+def test_the_amd_job_clears_what_a_killed_server_left_and_cleans_up_on_sigterm(tmp_path):
+    proc, fleet, log = amd(tmp_path / "job", {"AUTONMI_SERVERS": "1"})
+    pids = Path(f"{log}.pids")
+    try:
+        until_ready(proc, fleet)
+        server, engine = (int(x) for x in pids.read_text().split())
+        os.kill(server, 9)  # the engine outlives its server, as vLLM's does
+        until(lambda: len(pids.read_text().splitlines()) == 2, "the job did not restart the server")
+        until(lambda: not alive(engine), "the job left the killed server's engine")
+        proc.terminate()  # as Slurm ends a job
+        out, _ = proc.communicate(timeout=60)
+    finally:
+        proc.kill()
+    assert proc.returncode == 143 and "stopping on a signal" in out
+    assert not (tmp_path / "job" / "autonmi-model-1").exists()
+    until(lambda: not any(alive(int(p)) for p in pids.read_text().split()), "the job left processes")
+
+
+def test_the_amd_job_stops_while_a_server_starts(tmp_path):
+    (tmp_path / "job").mkdir()
+    (tmp_path / "job" / "vllm-calls.log.unhealthy").touch()  # no server gets ready
+    proc, fleet, log = start(tmp_path / "job", "", None, AMD | {"TMPDIR": str(tmp_path)}, "model-rocm.sh")
+    until(log.exists, "the job did not start a server")
+    out = stop(proc, fleet)
+    assert proc.returncode == 0 and "before every server was ready" in out and not (fleet / "endpoints").exists()
