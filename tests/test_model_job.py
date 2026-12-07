@@ -288,9 +288,16 @@ def test_the_amd_job_starts_its_first_server_alone_and_the_others_together(tmp_p
         hold.unlink()
         until_ready(proc, fleet)
         ports = [line.rsplit(":", 1)[1] for line in (fleet / "endpoints").read_text().splitlines()]
+        calls = log.read_text()
     finally:
         out = stop(proc, fleet)
-    assert len(set(ports)) == 3
+    # each server's port, and the ports vLLM takes for itself from the next one up, are its own and below the
+    # range the kernel gives out
+    low = int(Path("/proc/sys/net/ipv4/ip_local_port_range").read_text().split()[0])
+    assert len({int(p) // 100 for p in ports}) == 3 and all(int(p) < low for p in ports)
+    assert sorted(f"APPTAINERENV_VLLM_PORT={int(p) + 1}" for p in ports) == sorted(
+        word for word in calls.split() if word.startswith("APPTAINERENV_VLLM_PORT=")
+    )
     assert [out.index(f"vLLM {i} (GPU {i}) ready") for i in range(3)] == sorted(
         out.index(f"vLLM {i} (") for i in range(3)
     )

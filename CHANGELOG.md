@@ -37,8 +37,8 @@ AUTONMI's notable changes, newest first, in the format of [Keep a Changelog](htt
   choice of backend, one MI355X took 59 s for a 100,000-token prompt that this backend answers in 6 s (the
   documentation's Model servers page, "AMD GPUs"). With `AUTONMI_AITER_DIR`, AITER builds its kernels in a shared
   directory per image. The job's servers share one compile cache, which the first fills before the others start
-  together; each runs in a process group of its own, which the job ends before it restarts a dead server; and the job
-  cleans up when Slurm ends it.
+  together, each on ports below the range the kernel gives out; each runs in a process group of its own, which the job
+  ends before it restarts a dead server; and the job cleans up when Slurm ends it.
 - `jobs/with-models.sh FLEET COMMAND...`: in a job's batch script, runs `COMMAND` with the AMD model job's servers on
   every node of the job, so that a campaign's nodes serve its model on their own GPUs (the documentation's Model
   servers page, "On the campaign's own nodes").

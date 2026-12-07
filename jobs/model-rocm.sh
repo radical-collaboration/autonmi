@@ -129,7 +129,7 @@ start_server() { # index
 	(
 		export APPTAINERENV_ROCR_VISIBLE_DEVICES=${gpus[$i]} APPTAINERENV_HIP_VISIBLE_DEVICES=0
 		export APPTAINERENV_VLLM_API_KEY=$VLLM_API_KEY APPTAINERENV_HF_HOME=$home/hf APPTAINERENV_HF_HUB_OFFLINE=1
-		export APPTAINERENV_VLLM_CACHE_ROOT=$scratch/vllm-cache
+		export APPTAINERENV_VLLM_CACHE_ROOT=$scratch/vllm-cache APPTAINERENV_VLLM_PORT=$((ports[i] + 1))
 		for e in "${envs[@]}"; do export "APPTAINERENV_$e"; done
 		# shellcheck disable=SC2086
 		exec apptainer exec --rocm --cleanenv --home "$home" "${binds[@]}" \
@@ -142,7 +142,7 @@ start_server() { # index
 }
 wait_ready() { # index; 1 if the server exits first, 2 if FLEET_DIR/stop appears first
 	local i=$1
-	until curl -sf "http://127.0.0.1:${ports[$i]}/health" > /dev/null; do
+	until curl -sf --max-time 10 "http://127.0.0.1:${ports[$i]}/health" > /dev/null; do
 		kill -0 "${pids[$i]}" 2> /dev/null || return 1
 		[ -e "$run/stop" ] && return 2
 		sleep 2
@@ -161,12 +161,23 @@ ready() { # index: wait for the server, then write its endpoint and what its log
 	backend=$(grep -oE "Using [A-Z0-9_]+ (attention )?backend|Overriding with [A-Z0-9_]+" "$run/vllm-$i.log" | tail -1)
 	echo "vLLM $i: ${backend:-attention backend not reported in vllm-$i.log}"
 }
-# The sockets stay open until every port is known, so no two servers get the same one.
-read -ra ports <<< "$(python -c 'import socket, sys
-socks = [socket.socket() for _ in range(int(sys.argv[1]))]
-for s in socks:
-    s.bind(("", 0))
-print(*(s.getsockname()[1] for s in socks))' "$n")"
+# A server's port and the ports vLLM opens for itself (from VLLM_PORT up) lie below the range the
+# kernel gives out, 100 apart: a port from that range can go to another server's engine, or to a
+# client's connection, before its own server binds it.
+read -ra ports <<< "$(python -c 'import random, socket, sys
+n = int(sys.argv[1])
+low = int(open("/proc/sys/net/ipv4/ip_local_port_range").read().split()[0])
+port = random.randrange(10000, low - 100 * n, 100)
+ports = []
+while len(ports) < n:
+    with socket.socket() as s:
+        try:
+            s.bind(("", port))
+            ports.append(port)
+        except OSError:
+            pass
+    port += 100
+print(*ports)' "$n")"
 for ((i = 0; i < n; i++)); do deaths[$i]=0; done
 # The first server alone: it fills vLLM's compile cache. The others start together and read it.
 t0=$(date +%s)

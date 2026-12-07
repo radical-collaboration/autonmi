@@ -119,6 +119,10 @@ tensor parallelism: with `AUTONMI_TP` set, it stops.
 - The job's servers share one compile cache, on the node's local disk (`VLLM_CACHE_ROOT`). The first
   server starts alone and fills it; the others then start together. The job removes it with the servers' homes when it stops, also when Slurm ends
   it (`scancel`, the time limit).
+- Each server's port, and the ports vLLM opens for itself (`VLLM_PORT`, the next one up), lie below
+  the range the kernel gives out (`/proc/sys/net/ipv4/ip_local_port_range`), 100 apart. With ports
+  from that range, of 256 servers started 8 to a node, one lost its port to another server's engine
+  and one engine lost its own to another.
 - A server that dies can leave vLLM's engine running, holding the GPU's memory. Each server runs in a
   process group of its own, and the job ends the whole group before it restarts the server.
 
