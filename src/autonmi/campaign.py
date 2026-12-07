@@ -24,8 +24,10 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from autonmi import _placement
+from autonmi import calls as _calls
 from autonmi._runtime import STORE_TIMEOUT_S
 from autonmi.agent import AgentDefinition, AgentSpec, Check
+from autonmi.calls import Calls
 from autonmi.population import PopulationConfig, PopulationResult, run_population
 from autonmi.telemetry import Telemetry
 
@@ -86,6 +88,9 @@ class CampaignConfig:
             each node, when the model servers run in a job of their own. A list: the same GPUs on
             every node, those the model servers leave in this job. A dict, from node to `"all"` or a
             list: per node, naming every node that runs populations.
+        calls: How the agents call each other (`autonmi.calls`): each population then answers calls
+            through an a2a-hpc endpoint and makes its agents' calls through an a2a-hpc client, and
+            the definition must have `can_be_called`. None: the agents do not call each other.
     """
 
     run_dir: str
@@ -104,6 +109,7 @@ class CampaignConfig:
     store_manager_gib: float = 2.0
     store_timeout_s: float | None = STORE_TIMEOUT_S
     simulation_gpus: list[int] | str | dict[str, list[int] | str] | None = None
+    calls: Calls | None = None
 
 
 class Campaign:
@@ -147,8 +153,10 @@ class Campaign:
 
     Raises:
         ValueError: `run_dir` already holds a run (`campaign.json`, `app/`, `populations/` or
-            `otel/`); `runtime` is neither `"local"` nor `"dragon"`; or, under Dragon,
-            `store_manager_gib` is over 2, or `store_timeout_s` is neither None nor a positive number.
+            `otel/`); `runtime` is neither `"local"` nor `"dragon"`; with `calls`, the definition
+            has no `can_be_called`; or, under Dragon, `store_manager_gib` is over 2, or
+            `store_timeout_s` is neither None nor a positive number.
+        ImportError: With `calls`, a2a-hpc is missing, or not a version AUTONMI supports.
 
     Attributes:
         flow: The mini-app's engine.
@@ -184,6 +192,12 @@ class Campaign:
             raise ValueError(f"{self.run_dir} already holds a run ({', '.join(held)}): give a new run directory")
         if config.runtime not in ("local", "dragon"):
             raise ValueError(f"unknown runtime {config.runtime!r}")
+        if config.calls is not None:
+            if not callable(getattr(definition, "can_be_called", None)):
+                raise ValueError(
+                    "with calls, the definition needs can_be_called(agent_id): which ids other agents may call"
+                )
+            _calls.require_a2a_hpc()
         self.run_dir.mkdir(parents=True, exist_ok=True)
         self.results: list[PopulationResult] = []
         self.checks: list[Check] = []
@@ -399,6 +413,13 @@ class Campaign:
         `cancel_grace_s` is listed as `abandoned` in `app/failure.json`, and runs on until they end.
         Under Dragon, RHAPSODY's native backend ends a cancelled population's process.
 
+        With `calls`, mint the run's TLS and token material first, into `run_dir/calls/sec`, and
+        meet the populations through the store (`autonmi.calls.coordinate`): publish the endpoint
+        table once every population is ready, and tell them to stop once every one's agents have
+        ended; record the endpoints, and when each step was taken, in `app/calls.json`. A
+        population that puts no endpoint within `Calls.ready_timeout_s` fails the run as a failed
+        population does. Delete the material once the populations have ended, whatever happened.
+
         Returns:
             The populations' results, in order; also kept in `results`.
 
@@ -417,10 +438,17 @@ class Campaign:
             self.app.part(f"p{i:03d}") if self.app is not None and pcfgs[i].rhapsody_telemetry else None
             for i in range(n)
         ]
-        if self.config.runtime == "dragon":
-            results = await self._run_in_processes(parts, pcfgs, refs)
-        else:
-            results = await self._run_in_blocks(parts, pcfgs, refs)
+        calls = self.config.calls
+        if calls is not None:
+            _calls.mint(self.run_dir, calls)
+        try:
+            if self.config.runtime == "dragon":
+                results = await self._run_in_processes(parts, pcfgs, refs)
+            else:
+                results = await self._run_in_blocks(parts, pcfgs, refs)
+        finally:
+            if calls is not None:
+                _calls.remove_material(self.run_dir)
         self.results = sorted(results, key=lambda r: r.index)
         from autonmi.telemetry import flush
 
@@ -447,19 +475,25 @@ class Campaign:
 
         When one fails, or `timeout_s` passes, cancel the others, wait for them to end (at most
         `cancel_grace_s`), record why in the run's report and raise: the services stop only once no
-        population uses them.
+        population uses them. With `calls`, the calls' coordinator runs beside them, and its failure
+        counts as a population's, under the name `calls`.
 
         `ended`, for populations in this process: per population, whether its block started, and
         a future set once its run has unwound. AsyncFlow's future for a block is done as soon as it
         is cancelled, before the block's own task has ended, so the wait is on these.
         """
         tasks = [asyncio.ensure_future(r) for r in runs]
+        calls = self.config.calls
+        coordinator = (
+            asyncio.ensure_future(_calls.coordinate(self.store, len(runs), calls)) if calls is not None else None
+        )
+        watched = tasks if coordinator is None else [*tasks, coordinator]
         try:
             done, pending = await asyncio.wait(
-                tasks, timeout=self.config.timeout_s, return_when=asyncio.FIRST_EXCEPTION
+                watched, timeout=self.config.timeout_s, return_when=asyncio.FIRST_EXCEPTION
             )
         except asyncio.CancelledError:
-            for t in tasks:
+            for t in watched:
                 t.cancel()
             raise
         failed = {
@@ -467,9 +501,19 @@ class Campaign:
             for i, t in enumerate(tasks)
             if t in done and (t.cancelled() or t.exception() is not None)
         }
-        if not failed and not pending:
+        lost_calls = (  # the coordinator failed: no table, so no population can go on
+            coordinator.exception() if coordinator is not None and coordinator in done else None
+        )
+        if not failed and lost_calls is None and not pending:
+            if coordinator is not None:  # the endpoints, and when each step was taken
+                (self.run_dir / "app").mkdir(parents=True, exist_ok=True)
+                record = json.dumps(coordinator.result(), indent=1, default=str)
+                (self.run_dir / "app" / "calls.json").write_text(record + "\n")
             return [t.result() for t in tasks]
-        if pending and not failed:  # the run outlasted its time: where each thread of this process is
+        if coordinator is not None and not coordinator.done():
+            coordinator.cancel()
+        pending = {t for t in pending if t is not coordinator}
+        if pending and not failed and lost_calls is None:  # the run outlasted its time: where each thread is
             _dump_stacks(self.run_dir / "campaign-stacks.txt")
         for t in pending:
             t.cancel()
@@ -485,10 +529,13 @@ class Campaign:
             await asyncio.wait(gone, timeout=self.config.cancel_grace_s)
         unfinished = [f"p{i:03d}" for i, t in enumerate(tasks) if t in pending]
         abandoned = [f"p{i:03d}" for i in waiting if ended is not None and not ended[i].future.done()]
+        reasons = {f"p{i:03d}": f"{type(e).__name__}: {e}"[:2000] for i, e in failed.items()}
+        if lost_calls is not None:
+            reasons["calls"] = f"{type(lost_calls).__name__}: {lost_calls}"[:2000]
         self.failure = {
-            "failed": {f"p{i:03d}": f"{type(e).__name__}: {e}"[:2000] for i, e in failed.items()},
-            "cancelled": unfinished if failed else [],
-            "timed_out": [] if failed else unfinished,
+            "failed": reasons,
+            "cancelled": unfinished if reasons else [],
+            "timed_out": [] if reasons else unfinished,
             "abandoned": abandoned,  # still running `cancel_grace_s` after they were cancelled
             "timeout_s": self.config.timeout_s,
         }
@@ -499,6 +546,10 @@ class Campaign:
         if failed:
             i, exc = next(iter(failed.items()))
             raise RuntimeError(f"population p{i:03d} failed: {type(exc).__name__}: {exc}") from exc
+        if lost_calls is not None:
+            raise RuntimeError(
+                f"the calls' coordinator failed: {type(lost_calls).__name__}: {lost_calls}"
+            ) from lost_calls
         raise TimeoutError(f"the populations ran past timeout_s={self.config.timeout_s}: {unfinished} cancelled")
 
     async def _run_in_blocks(
@@ -532,6 +583,7 @@ class Campaign:
                     self._store_spec,
                     client,
                     part=refs[index],
+                    calls=self.config.calls,
                 )
             finally:
                 if client is not None:
@@ -552,7 +604,7 @@ class Campaign:
         agents' specs, the population's settings, the store's spec, the tool service's queues and the
         part's ref.
         """
-        definition, run_dir, store_spec = self.definition, str(self.run_dir), self._store_spec
+        definition, run_dir, store_spec, calls = self.definition, str(self.run_dir), self._store_spec, self.config.calls
         pcfg = pcfgs[0]
         if pcfg.executor is not None or pcfg.reuse_event_loop:
             log.warning(
@@ -572,7 +624,9 @@ class Campaign:
             task_description: dict = {"process_template": {}},  # noqa: B006 - AsyncFlow reads the default
         ) -> PopulationResult:
             cfg = pcfgs[index]
-            return await run_population(definition, index, specs, run_dir, cfg, None, store_spec, service, part=ref)
+            return await run_population(
+                definition, index, specs, run_dir, cfg, None, store_spec, service, part=ref, calls=calls
+            )
 
         return await self._all_or_none(
             [
@@ -598,8 +652,9 @@ class Campaign:
         """Check the run: the application's checks, then the campaign's own.
 
         The application's are `definition.verify(rows, store)`. The campaign's are
-        `every_agent_has_a_row`, `every_done_agent_has_its_result` and, without `app`,
-        `population_telemetry_complete`. Write them all into `app/checks.json`, keep them in
+        `every_agent_has_a_row`, `every_done_agent_has_its_result`, without `app`
+        `population_telemetry_complete`, and with `calls` the checks of the calls
+        (`autonmi.calls.checks`). Write them all into `app/checks.json`, keep them in
         `checks`, and emit each as an `autonmi.Check` event on the engine's telemetry, when it has
         one. With `app`, register the run's components and checks with it, so that the run's
         `app.verify()` checks the whole run.
@@ -620,6 +675,8 @@ class Campaign:
             )
         )
         checks.append(_every_done_agent_has_its_result(rows))
+        if self.config.calls is not None:
+            checks += _calls.checks(self.run_dir)
         if self.app is None:  # with a MiniApp, the run's verify() checks every population's part
             checks.append(
                 Check(  # a population without RHAPSODY's telemetry has no checkpoint to check

@@ -23,6 +23,7 @@ configure the job scripts, the tests and debugging.
 | `store_managers`, `store_manager_gib` | 4, 2.0 | under Dragon, RaDEX's managers per node, and each one's memory (at most 2 GiB) |
 | `store_timeout_s` | 10 | under Dragon, the store's timeout (Dragon's DDict `timeout`): how long each of a manager's sends and receives may wait, and how long the store's start may take. Below the clients' own 30 s, which it does not change. None: no limit, Dragon's default ([Run under Dragon](../guides/dragon.md#the-stores-timeout)) |
 | `simulation_gpus` | None | the simulations' GPUs on each node: None, `"all"`, a list, or a dict per node ([Placement](../concepts/placement.md)) |
+| `calls` | None | how the agents call each other (below); None: they do not ([Calls between agents](../concepts/calls.md)) |
 
 ## `PopulationConfig`
 
@@ -48,6 +49,20 @@ configure the job scripts, the tests and debugging.
 | `rhapsody_telemetry` | True | RHAPSODY's telemetry, checkpoint and `MiniApp` part for the population's engine |
 | `node_samplers` | None | under Dragon, whether that telemetry samples the nodes; None: on one node yes, across nodes no |
 | `resource_poll_interval` | 1.0 | seconds between RHAPSODY's samples of resources |
+
+## `Calls`
+
+`autonmi.calls.Calls`, how a campaign's agents call each other. Calls need a2a-hpc, and a definition
+with `can_be_called` ([Calls between agents](../concepts/calls.md)).
+
+| Field | Default | What it sets |
+|---|---|---|
+| `serving` | 64 | called runs live at once in each population, on its serving host |
+| `max_waiting` | None | called runs waiting for a slot in each population, past which new calls are refused as busy and sent again until their deadlines; None: `serving` |
+| `deadline_s` | 60.0 | a call's deadline, when its tool or action gives none |
+| `tls`, `token` | True, True | TLS between the populations, and a token every call carries, both minted for the run |
+| `ready_timeout_s` | 300.0 | how long the campaign waits for every population's endpoint; past it the run fails |
+| `a2a` | `{}` | a2a-hpc's own settings, by section (`"endpoint"`, `"client"`), for tuning; AUTONMI sets the endpoint's name, address and port, and the client's address |
 
 ## `Telemetry`
 

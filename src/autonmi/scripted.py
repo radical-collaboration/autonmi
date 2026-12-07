@@ -6,8 +6,8 @@ A scripted agent (`ScriptedAgent`) is a step function over a state that pickles:
     state, action = agent.step(state, event)              # event: the result of the previous action
     state, action = await agent.step(state, event, ask)   # or a coroutine, which may call the model
 
-Each step returns an action: `Model`, `Simulate`, `SimulateAll`, `Lookup`, `Remember`, `Report` or
-`Done`. The next step gets the action's result as its event. Only simulations need to be actions:
+Each step returns an action: `Model`, `Simulate`, `SimulateAll`, `Lookup`, `Call`, `Remember`,
+`Report` or `Done`. The next step gets the action's result as its event. Only simulations need to be actions:
 they are where an agent suspends. A suspended agent holds no memory: its state goes to the store
 with the tasks it waits on, and comes back when they end. A population runs scripted agents with
 AUTONMI's own runner, beside Flowgentic's `LoopRunner` for tool-calling agents.
@@ -22,6 +22,7 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from flowgentic.host import AgentState, Finished, Suspended, activity, wait
 
+from autonmi.calls import CallReply
 from autonmi.pools import lost
 from autonmi.store import awaited
 
@@ -35,6 +36,8 @@ if TYPE_CHECKING:
 __all__ = [
     "Action",
     "Ask",
+    "Call",
+    "CallReply",
     "Done",
     "Lookup",
     "Model",
@@ -124,6 +127,29 @@ class Lookup:
 
 
 @dataclass(frozen=True)
+class Call:
+    """Call another agent of the campaign, in place; the next event is a `CallReply`.
+
+    The agent waits for the reply, holding its slot. A call that gets no reply never fails the
+    agent: its `CallReply` says it failed or was refused, and why. Needs `CampaignConfig.calls`;
+    without it the agent fails (`TypeError`).
+
+    Attributes:
+        agent_id: The id to call, which the definition's `can_be_called` must accept.
+        message: The message.
+        call_id: The call's name within its agent, which joins the call made to the run that
+            answered it (its message id is `<agent id>#<call_id>`). None: `call<n>`, where n counts
+            the agent's earlier calls.
+        deadline_s: The call's deadline in seconds. None: `Calls.deadline_s`.
+    """
+
+    agent_id: str
+    message: str
+    call_id: str | None = None
+    deadline_s: float | None = None
+
+
+@dataclass(frozen=True)
 class Remember:
     """Give `value` to the agent's `remember(agent_id, value)`; the next event is None.
 
@@ -160,7 +186,7 @@ class Done:
     output: Any = None
 
 
-Action = Model | Simulate | SimulateAll | Lookup | Remember | Report | Done
+Action = Model | Simulate | SimulateAll | Lookup | Call | Remember | Report | Done
 """Any of the actions a step returns."""
 
 
@@ -271,6 +297,7 @@ class _ScriptRunner:
         retries: int = 0,
         max_retries: int | None = None,
         variants: list | None = None,
+        caller: Any = None,
     ) -> None:
         if retries < 0:
             raise ValueError(f"retries is {retries}: 0 or more")
@@ -285,6 +312,7 @@ class _ScriptRunner:
         self.runtime = runtime
         self.store = store
         self.key_prefix = key_prefix
+        self.caller = caller  # the population's calls (autonmi.calls.Caller); None: calls are off
         if agent.task_errors not in _TASK_ERRORS:
             raise ValueError(f"task_errors is {agent.task_errors!r}: one of {_TASK_ERRORS}")
         step = agent.step
@@ -457,6 +485,12 @@ class _ScriptRunner:
                 with activity(AgentState.TOOL_CALL):
                     event = await a.lookup(agent_id, action.what)
                 self.lookups += 1
+            elif isinstance(action, Call):
+                if self.caller is None:
+                    raise TypeError(f"agent {agent_id!r} called another agent with calls off: set CampaignConfig.calls")
+                count["agent_calls"] = count.get("agent_calls", 0) + 1
+                call_id = action.call_id or f"call{count['agent_calls'] - 1}"
+                event = await self.caller.call(agent_id, action.agent_id, action.message, call_id, action.deadline_s)
             elif isinstance(action, Remember):
                 if a.remember is not None:
                     a.remember(agent_id, action.value)

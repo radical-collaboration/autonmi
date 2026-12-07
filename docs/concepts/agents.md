@@ -83,7 +83,8 @@ when its words change, a new clause takes the next number, and a number is never
 - **C9.** A scripted agent uses each `call_id` once.
 - **C10.** Callbacks (`on_call`, `on_task`, `on_done`, and a scripted agent's `lookup`, `remember` and
   `report`) are quick and never block the event loop, and no code catches `asyncio.CancelledError`.
-- **C11.** The store's keys under `script/` and `loop/` are AUTONMI's: they hold suspended agents' state.
+- **C11.** The store's keys under `script/`, `loop/` and `calls/` are AUTONMI's: they hold suspended
+  agents' state and the populations' endpoints.
 - **C12.** An agent should keep what it needs to go on in its saved state and the store, so that it can
   resume in another process; not required until a population's agents can resume elsewhere.
 
@@ -96,7 +97,7 @@ when its words change, a new clause takes the next number, and a number is never
   agent's included.
 - **C16.** No row sets a field AUTONMI adds: `status`, `error`, `t_start`, `t_end`, `suspensions`,
   `model_calls`, `model_wait_s`, `model_service_s`, `tasks_ok`, `tasks_failed`, `tasks_cancelled`,
-  `tasks_refused`.
+  `tasks_refused`, `calls_answered`, `calls_failed`, `calls_refused`.
 - **C17.** `verify(rows, store)` returns the application's checks and does not raise; under the stub
   they pass.
 - **C18.** Under the stub, every agent ends done and finished.
@@ -123,5 +124,24 @@ keeps.
   `every_done_agent_has_its_result` fails a run in which an agent ended done without its result.
 - **C27.** Each component's telemetry is complete, and the run's `MiniApp` report says so.
 
-The kit checks every clause but C5, C9, C10, C11, C20 and C25, and reports C12 as not checked until it
-is required.
+### Calls between agents
+
+These hold when the campaign's agents call each other (`CampaignConfig.calls`; see
+[Calls between agents](calls.md)).
+
+- **C28.** With calls on, the definition has `can_be_called(agent_id)`, a test of which ids other
+  agents may call, which gives the same answer for an id every time, in every process.
+- **C29.** The stub, the agent's tools and its callbacks but `on_done` also serve called runs: runs of
+  the population's agent whose ids are not ids of `agents()` (`autonmi.calls.called(run_id)` gives the
+  id called).
+- **C30.** A call runs as a fresh run of the agent, in the population that a2a-hpc's hash names, on a
+  host of its own: it never waits behind the population's agents and takes none of `max_live`'s slots.
+- **C31.** Every call an agent makes ends in a reply, a failure or a refusal, and AUTONMI records it on
+  the caller's side.
+- **C32.** AUTONMI writes a row for every called run to `<run>/app/calls-p<index>.jsonl`, and calls made
+  match calls served, across the populations.
+- **C33.** Every population answers calls until every population's agents have ended.
+- **C34.** A called run's own calls are refused (calls go one level deep).
+
+The kit checks every clause but C5, C9, C10, C11, C20, C25 and C34, and reports C12 as not checked until
+it is required. It checks C28 to C33 for a definition with `can_be_called`, and runs it with calls on.

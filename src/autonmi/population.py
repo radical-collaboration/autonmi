@@ -28,7 +28,8 @@ from flowgentic.loop import LoopRunner
 from flowgentic.tools import ToolRuntime
 
 from autonmi import _placement, pools
-from autonmi.agent import TASK_COUNTS, AgentDefinition, AgentSpec, PopulationContext
+from autonmi.agent import CALL_COUNTS, TASK_COUNTS, AgentDefinition, AgentSpec, PopulationContext
+from autonmi.calls import Caller, Calls, serve
 from autonmi.models import ModelSettings, _model_recovery, _model_transports
 from autonmi.scripted import ScriptedAgent, _ScriptRunner
 from autonmi.store import awaited
@@ -159,7 +160,8 @@ class PopulationResult:
             as in `app/agents-p<index>.jsonl`.
         stats: What `populations/p<index>/population.json` holds: the agents by how they ended, the
             host's states and loop lag, the runner's counts, the tasks, the fleet's calls, model
-            outages, tasks lost to dead workers, and the node the population ran on.
+            outages, tasks lost to dead workers, the node the population ran on, its wall time and
+            its process's CPU time, and with calls its `calls` section.
         telemetry: The check of the population's RHAPSODY telemetry, as in `stats["telemetry"]`:
             `checked`, and the report of its `MiniApp` part or of its checkpoint, or why it was not
             checked.
@@ -182,6 +184,7 @@ async def run_population(
     store_spec: str,
     service: Any = None,
     part: Any = None,
+    calls: Calls | None = None,
 ) -> PopulationResult:
     """Run one population's agents to their end; write its rows and stats; return them.
 
@@ -192,9 +195,16 @@ async def run_population(
     and `populations/p<index>/population.json` (the stats) under `run_dir`, where `<index>` has three
     digits. With RHAPSODY's telemetry its engine's checkpoint is in `populations/p<index>/rhapsody/`.
 
-    Whatever fails, it shuts down what it started, in order: the fleet's transports, the engine (with
-    its telemetry and its `MiniApp`), the OpenTelemetry export, the tool-service client, and last the
-    Dragon queues it was handed, so that its process can exit.
+    With `calls`, its agents call other agents of the campaign, and it answers their calls
+    (`autonmi.calls`): runs that answer calls run on a host of their own beside the agents', behind
+    an a2a-hpc endpoint, until every population's agents have ended. It writes their rows into
+    `app/calls-p<index>.jsonl`, a record of each call its agents made into
+    `populations/p<index>/calls-made.jsonl`, and adds `CALL_COUNTS` to its agents' rows.
+
+    Whatever fails, it shuts down what it started, in order: the calls' client, endpoint and serving
+    host, the fleet's transports, the engine (with its telemetry and its `MiniApp`), the
+    OpenTelemetry export, the tool-service client, and last the Dragon queues it was handed, so that
+    its process can exit.
 
     Args:
         definition: The application's agent definition: its `build` runs once, its `stub` once per
@@ -213,6 +223,8 @@ async def run_population(
         part: The `PartRef` the run's `MiniApp` handed this population: the engine's own `MiniApp`
             reports into the run's. None: the population checks its checkpoint alone, with
             workflow-mini-apps' `verify_checkpoint` when it is installed.
+        calls: How the campaign's agents call each other, set by the campaign from
+            `CampaignConfig.calls`, which meets the populations through the store. None: they don't.
 
     Raises:
         ValueError: A setting the population cannot run with, among them: an unknown `backend`;
@@ -248,7 +260,8 @@ async def run_population(
             store = open_store(store_spec)
             stack.callback(_close_threads)  # the store calls' threads, once every agent has ended
         engine = await _start_engine(stack, cfg, pdir, part)
-        t0 = time.time()
+        t0, cpu0 = time.time(), time.process_time()
+        caller = Caller(definition, calls) if calls is not None else None
         pop = PopulationContext(
             index=index,
             agent_ids=[s.id for s in specs],
@@ -256,6 +269,7 @@ async def run_population(
             store_spec=store_spec,
             run_dir=run_dir,
             knobs=definition.knobs,
+            caller=caller,
         )
         async with engine.miniapp if engine.miniapp is not None else contextlib.nullcontext():
             agent = definition.build(pop)
@@ -300,10 +314,10 @@ async def run_population(
                 recovery=recovery,
                 name=f"p{index:03d}",
             )
-            calls: dict[str, list] = {}  # agent -> [calls, admission wait s, service s]
+            calls_of: dict[str, list] = {}  # agent -> [model calls, admission wait s, service s]
 
             def on_call(rec: CallRecord, reply: Reply) -> None:
-                c = calls.setdefault(rec.agent_id, [0, 0.0, 0.0])
+                c = calls_of.setdefault(rec.agent_id, [0, 0.0, 0.0])
                 c[0] += 1
                 c[1] += rec.wait_s
                 c[2] += rec.service_s
@@ -321,6 +335,7 @@ async def run_population(
                     retries=cfg.retries,
                     max_retries=cfg.max_retries,
                     variants=variants,
+                    caller=caller,
                 )
             else:
                 if cfg.max_retries is not None:
@@ -363,25 +378,60 @@ async def run_population(
                 collector=Collector(threshold=cfg.gc_threshold),
                 on_done=on_done,
             )
-            report = await host.run(Agent(s.id, s.input) for s in specs)
+            served = None
+            if caller is None:
+                report = await host.run(Agent(s.id, s.input) for s in specs)
+            else:
+                serving = AgentHost(  # called runs: never behind the population's agents, nor staggered
+                    runner,
+                    max_live_agents=caller.calls.serving,
+                    stagger=None,
+                    collector=Collector(threshold=cfg.gc_threshold),
+                    on_done=lambda result, _output: fleet.agent_done(result.id),
+                )
+                async with serve(index, run_dir, store, serving, definition, caller) as served:
+                    report = await host.run(Agent(s.id, s.input) for s in specs)
+                    await served.linger()
+
+            def ours(run_id: str) -> dict:  # what AUTONMI adds to a run's row: its model calls and tasks
+                n, wait, service_s = calls_of.get(run_id, [0, 0.0, 0.0])
+                ended = tasks.get(run_id, {})
+                return {
+                    "model_calls": n,
+                    "model_wait_s": round(wait, 6),
+                    "model_service_s": round(service_s, 6),
+                    **{name: ended.get(outcome, 0) for name, outcome in TASK_COUNTS.items()},
+                }
+
             rows = definition.rows(pop)
             for row in rows:  # what every application's rows carry: the agent's end, its model calls and tasks
                 row.update(outcomes.get(row["agent_id"], {}))
-                n, wait, service_s = calls.get(row["agent_id"], [0, 0.0, 0.0])
-                row.update(model_calls=n, model_wait_s=round(wait, 6), model_service_s=round(service_s, 6))
-                ended = tasks.get(row["agent_id"], {})
-                row.update({name: ended.get(outcome, 0) for name, outcome in TASK_COUNTS.items()})
+                row.update(ours(row["agent_id"]))
+            called_rows: list[dict] = []
+            if served is not None:
+                made: dict[str, Counter] = defaultdict(Counter)  # caller -> its calls, by how each ended
+                for record in served.caller.records:
+                    made[record["caller"]][record["outcome"]] += 1
+                called_rows = served.served.rows
+                for row in called_rows:
+                    row.update(ours(row["run_id"]))
+                for row, run_id in [(r, r["agent_id"]) for r in rows] + [(r, r["run_id"]) for r in called_rows]:
+                    ended = made.get(run_id, {})
+                    row.update({name: ended.get(outcome, 0) for name, outcome in CALL_COUNTS.items()})
             stats = {
                 "index": index,
                 "agents": len(specs),
                 "wall_s": round(time.time() - t0, 3),
+                # the CPU seconds of the process over the same span: under Dragon the population's own,
+                # locally the mini-app's, which every population shares
+                "cpu_s": round(time.process_time() - cpu0, 3),
                 "outcomes": report.outcomes,
                 "errors": report.errors,
                 "states": report.states,
                 "loop_lag": report.loop_lag,
                 "runner": runner.stats(),
                 "tasks": runtime.stats(),
-                "fleet_calls": sum(c[0] for c in calls.values()),
+                "fleet_calls": sum(c[0] for c in calls_of.values()),
                 "model_outages": recovery.stats() if recovery is not None else None,
                 "lost_tasks": sum(lost_tasks.values()),
                 "lost_tasks_by_agent": dict(sorted(lost_tasks.items())),
@@ -391,6 +441,8 @@ async def run_population(
                 "node": cfg.host or socket.gethostname(),
                 "backend_nodes": _backend_nodes(engine.backend),  # where its engine's workers may run
             }
+            if served is not None:
+                stats["calls"] = served.stats()
     if engine.miniapp is not None:
         stats["telemetry"] = {"checked": True, **engine.miniapp.report.to_dict()}
     elif not cfg.rhapsody_telemetry:
@@ -400,6 +452,11 @@ async def run_population(
     app = run_dir / "app"
     app.mkdir(parents=True, exist_ok=True)
     (app / f"agents-p{index:03d}.jsonl").write_text("".join(json.dumps(r, default=str) + "\n" for r in rows))
+    if served is not None:
+        (app / f"calls-p{index:03d}.jsonl").write_text("".join(json.dumps(r, default=str) + "\n" for r in called_rows))
+        (pdir / "calls-made.jsonl").write_text(
+            "".join(json.dumps(r, default=str) + "\n" for r in served.caller.records)
+        )
     (pdir / "population.json").write_text(json.dumps(stats, indent=1, default=str) + "\n")
     if cfg.backend == "dragon":  # a process of its own; locally the mini-app's process has one timer
         _stacks_if_stuck(pdir / "stacks.txt")

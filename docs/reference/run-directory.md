@@ -31,6 +31,18 @@ RUN/
 Under Dragon, Flowgentic's export is one directory per population, `otel/p000/`, and the assembly
 merges them.
 
+## With calls between agents
+
+With `CampaignConfig.calls`, a run also writes ([Calls between agents](../concepts/calls.md)):
+
+| File | What it holds |
+|---|---|
+| `app/calls-p<index>.jsonl` | one row per called run the population answered |
+| `app/calls.json` | the campaign's coordinator: the endpoints, and when each step was taken |
+| `populations/p<index>/calls-made.jsonl` | one record per call the population's agents made |
+| `populations/p<index>/population.json` | a `calls` section |
+| `calls/sec/` | the run's TLS and token material, while the populations run; deleted once they have ended |
+
 ## Files written only when something goes wrong
 
 | File | When |
@@ -71,4 +83,12 @@ still verifies.
 Each line of `app/agents-p<index>.jsonl` is one agent: the application's fields (`agent_id`,
 `finished`, optionally `simulations`, and its own), then AUTONMI's: `status`, `error`, `t_start`,
 `t_end`, `suspensions`, `model_calls`, `model_wait_s`, `model_service_s`, `tasks_ok`,
-`tasks_failed`, `tasks_cancelled`, `tasks_refused`. See [Agent definitions](../concepts/agents.md).
+`tasks_failed`, `tasks_cancelled`, `tasks_refused`, and with calls `calls_answered`, `calls_failed`,
+`calls_refused`. See [Agent definitions](../concepts/agents.md).
+
+A called run's row, in `app/calls-p<index>.jsonl`, has `run_id`, `agent_id` (the id called),
+`message_id` and `task_id`, then the same fields of AUTONMI's.
+
+`population.json` holds the population's stats, among them `wall_s` and `cpu_s`: its wall time, and
+its process's CPU time over the same span (under Dragon the population's own process; locally the
+mini-app's, which every population shares).

@@ -2,7 +2,9 @@
 
 An application gives an object with `name`, `knobs`, `agents()`, `build(pop)`, `rows(pop)`,
 `verify(rows, store)`, `stub(replica)` and, if it has MCP servers, `services(run_dir, servers)`
-(`AgentDefinition`). `autonmi.conformance` checks a definition against this contract.
+(`AgentDefinition`). For a campaign whose agents call each other (`CampaignConfig.calls`), it also
+gives `can_be_called(agent_id)`, and may give `called_input(agent_id, message)`
+(`autonmi.calls`). `autonmi.conformance` checks a definition against this contract.
 
 Its agents are of one of two kinds, by who picks each step: a `ToolAgent`, whose model picks
 (Flowgentic's loop runs it), or an `autonmi.scripted.ScriptedAgent`, whose application code picks
@@ -63,6 +65,7 @@ from pathlib import Path
 from typing import Any, Protocol
 
 __all__ = [
+    "CALL_COUNTS",
     "ROW_FIELDS",
     "TASK_COUNTS",
     "AgentDefinition",
@@ -81,6 +84,14 @@ TASK_COUNTS: dict[str, str] = {
 """The task counts AUTONMI adds to every row: each field, and the outcome it counts in the tool
 runtime's task records."""
 
+CALL_COUNTS: dict[str, str] = {
+    "calls_answered": "reply",
+    "calls_failed": "failed",
+    "calls_refused": "refused",
+}
+"""The call counts AUTONMI adds to every row when the agents call each other: each field, and the
+outcome it counts among the calls the row's agent made (`autonmi.calls.CALL_OUTCOMES`)."""
+
 ROW_FIELDS: tuple[str, ...] = (
     "status",
     "error",
@@ -91,8 +102,10 @@ ROW_FIELDS: tuple[str, ...] = (
     "model_wait_s",
     "model_service_s",
     *TASK_COUNTS,
+    *CALL_COUNTS,
 )
-"""The fields AUTONMI adds to every row; an application's rows set none of them."""
+"""The fields AUTONMI adds to every row, `CALL_COUNTS` when the agents call each other; an
+application's rows set none of them."""
 
 
 @dataclass(frozen=True)
@@ -148,10 +161,43 @@ class PopulationContext:
     run_dir: Path
     knobs: Any
     state: dict = field(default_factory=dict)  # the application's own per-population state
+    caller: Any = field(default=None, repr=False)  # the population's calls (autonmi.calls), when calls are on
+
+    def call_tool(
+        self, name: str = "call_agent", description: str | None = None, deadline_s: float | None = None
+    ) -> Callable:
+        """Return an inline tool for a `ToolAgent`'s tools, with which its model calls another agent.
+
+        The tool is `name(agent_id, message)`. The agent waits in place for the reply, and the tool
+        returns the reply's text, or a sentence that says why there is none: the call failed or was
+        refused (`autonmi.calls.CALL_OUTCOMES`). The call is recorded; its message id is the caller's
+        id and the model's tool call id.
+
+        Args:
+            name: The tool's name, as the model sees it.
+            description: The tool's description, as the model sees it. None: AUTONMI's own.
+            deadline_s: The call's deadline in seconds. None: `Calls.deadline_s`.
+
+        Raises:
+            RuntimeError: The campaign's agents do not call each other (`CampaignConfig.calls` is None).
+        """
+        if self.caller is None:
+            raise RuntimeError("calls are off: set CampaignConfig.calls for the agents to call each other")
+        return self.caller.tool(name, description, deadline_s)
 
 
 class AgentDefinition(Protocol):
-    """An application, as AUTONMI runs it."""
+    """An application, as AUTONMI runs it.
+
+    When its agents call each other (`CampaignConfig.calls`), it also has:
+
+    - `can_be_called(agent_id) -> bool`: whether other agents may call the id. It gives the same
+      answer for an id every time, in every process: a caller checks it before it sends, and the
+      endpoint that serves the id checks it again. An id it accepts can be called whether or not it
+      is one of `agents()`.
+    - optionally, `called_input(agent_id, message)`: the first input of a run that answers a call
+      to `agent_id`, as an `AgentSpec`'s input. Without it, the message itself.
+    """
 
     name: str
     knobs: Any

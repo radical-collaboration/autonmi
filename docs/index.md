@@ -38,19 +38,22 @@ Experimental: the API will change.
 
 - **Tested:** locally on Linux (CI) and macOS; under Dragon 0.15 on one node; across three nodes with
   simulations on CPUs (3,000 agents in 6 populations); with simulations on GPUs on one node, and on two
-  nodes with one GPU each. The multi-node and GPU runs date from 24 Nov 2026.
+  nodes with one GPU each. The multi-node and GPU runs date from 24 Nov 2026. Calls between agents:
+  under Dragon on one node and across two (8,192 agents in 16 populations, 32,768 calls), on 1 Dec 2026.
 - **Dependencies:** every one is on PyPI: Flowgentic, AsyncFlow, RHAPSODY and Workflow Mini-Apps.
   [Getting started](getting-started.md) lists the versions AUTONMI is tested with. Runs under Dragon
   also need Dragon, from PyPI, and RaDEX, from its source. Across nodes, populations with CPU workers
-  need RHAPSODY 0.8.0, whose native Dragon backend has `hosts=`.
+  need RHAPSODY 0.8.0, whose native Dragon backend has `hosts=`. Calls between agents need a2a-hpc,
+  which is not on PyPI.
 
 ## What it is not
 
 - Not a model server. The model servers are OpenAI-compatible HTTP servers, such as vLLM, in a job
   of their own.
 - Not an agent framework or a workflow system. Agents run on Flowgentic; the graph is AsyncFlow's.
-- Not for agents that talk to each other. Each agent runs its own workflow; agents within a site that
-  communicate, and agents at several sites, come later.
+- Not yet for agents that talk at length. A campaign's agents can call each other, for short calls one
+  level deep ([Calls between agents](concepts/calls.md)); long calls, and agents at several sites, come
+  later.
 - Not able to recover a population yet. A population that fails ends the run.
 
 ## Where to go next

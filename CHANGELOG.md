@@ -6,15 +6,50 @@ AUTONMI's notable changes, newest first, in the format of [Keep a Changelog](htt
 
 ### Added
 
-- `jobs/model-rocm.sh` and `jobs/submit model-rocm`: the model job for a node of AMD Instinct GPUs, with a ROCm build
-  of vLLM run from an apptainer image, one server per GPU. It serves with `VLLM_ROCM_USE_AITER=1` and
-  `--attention-backend ROCM_AITER_UNIFIED_ATTN` by default: with vLLM's own choice of backend, one MI355X took 59 s for
-  a 100,000-token prompt that this backend answers in 6 s (the documentation's Model servers page, "AMD GPUs").
+- A campaign's agents can call each other (`autonmi.calls`, `CampaignConfig.calls`), over a2a-hpc, an A2A
+  transport for HPC that is not on PyPI: install it from its repository where calls are on
+  (`requirements-calls.txt`). Each population answers calls through an a2a-hpc endpoint, on an agent host of
+  their own beside its agents' host, so that a called run never waits behind the population's agents, and
+  makes its agents' calls through one a2a-hpc client. The campaign publishes the endpoints' table through the
+  store, and every population answers calls until every population's agents have ended. A call is a fresh run
+  of the called agent, which a2a-hpc's hash places; calls go one level deep. A tool-calling agent calls with
+  `PopulationContext.call_tool()`, a scripted agent with the action `Call`; the caller waits in place for the
+  reply. The definition says which ids can be called with `can_be_called(agent_id)`, and may shape a called
+  run's input with `called_input(agent_id, message)`. Called runs get rows in `app/calls-p<index>.jsonl`, the
+  calls each population's agents made get records in `populations/p<index>/calls-made.jsonl`, the agents'
+  rows get `calls_answered`, `calls_failed` and `calls_refused`, and `population.json` gets a `calls` section.
+  The conformance kit's toys gain two that call each other.
+- Checks and contract clauses for calls. With calls on, a campaign checks its calls (`every_call_ended`,
+  `calls_made_match_calls_served`, `every_called_run_has_a_row`, `autonmi.calls.checks`) and records its
+  coordinator in `app/calls.json`; each call's record names the population it was sent to; the run's checks of
+  model calls and tasks count the called runs' rows. The agent contract gains C28 to C34; C11 adds the
+  store's `calls/` keys, and C16 the call counts. The conformance kit runs a definition with `can_be_called`
+  with calls on, checks C28 before it runs and C29 to C33 in each run, and adds a run, `calls`, with few slots
+  to answer calls.
+- Calls under Dragon: `tests/dragon_calls.py` runs a campaign whose agents call each other, each population a
+  Dragon process with its own endpoint and client, on one node or several, and the Dragon job runs the
+  conformance kit on the two calling toys. Each population's stats give its process's CPU time (`cpu_s`). The
+  documentation gains a page, Calls between agents, and calls in the guide, the settings, the run directory
+  and the install.
+- `jobs/model-rocm.sh` and `jobs/submit model-rocm`: the model job for AMD Instinct GPUs, with a ROCm build of vLLM
+  run from an apptainer image, one server per GPU of the job, each on one entry of Slurm's `ROCR_VISIBLE_DEVICES`. It
+  serves with `VLLM_ROCM_USE_AITER=1` and `--attention-backend ROCM_AITER_UNIFIED_ATTN` by default: with vLLM's own
+  choice of backend, one MI355X took 59 s for a 100,000-token prompt that this backend answers in 6 s (the
+  documentation's Model servers page, "AMD GPUs"). With `AUTONMI_AITER_DIR`, AITER builds its kernels in a shared
+  directory per image. The job's servers share one compile cache; each runs in a process group of its own, which the
+  job ends before it restarts a dead server; and the job cleans up when Slurm ends it.
 - `AUTONMI_VLLM_ENV`: `NAME=VALUE` pairs put in every vLLM server's environment. The model jobs print the attention
-  backend each server chose.
+  backend each server chose, or that its log named none, and stop on a word that is not `NAME=VALUE`.
 - The documentation site, https://radical-collaboration.github.io/autonmi/, for the latest release. The release
   workflow deploys it from the tag (`.github/workflows/pages.yml`), and `pages` can be run by hand for a
   release tag. `pyproject.toml` gives it as the project's documentation.
+
+### Changed
+
+- Flowgentic 0.7.2 or later (`flowgentic[mcp]>=0.7.2,<0.8`), pinned in `requirements.txt`. Flowgentic 0.7.1
+  fails to import with `opentelemetry-api` 1.46.0, which takes `get_logger`'s version by keyword only, and warns
+  with 1.46.1, which deprecates `opentelemetry._logs`; 0.7.2 imports with both and does not warn.
+  `pip install autonmi-py==0.1.1` already picks up Flowgentic 0.7.2, but 0.1.1's `requirements.txt` pins 0.7.1.
 
 ## 0.1.1 - 2026-11-30
 
