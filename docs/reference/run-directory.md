@@ -22,6 +22,7 @@ RUN/
 │       └── <session>/            AsyncFlow's working files
 ├── app/
 │   ├── agents-p000.jsonl         one row per agent of population p000
+│   ├── conversations-p000.jsonl  with `conversations`: the agents that ended without their result
 │   └── checks.json               the application's checks and the campaign's
 ├── otel/                         Flowgentic's export: metrics.jsonl, spans.jsonl
 ├── services/                     the MCP servers' logs; each tool service's stats and call times

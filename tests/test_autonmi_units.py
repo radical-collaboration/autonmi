@@ -816,7 +816,7 @@ class _Doubles(_Reports):
         return agent
 
 
-def _doubles(tmp_path, max_model_calls: int):
+def _doubles(tmp_path, max_model_calls: int, **settings):
     from autonmi.population import PopulationConfig, run_population
     from autonmi.store import forget_store, open_store
 
@@ -826,7 +826,13 @@ def _doubles(tmp_path, max_model_calls: int):
     try:
         result = asyncio.run(
             run_population(
-                app, 0, app.agents(), tmp_path, PopulationConfig(workers=2, stagger_interval_s=0.0), store, spec
+                app,
+                0,
+                app.agents(),
+                tmp_path,
+                PopulationConfig(workers=2, stagger_interval_s=0.0, **settings),
+                store,
+                spec,
             )
         )
         result.stats["left"] = store.get("loop/p000/a0", None)  # the agent's saved state, if any
@@ -851,3 +857,36 @@ def test_a_nudged_agent_keeps_its_model_call_limit(tmp_path):
     _, result = _doubles(tmp_path, max_model_calls=3)
     row = result.rows[0]
     assert row["status"] == "failed" and "ModelCallLimitExceeded" in row["error"] and row["model_calls"] == 3, row
+
+
+def _conversations(run_dir) -> dict:
+    lines = (run_dir / "app" / "conversations-p000.jsonl").read_text().splitlines()
+    return {r["agent_id"]: r for r in map(json.loads, lines)}
+
+
+def test_the_conversation_of_an_agent_that_fails_is_written(tmp_path):
+    """The agent reaches its limit of model calls: its record holds its messages up to the last
+    model's reply, the nudge among them."""
+    _doubles(tmp_path, max_model_calls=3, conversations=True)
+    record = _conversations(tmp_path)["a0"]
+    assert record["status"] == "failed" and "ModelCallLimitExceeded" in record["error"] and not record["finished"]
+    roles = [m["role"] for m in record["messages"]]
+    assert roles[:5] == ["user", "assistant", "tool", "assistant", "user"], roles
+    assert record["messages"][3]["content"] == "I am done." and record["messages"][4]["content"] == "Report now."
+    assert record["messages"][5]["tool_calls"][0]["function"]["name"] == "double"
+
+
+def test_the_conversation_of_an_agent_that_ends_without_its_result_is_written(population, tmp_path):
+    """Of the four agents, `a2` ends done and unfinished, nudged once: only it has a record."""
+    rows = _rows(population(_Reports(nudge=True), workers=2, conversations=True))
+    records = _conversations(tmp_path)
+    assert list(records) == [a for a, r in rows.items() if not r["finished"]] == ["a2"]
+    record = records["a2"]
+    assert record["status"] == "done" and record["error"] is None
+    assert [m["role"] for m in record["messages"]] == ["user", "assistant", "user", "assistant"]
+    assert record["messages"][2]["content"] == "Report now."
+
+
+def test_no_conversation_is_written_unless_asked(tmp_path):
+    _doubles(tmp_path, max_model_calls=3)
+    assert not (tmp_path / "app" / "conversations-p000.jsonl").exists()

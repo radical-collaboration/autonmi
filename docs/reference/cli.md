@@ -23,6 +23,7 @@ telemetry is complete.
 | `--mcp-servers` | 4 | the application's MCP servers, if it has any |
 | `--toolservices` | 8 | tool services, at most one per population |
 | `--stagger-batch`, `--stagger-interval` | 100, 0.5 s | agents started per batch, and between batches |
+| `--conversations` | off | write the conversation of every tool-calling agent that ends without its result (`app/conversations-p<index>.jsonl`) |
 | `--model` | `stub` | `stub`, or `openai` for model servers |
 | `--endpoints-file`, `--api-key-file` | | the model servers' files; `--endpoints-file` is required with `--model openai` |
 | `--model-name`, `--max-tokens` | `Qwen3-8B`, 512 | the served model, and tokens per reply |

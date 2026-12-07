@@ -110,6 +110,10 @@ class PopulationConfig:
             checkpoint keeps its tasks' events and no node resources. None: yes without a `host`,
             no with one, where the mini-app's own engine samples every node.
         max_live: Agents live at once, suspended ones included. None: all of them.
+        conversations: Tool-calling agents only. Whether the population writes the conversation of
+            every agent that did not end `done` with its result (its row's `finished`) to
+            `app/conversations-p<index>.jsonl`. It keeps every agent's messages until its agents
+            have ended.
         model: The model servers (`autonmi.models.wait_for_servers`). None: the application's stub.
         otel: OpenTelemetry settings: the population configures an export with them in its process,
             into `otel/p<index>/`. The campaign sets them under Dragon, where that process is the
@@ -141,6 +145,7 @@ class PopulationConfig:
     rhapsody_telemetry: bool = True
     node_samplers: bool | None = None
     max_live: int | None = None
+    conversations: bool = False
     model: ModelSettings | None = None
     otel: Telemetry | None = None
 
@@ -325,6 +330,7 @@ async def run_population(
                     agent.on_call(rec, reply)
 
             fleet.add_listener(on_call)
+            conversations = None
             if isinstance(agent, ScriptedAgent):
                 runner = _ScriptRunner(
                     fleet,
@@ -345,6 +351,8 @@ async def run_population(
                         index,
                         cfg.max_retries,
                     )
+                if cfg.conversations:
+                    conversations = _Conversations(agent.model_kwargs)
                 runner = LoopRunner(
                     fleet,
                     agent.tools,
@@ -352,7 +360,7 @@ async def run_population(
                     store=store,
                     system_prompt=agent.system_prompt,
                     max_model_calls=agent.max_model_calls,
-                    model_kwargs=agent.model_kwargs,
+                    model_kwargs=agent.model_kwargs if conversations is None else conversations.model_kwargs,
                     key_prefix=f"loop/p{index:03d}/",
                 )
                 if agent.nudge is not None:
@@ -368,6 +376,8 @@ async def run_population(
                     "t_end": result.t_end,
                     "suspensions": result.suspensions,
                 }
+                if conversations is not None and result.status == "done":
+                    conversations.messages[result.id] = output.messages  # all of them, a nudge's included
                 if agent.on_done is not None:
                     agent.on_done(result, output)
 
@@ -452,6 +462,10 @@ async def run_population(
     app = run_dir / "app"
     app.mkdir(parents=True, exist_ok=True)
     (app / f"agents-p{index:03d}.jsonl").write_text("".join(json.dumps(r, default=str) + "\n" for r in rows))
+    if conversations is not None:
+        (app / f"conversations-p{index:03d}.jsonl").write_text(
+            "".join(json.dumps(r, default=str) + "\n" for r in conversations.of_those_that_missed(rows))
+        )
     if served is not None:
         (app / f"calls-p{index:03d}.jsonl").write_text("".join(json.dumps(r, default=str) + "\n" for r in called_rows))
         (pdir / "calls-made.jsonl").write_text(
@@ -545,6 +559,39 @@ async def _close_transports(replicas: list, recovery: Any) -> None:
         seen.add(id(t))
         with contextlib.suppress(Exception):
             await close()
+
+
+class _Conversations:
+    """The messages of a population's tool-calling agents, for those that end without their result.
+
+    An agent that ends `done` gives its messages with its output. One that fails gives none: for it,
+    these are the messages of its last model call, which the runner passes to `model_kwargs`, and
+    what the runner added to that list since (the model's reply, and its tools' results unless the
+    agent suspended on them: the runner then goes on with the copy it saved in the store).
+    """
+
+    def __init__(self, model_kwargs: Any) -> None:
+        self._kwargs = model_kwargs
+        self.messages: dict[str, list[dict]] = {}
+
+    def model_kwargs(self, agent_id: str, messages: list[dict]) -> Any:
+        """Keep the agent's messages; return the agent's own `model_kwargs` for the call."""
+        self.messages[agent_id] = messages
+        return self._kwargs(agent_id, messages) if callable(self._kwargs) else (self._kwargs or {})
+
+    def of_those_that_missed(self, rows: list[dict]) -> list[dict]:
+        """Return a record for each row's agent that did not end `done` with its result."""
+        return [
+            {
+                "agent_id": r["agent_id"],
+                "status": r.get("status"),
+                "finished": bool(r.get("finished")),
+                "error": r.get("error"),
+                "messages": self.messages.get(r["agent_id"], []),
+            }
+            for r in rows
+            if r.get("status") != "done" or not r.get("finished")
+        ]
 
 
 class _Nudged:
