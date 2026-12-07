@@ -118,11 +118,17 @@ class AgentSpec:
 
 @dataclass(frozen=True)
 class Check:
-    """One of the application's checks on the run's result."""
+    """One of the application's checks on the run's result.
+
+    `missed` is for a check of the agents one by one: how many agents it found at fault. A campaign
+    passes such a check when `CampaignConfig.agents_may_miss` allows that many. None: the check
+    passes or fails as `ok` says.
+    """
 
     name: str
     ok: bool
     detail: Any = None
+    missed: int | None = None
 
 
 @dataclass

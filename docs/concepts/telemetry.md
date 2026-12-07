@@ -41,6 +41,13 @@ process, as the example mini-app does, for each run to have its export.
 | `every_population_ran` | recorded, as failed, only when a population failed or the run timed out ([Failures](failures.md)) |
 | the application's | from `definition.verify`: for the toys, every agent's sum; the tool-calling toy's, as it went through the store |
 
+`every_done_agent_has_its_result` and the toys' checks count the agents they find at fault
+(`Check.missed`). With `CampaignConfig.agents_may_miss`, a share of the agents, such a check passes
+when it finds at most that share at fault; its detail then gives `missed`, `allowed` and, as `found`,
+what it found. The default, 0, fails the run on one agent. A model server's agents are not all right:
+some reach their limit of model calls, end without their result, or deliver a wrong one. An
+application's check takes part by giving its `Check` the count.
+
 The rows' verifier also counts the agents by how they ended (finished, done without a result, failed,
 cancelled, interrupted) into the report and the summary.
 

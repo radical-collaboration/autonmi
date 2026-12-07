@@ -73,6 +73,10 @@ class CampaignConfig:
             `Campaign.run` raises `TimeoutError`. None: no limit.
         cancel_grace_s: Seconds cancelled populations get to end, after which the campaign stops
             waiting for them.
+        agents_may_miss: The share of the agents, from 0 to 1, that a check of the agents one by one
+            may find at fault and still pass (`Check.missed`): `every_done_agent_has_its_result`,
+            and those of the application's checks that count their agents. 0: every agent must
+            pass. With a model server, some agents end without their result or with a wrong one.
         store_managers: Under Dragon, RaDEX's managers on every node.
         store_manager_gib: Under Dragon, each RaDEX manager's memory in GiB, at most 2.
         store_timeout_s: Under Dragon, the store's timeout, Dragon's DDict `timeout`, in seconds. Each
@@ -105,6 +109,7 @@ class CampaignConfig:
     telemetry: Telemetry | None = field(default_factory=Telemetry)
     timeout_s: float | None = None
     cancel_grace_s: float = 60.0
+    agents_may_miss: float = 0.0
     store_managers: int = 4
     store_manager_gib: float = 2.0
     store_timeout_s: float | None = STORE_TIMEOUT_S
@@ -192,6 +197,8 @@ class Campaign:
             raise ValueError(f"{self.run_dir} already holds a run ({', '.join(held)}): give a new run directory")
         if config.runtime not in ("local", "dragon"):
             raise ValueError(f"unknown runtime {config.runtime!r}")
+        if not 0 <= config.agents_may_miss <= 1:
+            raise ValueError(f"agents_may_miss is a share, from 0 to 1, not {config.agents_may_miss!r}")
         if config.calls is not None:
             if not callable(getattr(definition, "can_be_called", None)):
                 raise ValueError(
@@ -654,7 +661,9 @@ class Campaign:
         The application's are `definition.verify(rows, store)`. The campaign's are
         `every_agent_has_a_row`, `every_done_agent_has_its_result`, without `app`
         `population_telemetry_complete`, and with `calls` the checks of the calls
-        (`autonmi.calls.checks`). Write them all into `app/checks.json`, keep them in
+        (`autonmi.calls.checks`). A check that counts the agents it found at fault (`Check.missed`)
+        passes when `config.agents_may_miss` allows that many; its detail then gives the count,
+        the allowance and what it found. Write them all into `app/checks.json`, keep them in
         `checks`, and emit each as an `autonmi.Check` event on the engine's telemetry, when it has
         one. With `app`, register the run's components and checks with it, so that the run's
         `app.verify()` checks the whole run.
@@ -685,7 +694,8 @@ class Campaign:
                     {r.index: r.telemetry.get("reasons", []) for r in self.results},
                 )
             )
-        self.checks = checks
+        allowed = int(self.config.agents_may_miss * len(expected))
+        self.checks = checks = [_within(c, allowed) for c in checks]
         out = [{"name": c.name, "ok": c.ok, "detail": c.detail} for c in checks]
         (self.run_dir / "app").mkdir(parents=True, exist_ok=True)
         (self.run_dir / "app" / "checks.json").write_text(json.dumps(out, indent=1, default=str) + "\n")
@@ -790,7 +800,14 @@ def _every_done_agent_has_its_result(rows: list[dict]) -> Check:
         "cancelled": ended("cancelled")[:20],
         "interrupted": ended("interrupted")[:20],
     }
-    return Check("every_done_agent_has_its_result", not done_without, detail)
+    return Check("every_done_agent_has_its_result", not done_without, detail, len(done_without))
+
+
+def _within(check: Check, allowed: int) -> Check:
+    """Return `check`, passed when it failed on at most `allowed` agents (`Check.missed`)."""
+    if check.ok or check.missed is None or check.missed > allowed:
+        return check
+    return Check(check.name, True, {"missed": check.missed, "allowed": allowed, "found": check.detail}, check.missed)
 
 
 def _split(items: list, populations: int) -> list[list]:

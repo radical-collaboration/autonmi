@@ -33,6 +33,7 @@ telemetry is complete.
 | `--span-ratio` | 0.1 | share of the agents whose spans are exported; 1: every span |
 | `--metrics-interval` | 10 s | between metric exports |
 | `--timeout` | none | seconds the populations may run, all together |
+| `--agents-may-miss` | 0 | share of the agents that a check of the agents one by one may find at fault and still pass: `CampaignConfig.agents_may_miss` |
 | `--no-rhapsody-telemetry` | | populations without RHAPSODY's telemetry |
 | `--node-samplers` | `auto` | under Dragon, whether the populations' telemetry samples the nodes: `on`, `off`, or `auto`: on one node yes, across nodes no |
 | `--reuse-event-loop` | | one event loop per worker thread (needs an unmerged RHAPSODY change) |

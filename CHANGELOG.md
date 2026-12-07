@@ -34,6 +34,11 @@ AUTONMI's notable changes, newest first, in the format of [Keep a Changelog](htt
 - The documentation site, https://radical-collaboration.github.io/autonmi/, for the latest release. The release
   workflow deploys it from the tag (`.github/workflows/pages.yml`), and `pages` can be run by hand for a
   release tag. `pyproject.toml` gives it as the project's documentation.
+- `CampaignConfig.agents_may_miss` and `examples/miniapp.py --agents-may-miss SHARE`: the share of the agents
+  that a check of the agents one by one may find at fault and still pass. `Check` gains `missed`, the count
+  such a check gives; `every_done_agent_has_its_result` and the toys' checks give it. The default, 0, is the
+  behaviour before. With a model server, about one agent in a thousand of the tool-calling toy's ends
+  without its result or with a wrong sum, and failed every run.
 - `examples/miniapp.py --chat-template-args JSON`: the chat-template arguments sent with every model call
   (`ModelSettings.thinking_off`), for a model whose template takes other arguments than Qwen3's.
 

@@ -105,6 +105,14 @@ def parse(argv=None) -> argparse.Namespace:
     p.add_argument("--metrics-interval", type=float, default=10.0, help="seconds between metric exports")
     p.add_argument("--timeout", type=float, default=None, help="seconds the populations may run, all together")
     p.add_argument(
+        "--agents-may-miss",
+        type=float,
+        default=0.0,
+        metavar="SHARE",
+        help="share of the agents, from 0 to 1, that a check of the agents one by one may find at fault and "
+        "still pass, as when a model server's agents end without their result or with a wrong one",
+    )
+    p.add_argument(
         "--no-rhapsody-telemetry",
         dest="rhapsody_telemetry",
         action="store_false",
@@ -179,6 +187,7 @@ async def miniapp_workflow(cfg: argparse.Namespace, flow, run_dir: Path, app) ->
             toolservices=cfg.toolservices,
             telemetry=Telemetry(span_ratio=cfg.span_ratio, interval_s=cfg.metrics_interval),
             timeout_s=cfg.timeout,
+            agents_may_miss=cfg.agents_may_miss,
             population=PopulationConfig(
                 workers=cfg.workers,
                 stagger_batch=cfg.stagger_batch,
