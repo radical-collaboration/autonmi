@@ -148,12 +148,8 @@ wait_ready() { # index; 1 if the server exits first, 2 if FLEET_DIR/stop appears
 		sleep 2
 	done
 }
-# One server at a time: the first fills vLLM's compile cache, the others read it.
-for ((i = 0; i < n; i++)); do
-	ports[$i]=$(python -c 'import socket; s = socket.socket(); s.bind(("", 0)); print(s.getsockname()[1])')
-	deaths[$i]=0
-	t0=$(date +%s)
-	start_server "$i"
+ready() { # index: wait for the server, then write its endpoint and what its log says
+	local i=$1
 	wait_ready "$i"
 	case $? in
 	1) echo "vLLM $i exited before it was ready"; tail -30 "$run/vllm-$i.log"; stop_all; exit 1 ;;
@@ -164,7 +160,21 @@ for ((i = 0; i < n; i++)); do
 	grep "GPU KV cache size" "$run/vllm-$i.log" | tail -1 || true
 	backend=$(grep -oE "Using [A-Z0-9_]+ (attention )?backend|Overriding with [A-Z0-9_]+" "$run/vllm-$i.log" | tail -1)
 	echo "vLLM $i: ${backend:-attention backend not reported in vllm-$i.log}"
-done
+}
+# The sockets stay open until every port is known, so no two servers get the same one.
+read -ra ports <<< "$(python -c 'import socket, sys
+socks = [socket.socket() for _ in range(int(sys.argv[1]))]
+for s in socks:
+    s.bind(("", 0))
+print(*(s.getsockname()[1] for s in socks))' "$n")"
+for ((i = 0; i < n; i++)); do deaths[$i]=0; done
+# The first server alone: it fills vLLM's compile cache. The others start together and read it.
+t0=$(date +%s)
+start_server 0
+ready 0
+t0=$(date +%s)
+for ((i = 1; i < n; i++)); do start_server "$i"; done
+for ((i = 1; i < n; i++)); do ready "$i"; done
 mv "$run/endpoints.tmp" "$run/endpoints"
 while [ ! -e "$run/stop" ]; do
 	for i in "${!pids[@]}"; do

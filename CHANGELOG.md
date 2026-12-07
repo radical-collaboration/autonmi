@@ -36,8 +36,9 @@ AUTONMI's notable changes, newest first, in the format of [Keep a Changelog](htt
   serves with `VLLM_ROCM_USE_AITER=1` and `--attention-backend ROCM_AITER_UNIFIED_ATTN` by default: with vLLM's own
   choice of backend, one MI355X took 59 s for a 100,000-token prompt that this backend answers in 6 s (the
   documentation's Model servers page, "AMD GPUs"). With `AUTONMI_AITER_DIR`, AITER builds its kernels in a shared
-  directory per image. The job's servers share one compile cache; each runs in a process group of its own, which the
-  job ends before it restarts a dead server; and the job cleans up when Slurm ends it.
+  directory per image. The job's servers share one compile cache, which the first fills before the others start
+  together; each runs in a process group of its own, which the job ends before it restarts a dead server; and the job
+  cleans up when Slurm ends it.
 - `AUTONMI_VLLM_ENV`: `NAME=VALUE` pairs put in every vLLM server's environment. The model jobs print the attention
   backend each server chose, or that its log named none, and stop on a word that is not `NAME=VALUE`.
 - The documentation site, https://radical-collaboration.github.io/autonmi/, for the latest release. The release

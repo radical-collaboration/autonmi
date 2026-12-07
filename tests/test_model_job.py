@@ -45,8 +45,9 @@ STANDINS = {
     ' echo "$*|$(env | grep ^APPTAINERENV_ | sort | tr "\\n" " ")" >> "$STANDIN_LOG";'
     ' [ -n "${APPTAINERENV_FAKE_BACKEND:-}" ] && echo "Overriding with $APPTAINERENV_FAKE_BACKEND for now";'
     " exec sleep 300",
-    # every server is healthy at once, unless the test says otherwise
-    "curl": 'sleep 0.3; [ ! -e "$STANDIN_LOG.unhealthy" ]',  # the pause: a server logs before it is healthy
+    # every server is healthy at once, unless the test says otherwise: none is, or none once a second one has started
+    "curl": 'sleep 0.3; [ ! -e "$STANDIN_LOG.unhealthy" ] || exit 1;'  # the pause: a server logs before it is healthy
+    ' [ ! -e "$STANDIN_LOG.hold" ] || [ "$(wc -l < "$STANDIN_LOG")" -lt 2 ]',
 }
 
 
@@ -262,3 +263,30 @@ def test_the_amd_job_stops_while_a_server_starts(tmp_path):
     until(log.exists, "the job did not start a server")
     out = stop(proc, fleet)
     assert proc.returncode == 0 and "before every server was ready" in out and not (fleet / "endpoints").exists()
+
+
+def test_the_amd_job_starts_its_first_server_alone_and_the_others_together(tmp_path):
+    (tmp_path / "job").mkdir()
+    unhealthy, hold = (tmp_path / "job" / f"vllm-calls.log.{x}" for x in ("unhealthy", "hold"))
+    unhealthy.touch()
+    hold.touch()
+    proc, fleet, log = start(
+        tmp_path / "job", "", None, AMD | {"TMPDIR": str(tmp_path), "ROCR_VISIBLE_DEVICES": "0,1,2"}, "model-rocm.sh"
+    )
+    try:
+        until(log.exists, "the job did not start a server")
+        time.sleep(1)
+        assert len(log.read_text().splitlines()) == 1  # the others wait for the first
+        unhealthy.unlink()
+        # the second server does not answer, and the third starts all the same
+        until(lambda: len(log.read_text().splitlines()) == 3, "the job did not start the other servers together")
+        assert not (fleet / "endpoints").exists()
+        hold.unlink()
+        until_ready(proc, fleet)
+        ports = [line.rsplit(":", 1)[1] for line in (fleet / "endpoints").read_text().splitlines()]
+    finally:
+        out = stop(proc, fleet)
+    assert len(set(ports)) == 3
+    assert [out.index(f"vLLM {i} (GPU {i}) ready") for i in range(3)] == sorted(
+        out.index(f"vLLM {i} (") for i in range(3)
+    )

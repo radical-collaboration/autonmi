@@ -116,8 +116,8 @@ tensor parallelism: with `AUTONMI_TP` set, it stops.
   reach `jobs/model.sh`'s servers, but not these. Use `AUTONMI_VLLM_ENV`.
 - `gpu.csv` has `rocm-smi`'s columns, not `nvidia-smi`'s: time, card, use, memory total and memory
   used, every two seconds.
-- The job's servers share one compile cache, on the node's local disk (`VLLM_CACHE_ROOT`), which the
-  first server fills. The job removes it with the servers' homes when it stops, also when Slurm ends
+- The job's servers share one compile cache, on the node's local disk (`VLLM_CACHE_ROOT`). The first
+  server starts alone and fills it; the others then start together. The job removes it with the servers' homes when it stops, also when Slurm ends
   it (`scancel`, the time limit).
 - A server that dies can leave vLLM's engine running, holding the GPU's memory. Each server runs in a
   process group of its own, and the job ends the whole group before it restarts the server.
