@@ -9,6 +9,7 @@ Each agent asks the model how many simulations to run (the stub answers 3 or 4, 
 from __future__ import annotations
 
 import asyncio
+import json
 import multiprocessing
 import os
 import time
@@ -474,6 +475,14 @@ def test_a_share_of_the_agents_may_miss(tmp_path, local_campaign):
     campaign = local_campaign(toy, tmp_path / "too-many", check=True, populations=2, agents_may_miss=0.2)
     check = {c.name: c for c in campaign.checks}["every_done_agent_has_its_result"]
     assert not check.ok and check.missed == 2 and check.detail["count"] == 2
+    # app/checks.json records the count and the allowance of the checks that count their agents
+    written = {c["name"]: c for c in json.loads((tmp_path / "too-many" / "run" / "app" / "checks.json").read_text())}
+    assert {k: written["every_done_agent_has_its_result"][k] for k in ("ok", "missed", "allowed")} == {
+        "ok": False,
+        "missed": 2,
+        "allowed": 1,
+    }
+    assert "missed" not in written["every_agent_has_a_row"]
 
     with pytest.raises(ValueError, match="agents_may_miss"):
         local_campaign(toy, tmp_path / "refused", populations=2, agents_may_miss=1.5)

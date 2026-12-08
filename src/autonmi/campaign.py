@@ -662,11 +662,12 @@ class Campaign:
         `every_agent_has_a_row`, `every_done_agent_has_its_result`, without `app`
         `population_telemetry_complete`, and with `calls` the checks of the calls
         (`autonmi.calls.checks`). A check that counts the agents it found at fault (`Check.missed`)
-        passes when `config.agents_may_miss` allows that many; its detail then gives the count,
-        the allowance and what it found. Write them all into `app/checks.json`, keep them in
-        `checks`, and emit each as an `autonmi.Check` event on the engine's telemetry, when it has
-        one. With `app`, register the run's components and checks with it, so that the run's
-        `app.verify()` checks the whole run.
+        passes when it found at least one and `config.agents_may_miss` allows that many; its detail
+        then gives the count, the allowance and what it found. Write them all into
+        `app/checks.json`, with `missed` and `allowed` for the checks that count their agents,
+        passed or failed, keep them in `checks`, and emit each as an `autonmi.Check` event on the
+        engine's telemetry, when it has one. With `app`, register the run's components and checks
+        with it, so that the run's `app.verify()` checks the whole run.
 
         Returns:
             Whether every check passed.
@@ -696,7 +697,11 @@ class Campaign:
             )
         allowed = int(self.config.agents_may_miss * len(expected))
         self.checks = checks = [_within(c, allowed) for c in checks]
-        out = [{"name": c.name, "ok": c.ok, "detail": c.detail} for c in checks]
+        out = [
+            {"name": c.name, "ok": c.ok, "detail": c.detail}
+            | ({} if c.missed is None else {"missed": c.missed, "allowed": allowed})
+            for c in checks
+        ]
         (self.run_dir / "app").mkdir(parents=True, exist_ok=True)
         (self.run_dir / "app" / "checks.json").write_text(json.dumps(out, indent=1, default=str) + "\n")
         _emit_checks(self.flow, checks)

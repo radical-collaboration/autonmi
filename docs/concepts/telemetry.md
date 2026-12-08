@@ -44,7 +44,8 @@ process, as the example mini-app does, for each run to have its export.
 `every_done_agent_has_its_result` and the toys' checks count the agents they find at fault
 (`Check.missed`). With `CampaignConfig.agents_may_miss`, a share of the agents, such a check passes
 when it finds at most that share at fault; its detail then gives `missed`, `allowed` and, as `found`,
-what it found. The default, 0, fails the run on one agent. A model server's agents are not all right:
+what it found. `app/checks.json` gives every such check's `missed` and `allowed`, passed or failed.
+The default, 0, fails the run on one agent. A model server's agents are not all right:
 some reach their limit of model calls, end without their result, or deliver a wrong one. An
 application's check takes part by giving its `Check` the count. A failed check that gives 0 failed
 for another reason, and fails the run at any share.
