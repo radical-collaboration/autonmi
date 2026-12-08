@@ -100,8 +100,8 @@ class Pipeline:
             turns Qwen3's thinking off. Empty: none, so a model whose template thinks by default, as
             Qwen3's does, thinks (on the local side, `ModelSettings.thinking_off` turns it off by
             default). They need a Dragon whose agents take them and a RHAPSODY whose
-            `DragonAgentOptions` has `chat_template_kwargs` (radical-cybertools/rhapsody#202, not
-            merged yet); without either, the campaign refuses them (`require`).
+            `DragonAgentOptions` has `chat_template_kwargs` (radical-cybertools/rhapsody#202, in no
+            release yet); without either, the campaign refuses them (`require`).
 
     Raises:
         ValueError: `name` is empty, `model`, `hardware` or `chat_template_kwargs` is not a dict, or

@@ -88,7 +88,8 @@ pieces that `requirements-remote.txt` does not pin:
 
 - RHAPSODY's `DragonAgentOptions` with its `chat_template_kwargs` field, which
   [radical-cybertools/rhapsody#202](https://github.com/radical-cybertools/rhapsody/pull/202) adds, with
-  `reply_format_prompt`, and which is not merged yet: install RHAPSODY from that pull request;
+  `reply_format_prompt`, and which is merged into RHAPSODY's `develop/autonmi` branch but in no release
+  yet: install RHAPSODY from that branch;
 - a Dragon build whose agents' `AgentSpec` takes `chat_template_kwargs`.
 
 Without either, the campaign refuses a pipeline that sets them (`ImportError`, naming what lacks them),
