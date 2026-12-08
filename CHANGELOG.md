@@ -46,9 +46,6 @@ AUTONMI's notable changes, newest first, in the format of [Keep a Changelog](htt
   without reporting is nudged once.
 - `examples/miniapp.py --max-tokens` defaults to 4096, from 512, which a model that reasons before it
   answers can spend on reasoning alone.
-
-### Changed
-
 - Flowgentic 0.7.2 or later (`flowgentic[mcp]>=0.7.2,<0.8`), pinned in `requirements.txt`. Flowgentic 0.7.1
   fails to import with `opentelemetry-api` 1.46.0, which takes `get_logger`'s version by keyword only, and warns
   with 1.46.1, which deprecates `opentelemetry._logs`; 0.7.2 imports with both and does not warn.
