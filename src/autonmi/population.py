@@ -116,19 +116,19 @@ class PopulationConfig:
         conversations: Tool-calling agents only. Whether the population writes the conversation of
             every agent that did not end `done` with its result (its row's `finished`) to
             `app/conversations-p<index>.jsonl`. It keeps every agent's messages until its agents
-            have ended; not those of the runs it serves for calls (`calls`).
+            have ended; not those of the runs it serves for calls (`calls`). Not with `remote`.
         model: The model servers (`autonmi.models.wait_for_servers`). None: the application's stub.
         otel: OpenTelemetry settings: the population configures an export with them in its process,
             into `otel/p<index>/`. The campaign sets them under Dragon, where that process is the
             population's own. None: the population configures none; locally the campaign configures
             one for its process.
         remote: Experimental. The agents run on the remote side, on the campaign's agent backend,
-            which makes their model calls (`autonmi.remote.RemoteAgents`): not with `model`, `gpus`
-            or scripted agents. None: on the local side, on Flowgentic's loop and the population's
-            fleet.
+            which makes their model calls (`autonmi.remote.RemoteAgents`): not with `model`, `gpus`,
+            `conversations` or scripted agents. None: on the local side, on Flowgentic's loop and
+            the population's fleet.
 
     Raises:
-        ValueError: `gpu_slots` is below 1; or `remote` with `model` or `gpus`.
+        ValueError: `gpu_slots` is below 1; or `remote` with `model`, `gpus` or `conversations`.
     """
 
     workers: int = 8
@@ -164,6 +164,11 @@ class PopulationConfig:
             raise ValueError("remote-side agents' model calls go to the engine's pipelines: give no model")
         if self.remote is not None and self.gpus:
             raise ValueError("remote-side populations take no gpus yet")
+        if self.remote is not None and self.conversations:
+            raise ValueError(
+                "remote-side agents' conversations are the engine's, and no runner here records them: "
+                "give conversations=False"
+            )
 
 
 @dataclass

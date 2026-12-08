@@ -107,4 +107,6 @@ writes `app/conversations-p<index>.jsonl`: one line for each agent whose row has
 The setting is off by default, since the population then keeps every agent's messages until its
 agents have ended. A real model's messages take more room than the stub's, which come to about
 1.6 KB per agent. The messages of the runs a population serves for calls (`calls`) are not kept.
-Scripted agents have no conversation, and the file is not written for them.
+Scripted agents have no conversation, and the file is not written for them. A remote-side
+population (`remote`) refuses the setting with a `ValueError`: the engine holds its agents'
+conversations, and no runner of the population records them.

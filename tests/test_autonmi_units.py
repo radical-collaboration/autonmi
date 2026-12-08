@@ -902,3 +902,20 @@ def test_runs_served_for_calls_keep_no_conversation():
     assert conversations.model_kwargs("a0", ours) == {"seed": 1}
     assert conversations.model_kwargs("a0@" + "0" * 32, served) == {"seed": 2}  # its own model_kwargs still
     assert conversations.messages == {"a0": ours}
+
+
+def test_a_remote_side_population_refuses_conversations():
+    """The engine holds remote-side agents' conversations, and no runner of the population records them.
+    The campaign's settings hold a `PopulationConfig`, so none can have both. It runs without the
+    remote side's commits (requirements-remote.txt)."""
+    import dataclasses
+
+    from autonmi.population import PopulationConfig
+    from autonmi.remote import RemoteAgents
+
+    remote = RemoteAgents(engine="rhapsody.testing.echo_agent:EchoAgentBackend")
+    with pytest.raises(ValueError, match="conversations=False"):
+        PopulationConfig(remote=remote, conversations=True)
+    with pytest.raises(ValueError, match="conversations=False"):
+        dataclasses.replace(PopulationConfig(remote=remote), conversations=True)
+    assert not PopulationConfig(remote=remote).conversations and PopulationConfig(conversations=True).conversations

@@ -38,7 +38,7 @@ configure the job scripts, the tests and debugging.
 | `gpus` | None | this population's GPUs; give the campaign's `simulation_gpus` instead |
 | `gpu_slots` | 1 | simulations at once on each GPU |
 | `max_live` | None | agents live at once, suspended ones included; None: all |
-| `conversations` | False | tool-calling agents: write the conversation of every agent that did not end `done` with its result to `app/conversations-p<index>.jsonl` |
+| `conversations` | False | tool-calling agents on the local side: write the conversation of every agent that did not end `done` with its result to `app/conversations-p<index>.jsonl`; not with `remote` |
 | `stagger_batch`, `stagger_interval_s` | 100, 0.5 | agents started per batch, and seconds between batches |
 | `gc_threshold` | 100,000 | the collector's first threshold |
 | `cap_tokens`, `cap_requests` | 235,000, 96 | admission per model replica, across every population; `cap_tokens=0` counts requests only |
