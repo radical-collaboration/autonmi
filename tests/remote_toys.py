@@ -375,13 +375,21 @@ class FakeDragon:
     start (`specs`), and each backend's shutdown, in order (`shutdowns`). The agents are echo agents
     on `hosts`; each pipeline's input queue is the string `"queue of <its name>"`; Dragon's model and
     hardware configs are dataclasses of the fields the tests give, which refuse others, as Dragon's
-    do, and its batching config a namespace; `DragonAgentOptions` is RHAPSODY's own. A pipeline
-    named in `fail_pipeline` fails as it starts; a backend named in `fail_shutdown` raises at each
-    shutdown, and one named in `cancel_shutdown` is cancelled at its first.
+    do, and its batching config a namespace. `chat_template_kwargs` names the parts that take a
+    pipeline's chat template arguments: with `"options"`, `DragonAgentOptions` is one with that field
+    too, as a RHAPSODY that passes them has, else RHAPSODY's own; with `"spec"`, Dragon's `AgentSpec`
+    has that field, as a Dragon whose agents take them has. A pipeline named in `fail_pipeline` fails
+    as it starts; a backend named in `fail_shutdown` raises at each shutdown, and one named in
+    `cancel_shutdown` is cancelled at its first.
     """
 
     def __init__(
-        self, hosts=("node-0",), fail_pipeline: str | None = None, fail_shutdown=(), cancel_shutdown=()
+        self,
+        hosts=("node-0",),
+        fail_pipeline: str | None = None,
+        fail_shutdown=(),
+        cancel_shutdown=(),
+        chat_template_kwargs=(),
     ) -> None:
         import asyncio
         import dataclasses
@@ -469,6 +477,18 @@ class FakeDragon:
         class HardwareConfig:
             num_gpus: int = -1
 
+        @dataclasses.dataclass(frozen=True)
+        class OptionsWithKwargs(DragonAgentOptions):
+            chat_template_kwargs: dict | None = None
+
+        @dataclasses.dataclass
+        class AgentSpec:  # Dragon's, of which the start uses none: RHAPSODY's backend makes them
+            agent_id: str
+
+        @dataclasses.dataclass
+        class AgentSpecWithKwargs(AgentSpec):
+            chat_template_kwargs: dict | None = None
+
         def fail(name: str) -> None:
             if name in cancel_shutdown and fake.shutdowns.count(name) == 1:
                 raise asyncio.CancelledError
@@ -480,7 +500,8 @@ class FakeDragon:
             DragonExecutionBackend=Batch,
             DragonVllmInferenceBackend=Pipeline,
             DragonAgentBackend=Agents,
-            DragonAgentOptions=DragonAgentOptions,
+            DragonAgentOptions=OptionsWithKwargs if "options" in chat_template_kwargs else DragonAgentOptions,
+            DragonAgentSpec=AgentSpecWithKwargs if "spec" in chat_template_kwargs else AgentSpec,
             ModelConfig=ModelConfig,
             HardwareConfig=HardwareConfig,
             BatchingConfig=SimpleNamespace,

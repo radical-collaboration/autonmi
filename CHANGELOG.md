@@ -27,11 +27,14 @@ AUTONMI's notable changes, newest first, in the format of [Keep a Changelog](htt
   the Dragon launcher runs on one node, and stops the agents first and the Batch runtime last. Each agent's
   spec maps every host to its pipeline's input queue, and its MCP server waits `turn_timeout_s` for a tool
   call (RHAPSODY's default, 5 s, would end a longer one). The Hugging Face token comes from `HF_TOKEN`.
+  A pipeline's `chat_template_kwargs`, such as `{"enable_thinking": False}`, go to the model's chat
+  template on every model call of its agents. They need a Dragon whose agents take them and a RHAPSODY
+  whose Dragon agent options pass them on; the campaign refuses them before it starts when either does not.
   `RemoteAgents.engine` is required; Dragon's engine needs `pipelines`. With another engine, the campaign
-  refuses Dragon's settings (`max_history_messages`, `start_timeout_s`, `batch`, a pipeline's `model` and
-  `hardware`), and it warns for the fleet's settings on every engine. Pipelines on one node share its first
-  GPUs. Not yet: Dragon's engine on several nodes, the runtime `"dragon"` for remote-side populations, calls
-  between agents, GPUs for simulations. Clause C11 reserves the store's `remote/` keys; C16 leaves
+  refuses Dragon's settings (`max_history_messages`, `start_timeout_s`, `batch`, a pipeline's `model`,
+  `hardware` and `chat_template_kwargs`), and it warns for the fleet's settings on every engine. Pipelines
+  on one node share its first GPUs. Not yet: Dragon's engine on several nodes, the runtime `"dragon"` for
+  remote-side populations, calls between agents, GPUs for simulations. Clause C11 reserves the store's `remote/` keys; C16 leaves
   `REMOTE_ROW_FIELDS` out, as the conformance kit runs the local side.
 - A campaign's agents can call each other (`autonmi.calls`, `CampaignConfig.calls`), over a2a-hpc, an A2A
   transport for HPC that is not on PyPI: install it from its repository where calls are on
