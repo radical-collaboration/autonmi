@@ -41,7 +41,8 @@ Dragon release has yet, with its inference package (`dragon.ai.inference`) and v
 stands in for the model; and `aiohttp`, the one package that RHAPSODY's Dragon backends import besides
 Dragon. Install `aiohttp` alone (`pip install aiohttp`), not RHAPSODY's `ai` or `dragon` extras: they
 install Dragon from PyPI (`dragonhpc`), and the `ai` extra also PyTorch and vLLM built for CUDA, over the
-site's own Dragon and vLLM, such as a ROCm build.
+site's own Dragon and vLLM, such as a ROCm build. A pipeline's `chat_template_kwargs` need more, a
+RHAPSODY from an open pull request among them ([Turn it on](#turn-it-on)).
 
 Without them, a campaign with remote-side populations raises `ImportError` as it is made, saying what is
 missing; a population whose agents have tools raises it without the tool bridge. The campaign also
@@ -78,6 +79,23 @@ remote = RemoteAgents(
 The campaign keeps the runtime `"local"`, and its script runs under the Dragon launcher, on one node:
 `dragon -s script.py`. A model that needs a Hugging Face token reads it from `HF_TOKEN`.
 
+A pipeline's `chat_template_kwargs` go to the model's chat template on every model call of its agents:
+`Pipeline("qwen", {"model_name": "Qwen/Qwen3-8B"}, chat_template_kwargs={"enable_thinking": False})`
+turns Qwen3's thinking off. Without them, a model whose template thinks by default, as Qwen3's does,
+thinks on the remote side, where the local side turns thinking off by default (`ModelSettings.thinking_off`).
+They are the pipeline's, so agents that think and agents that do not need two pipelines. They need two
+pieces that `requirements-remote.txt` does not pin:
+
+- RHAPSODY's `DragonAgentOptions` with its `chat_template_kwargs` field, which
+  [radical-cybertools/rhapsody#202](https://github.com/radical-cybertools/rhapsody/pull/202) adds, with
+  `reply_format_prompt`, and which is not merged yet: install RHAPSODY from that pull request;
+- a Dragon build whose agents' `AgentSpec` takes `chat_template_kwargs`.
+
+Without either, the campaign refuses a pipeline that sets them (`ImportError`, naming what lacks them),
+before anything starts; pipelines that set none run as before. Dragon checks the keys as each
+agent starts, and refuses those it sets from the request's other fields, such as `tools` and `messages`:
+every agent of that pipeline then fails to start.
+
 ## How a run goes
 
 - **The engine.** `Campaign.start_services` starts the engine in the campaign's process, in a RHAPSODY
@@ -103,8 +121,10 @@ The campaign keeps the runtime `"local"`, and its script runs under the Dragon l
   bounds the model calls of each turn, so a nudged agent may make up to twice `max_model_calls`, where a
   local-side agent makes at most that many over its run. The engine
   makes the model calls, so `model_kwargs` and `on_call` are not used; the population warns once when
-  they are set. `on_done` gets Flowgentic's `RemoteOutput`: the last turn's `answer`, and every turn's
-  record in `turns`.
+  they are set. On Dragon's engine, a pipeline's `chat_template_kwargs` reach the model's chat template,
+  to turn thinking off, say, the same on every call; `model_kwargs` that change from call to call have no
+  counterpart there. `on_done` gets Flowgentic's `RemoteOutput`: the last turn's `answer`, and every
+  turn's record in `turns`.
 - **Tools.** When the application's agent has tools, each population serves them with Flowgentic's
   `ToolBridge`, over the population's tool runtime, while its agents run. Each agent's spec names the
   bridge's URL for that agent, `http://<bridge_host>:<port>/agents/<agent id>/mcp`, with the bridge's
@@ -122,8 +142,9 @@ The campaign keeps the runtime `"local"`, and its script runs under the Dragon l
   population, or one per population, and `assign`, `"module:function"` of an agent's id, picks one per
   agent in its place. On Dragon's engine the name picks the vLLM pipeline the agent's model calls go to:
   its spec's Dragon options (`DragonAgentOptions`) map every host of the Batch runtime to that pipeline's
-  input queue, and set `max_history_messages`. The agents of one pipeline share those options. On another
-  engine the name is a label in the rows.
+  input queue, and set `max_history_messages` and the pipeline's `chat_template_kwargs`, when it gives
+  them. The agents of one pipeline share those options. On another engine the name is a label in the
+  rows.
 - **GPUs.** Dragon places every pipeline on the first GPUs of its nodes (`hardware`'s `num_gpus`, all of
   them by default), so pipelines on one node share GPUs. vLLM takes 95% of a GPU's memory by default:
   give each pipeline a `gpu_memory_utilization` in its `model` that leaves room for the others, such as
@@ -141,8 +162,8 @@ A campaign refuses, before it writes anything, remote-side populations with:
   process, which holds the engine's session, so Dragon's engine runs with the runtime `"local"`, under
   the Dragon launcher;
 - with another engine, Dragon's settings: `max_history_messages`, `start_timeout_s` or `batch` other
-  than their defaults, or a pipeline's `model` or `hardware` (`ValueError`). That engine would
-  not use them;
+  than their defaults, or a pipeline's `model`, `hardware` or `chat_template_kwargs` (`ValueError`).
+  That engine would not use them;
 - a population `backend` other than `"concurrent"`: remote-side populations run in the campaign's
   process;
 - calls between agents (`CampaignConfig.calls`). A turn runs to its end: an agent whose turn waits on a
@@ -152,10 +173,10 @@ A campaign refuses, before it writes anything, remote-side populations with:
 
 `RemoteAgents` refuses Dragon's engine without pipelines, a pipeline whose `model` names no
 `model_name`, and a `stop_timeout_s` of zero, and refuses any timeout that is not a finite number.
-`Pipeline` refuses a `model` or `hardware` that is not a dict, and a `model` with `hf_token`, which
-`campaign.json` would record. On Dragon's engine, the campaign refuses a field that Dragon's
-`ModelConfig` or `HardwareConfig` does not have; Dragon checks the fields' values only as the pipeline
-starts. Dragon's engine runs on one node for now ([Scale](#scale)). On more, an agent with tools
+`Pipeline` refuses a `model`, `hardware` or `chat_template_kwargs` that is not a dict, and a `model`
+with `hf_token`, which `campaign.json` would record. On Dragon's engine, the campaign refuses a field
+that Dragon's `ModelConfig` or `HardwareConfig` does not have; Dragon checks the fields' values only as
+the pipeline starts. Dragon's engine runs on one node for now ([Scale](#scale)). On more, an agent with tools
 needs a `bridge_host` that every host reaches: a population refuses a loopback address there.
 
 `PopulationConfig` refuses `remote` with `model` (the model calls are the engine's), with `gpus`, and

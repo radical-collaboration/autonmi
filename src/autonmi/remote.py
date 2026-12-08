@@ -61,8 +61,9 @@ RETAINED_TURNS = 1000
 none kept, and a long run's kept turns, each with its messages, would fill the campaign's memory."""
 
 DRAGON_SETTINGS: tuple[str, ...] = ("max_history_messages", "start_timeout_s", "batch")
-"""`RemoteAgents`' settings that only Dragon's engine uses, with a pipeline's `model` and `hardware`:
-with another engine, the campaign refuses any value but the default (`check_campaign`)."""
+"""`RemoteAgents`' settings that only Dragon's engine uses, with a pipeline's `model`, `hardware` and
+`chat_template_kwargs`: with another engine, the campaign refuses any value but the default
+(`check_campaign`)."""
 
 FLEET_SETTINGS: tuple[str, ...] = ("cap_requests", "cap_tokens", "reply_reserve", "stub_replicas")
 """`PopulationConfig`'s settings for the fleet, which remote-side agents' model calls do not go through:
@@ -94,21 +95,30 @@ class Pipeline:
         model: Under Dragon, the fields of Dragon's `ModelConfig` (which RHAPSODY re-exports) for the
             pipeline's vLLM, such as `{"model_name": "Qwen/Qwen3-8B"}`.
         hardware: Under Dragon, the fields of Dragon's `HardwareConfig`: its GPUs and nodes.
+        chat_template_kwargs: Under Dragon, the arguments of the model's chat template that every
+            model call of the pipeline's agents carries, such as `{"enable_thinking": False}`, which
+            turns Qwen3's thinking off. Empty: none, so a model whose template thinks by default, as
+            Qwen3's does, thinks (on the local side, `ModelSettings.thinking_off` turns it off by
+            default). They need a Dragon whose agents take them and a RHAPSODY whose
+            `DragonAgentOptions` has `chat_template_kwargs` (radical-cybertools/rhapsody#202, not
+            merged yet); without either, the campaign refuses them (`require`).
 
     Raises:
-        ValueError: `name` is empty, `model` or `hardware` is not a dict, or `model` holds `hf_token`.
+        ValueError: `name` is empty, `model`, `hardware` or `chat_template_kwargs` is not a dict, or
+            `model` holds `hf_token`.
     """
 
     name: str
     model: dict = field(default_factory=dict)
     hardware: dict = field(default_factory=dict)
+    chat_template_kwargs: dict = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         if not isinstance(self.name, str) or not self.name:
             raise ValueError(f"pipeline name {self.name!r}: give a non-empty name")
-        for what in ("model", "hardware"):
+        for what in ("model", "hardware", "chat_template_kwargs"):
             if not isinstance(getattr(self, what), dict):
-                raise ValueError(f"pipeline {self.name!r}: give {what} as a dict of fields")
+                raise ValueError(f"pipeline {self.name!r}: give {what} as a dict")
         if "hf_token" in self.model:
             raise ValueError(
                 f"pipeline {self.name!r}: give the Hugging Face token in HF_TOKEN, not in model, "
@@ -168,7 +178,8 @@ class RemoteAgents:
             `"rhapsody.testing.echo_agent:EchoAgentBackend"`, the echo engine for tests.
         pipelines: The inference pipelines. Under Dragon, the campaign starts each one, and needs at
             least one. An engine that a factory gives ignores them: the names are then labels in
-            the rows, and a pipeline's `model` and `hardware` must stay empty (`check_campaign`).
+            the rows, and a pipeline's `model`, `hardware` and `chat_template_kwargs` must stay empty
+            (`check_campaign`).
         pipeline: The pipeline of every population's agents, or one per population, in order. Not
             used with `assign`.
         assign: `"module:function"` of an agent's id that returns the name of its pipeline, in place
@@ -275,7 +286,9 @@ def require(remote: RemoteAgents | None = None) -> None:
     own), and Dragon's agent package (`dragon.ai.agent.batch`).
 
     Raises:
-        ImportError: A piece is missing, or `engine` or `assign` names a module that is.
+        ImportError: A piece is missing, or `engine` or `assign` names a module that is; or, under
+            Dragon, a pipeline gives `chat_template_kwargs`, which RHAPSODY's Dragon agent options
+            or Dragon's `AgentSpec` do not take.
         AttributeError: `engine` or `assign` names nothing in its module.
         ValueError: `engine` or `assign` names something that is not callable; or, under Dragon, a
             pipeline's `model` or `hardware` names a field that Dragon's configs do not have.
@@ -307,7 +320,9 @@ def _require_dragon(remote: RemoteAgents) -> None:
     """Raise unless Dragon's engine can start with `remote`'s pipelines (`require`).
 
     RHAPSODY's Dragon backends, Dragon's agent package and its inference package must be there, and
-    Dragon's configs must take each pipeline's fields.
+    Dragon's configs must take each pipeline's fields. When a pipeline gives `chat_template_kwargs`,
+    RHAPSODY's `DragonAgentOptions` and Dragon's `AgentSpec` must take them: else every agent of that
+    pipeline would fail as it starts, once the pipelines had loaded their models.
     """
     try:
         d = _dragon()
@@ -327,6 +342,18 @@ def _require_dragon(remote: RemoteAgents) -> None:
             "remote-side agents on Dragon need Dragon's inference package (dragon.ai.inference), which "
             "runs the pipelines"
         )
+    asked = [p.name for p in remote.pipelines if p.chat_template_kwargs]
+    if asked:
+        parts = (("RHAPSODY's DragonAgentOptions", d.DragonAgentOptions), ("Dragon's AgentSpec", d.DragonAgentSpec))
+        lacking = [
+            n for n, cls in parts if cls is None or "chat_template_kwargs" not in inspect.signature(cls).parameters
+        ]
+        if lacking:
+            raise ImportError(
+                f"pipelines {asked} give chat_template_kwargs, which {' and '.join(lacking)} do not take: install "
+                "a Dragon whose agents take chat template arguments and a RHAPSODY whose DragonAgentOptions has "
+                "chat_template_kwargs (radical-cybertools/rhapsody#202)"
+            )
     for p in remote.pipelines:  # Dragon's configs check their values only as a pipeline starts
         try:
             d.ModelConfig(**_model_fields(p))
@@ -357,7 +384,10 @@ def check_campaign(remote: RemoteAgents, config: Any) -> None:
     if remote.engine != "dragon":
         given = [n for n in DRAGON_SETTINGS if getattr(remote, n) != _default(RemoteAgents, n)]
         given += [
-            f"pipeline {p.name!r}'s {w}" for p in remote.pipelines for w in ("model", "hardware") if getattr(p, w)
+            f"pipeline {p.name!r}'s {w}"
+            for p in remote.pipelines
+            for w in ("model", "hardware", "chat_template_kwargs")
+            if getattr(p, w)
         ]
         if given:
             raise ValueError(
@@ -421,7 +451,9 @@ def _resolve_bridge_host(host: str) -> None:
 
 
 def _dragon() -> SimpleNamespace:
-    """RHAPSODY's Dragon backends and Dragon's configs, imported on use (the tests replace this).
+    """RHAPSODY's Dragon backends and Dragon's configs and `AgentSpec`, imported on use (the tests replace this).
+
+    Dragon's `AgentSpec` is None without Dragon's agent package.
 
     Raises:
         ImportError: RHAPSODY has no Dragon agent backend (`rhapsody.backends.agents.dragon`).
@@ -435,11 +467,19 @@ def _dragon() -> SimpleNamespace:
     from rhapsody.backends.ai.vllm import DragonVllmInferenceBackend
     from rhapsody.backends.execution.dragon import DragonExecutionBackend
 
+    try:
+        from dragon.ai.agent import batch
+
+        agent_spec = batch.AgentSpec
+    except ImportError:  # `_require_dragon` names the missing package
+        agent_spec = None
+
     return SimpleNamespace(
         DragonExecutionBackend=DragonExecutionBackend,
         DragonVllmInferenceBackend=DragonVllmInferenceBackend,
         DragonAgentBackend=DragonAgentBackend,
         DragonAgentOptions=DragonAgentOptions,
+        DragonAgentSpec=agent_spec,
         ModelConfig=ModelConfig,
         HardwareConfig=HardwareConfig,
         BatchingConfig=BatchingConfig,
@@ -532,7 +572,8 @@ class AgentService:
         """Return the `AgentSpec.options` of an agent of `pipeline`: Dragon's options, or None.
 
         Under Dragon, the agents of one pipeline share one `DragonAgentOptions`, which names the
-        pipeline, maps each host to its input queue, and sets `max_history_messages`.
+        pipeline, maps each host to its input queue, and sets `max_history_messages` and the
+        pipeline's `chat_template_kwargs`, when it gives them.
         """
         return self._options.get(pipeline)
 
@@ -614,11 +655,14 @@ class AgentService:
             )
             started.append(agents)
             hosts = tuple(agents.hosts)
-            for name, llm in pipelines.items():  # one map per pipeline, shared by its agents
-                options[name] = d.DragonAgentOptions(
-                    inference_queues=dict.fromkeys(hosts, llm.input_queue()),
-                    pipeline=name,
+            for p in remote.pipelines:  # one set of options per pipeline, shared by its agents
+                # passed only when given: a RHAPSODY without the field still runs the others
+                kwargs = {"chat_template_kwargs": dict(p.chat_template_kwargs)} if p.chat_template_kwargs else {}
+                options[p.name] = d.DragonAgentOptions(
+                    inference_queues=dict.fromkeys(hosts, pipelines[p.name].input_queue()),
+                    pipeline=p.name,
                     max_history_messages=remote.max_history_messages,
+                    **kwargs,
                 )
         except BaseException as exc:  # noqa: BLE001 - raised again, once the backends are shut down
             # A backend whose start was cancelled is not in `started`: RHAPSODY's cannot be shut down then.
@@ -722,9 +766,13 @@ class RemoteSide:
         unused = [n for n, v in (("model_kwargs", agent.model_kwargs), ("on_call", agent.on_call)) if v]
         if unused:  # the engine makes the model calls: neither reaches them
             log.warning(
-                "population p%03d: remote-side agents' model calls are the engine's; %s not used",
+                "population p%03d: remote-side agents' model calls are the engine's; %s not used%s",
                 index,
                 " and ".join(unused),
+                "; under Dragon, a pipeline's chat_template_kwargs reach the model's chat template (to turn "
+                "thinking off, say)"
+                if agent.model_kwargs
+                else "",
             )
         from flowgentic.remote import RemoteRunner
 

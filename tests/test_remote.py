@@ -244,6 +244,7 @@ def test_local_only_settings_are_warned_about(local_campaign, tmp_path, caplog):
         campaign = local_campaign(Echoes(2, local_only=True), tmp_path, check=True, population=_remote())
     assert all(c.ok for c in campaign.checks)
     assert "model_kwargs and on_call not used" in caplog.text
+    assert "a pipeline's chat_template_kwargs reach the model's chat template" in caplog.text
 
 
 class _Kept(ToolToy):
@@ -377,6 +378,10 @@ def test_an_agent_with_tools_needs_the_tool_runtime_and_the_bridge(tmp_path, mon
         ({"population": _remote(start_timeout_s=10.0)}, ValueError),
         ({"population": _remote(pipelines=(Pipeline("default", model={"model_name": "m"}),))}, ValueError),
         ({"population": _remote(pipelines=(Pipeline("default", hardware={"num_gpus": 1}),))}, ValueError),
+        (
+            {"population": _remote(pipelines=(Pipeline("default", chat_template_kwargs={"enable_thinking": False}),))},
+            ValueError,
+        ),
         ({"population": _remote(batch={"num_nodes": 1})}, ValueError),
         (
             {"population": PopulationConfig(backend="dragon", remote=RemoteAgents(engine=ECHO))},
@@ -392,6 +397,7 @@ def test_an_agent_with_tools_needs_the_tool_runtime_and_the_bridge(tmp_path, mon
         "start-timeout",
         "pipeline-model",
         "pipeline-hardware",
+        "pipeline-chat-template-kwargs",
         "batch",
         "dragon-backend",
     ],
@@ -505,6 +511,7 @@ def test_remote_agents_refuse_settings_that_cannot_hold(settings, match):
         ({"name": "a", "model": {"model_name": "m", "hf_token": "x"}}, "HF_TOKEN"),
         ({"name": "a", "model": "Qwen/Qwen3-8B"}, "model as a dict"),
         ({"name": "a", "model": {"model_name": "m"}, "hardware": None}, "hardware as a dict"),
+        ({"name": "a", "chat_template_kwargs": [("enable_thinking", False)]}, "chat_template_kwargs as a dict"),
     ],
 )
 def test_a_pipeline_refuses_no_name_settings_not_in_a_dict_and_a_token(settings, match):
@@ -822,6 +829,58 @@ def test_dragon_s_engine_starts_a_batch_runtime_a_pipeline_each_and_the_agents(
     assert [p.model for p in PIPELINES] == models  # the start took a copy of each
     for path in campaign.run_dir.rglob("*"):  # the token is in no file of the run
         assert not path.is_file() or b"hf-secret" not in path.read_bytes(), path
+
+
+def test_a_pipeline_s_chat_template_kwargs_go_into_its_agents_dragon_options(tmp_path, fake_dragon):
+    fake_dragon(chat_template_kwargs=("options", "spec"))
+    off = {"enable_thinking": False}
+    a = Pipeline("a", {"model_name": "model-a"}, chat_template_kwargs=off)
+    service = AgentService(_dragon(pipelines=(a, PIPELINES[1])).remote, tmp_path)
+
+    async def main():
+        await service.start()
+        try:
+            return service.options("a"), service.options("b")
+        finally:
+            await service.stop()
+
+    options_a, options_b = asyncio.run(main())
+    assert options_a.chat_template_kwargs == off and options_a.chat_template_kwargs is not off  # a copy
+    assert options_b.chat_template_kwargs is None  # none given: none passed, as a RHAPSODY without the field needs
+
+
+@pytest.mark.parametrize(
+    ("parts", "lacking"),
+    [
+        (("options", "spec"), None),
+        (("spec",), "RHAPSODY's DragonAgentOptions do not"),
+        (("options",), "Dragon's AgentSpec do not"),
+        ((), "RHAPSODY's DragonAgentOptions and Dragon's AgentSpec do not"),
+    ],
+)
+def test_chat_template_kwargs_need_a_dragon_and_a_rhapsody_that_take_them(tmp_path, fake_dragon, parts, lacking):
+    from autonmi import Campaign, CampaignConfig
+
+    @dataclasses.dataclass(frozen=True)
+    class Options:  # RHAPSODY's Dragon agent options before they took chat_template_kwargs
+        inference_queues: dict | None = None
+        pipeline: str = "default"
+        max_history_messages: int | None = None
+
+    fake = fake_dragon(chat_template_kwargs=parts)
+    if "options" not in parts:
+        fake.ns.DragonAgentOptions = Options
+    a = Pipeline("a", {"model_name": "m"}, chat_template_kwargs={"enable_thinking": False})
+    population = _dragon(pipelines=(a,), pipeline="a")
+    config = CampaignConfig(run_dir=str(tmp_path / "run"), telemetry=None, populations=2, population=population)
+    if lacking is None:
+        Campaign(None, Echoes(2), config)  # both take them: the campaign is made
+        return
+    with pytest.raises(ImportError, match=rf"pipelines \['a'\] give chat_template_kwargs, which {lacking} take"):
+        Campaign(None, Echoes(2), config)
+    assert not (tmp_path / "run").exists()
+    b = Pipeline("a", {"model_name": "m"})  # none given: nothing to take, the campaign is made
+    Campaign(None, Echoes(2), dataclasses.replace(config, population=_dragon(pipelines=(b,), pipeline="a")))
 
 
 def test_a_dragon_start_that_fails_shuts_down_what_started(tmp_path, fake_dragon):
