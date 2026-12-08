@@ -228,6 +228,21 @@ def test_chat_template_args_take_only_a_json_object(capsys):
         assert "--chat-template-args" in err and why in err, err
 
 
+def test_agents_may_miss_takes_only_a_share(capsys):
+    """`--agents-may-miss` takes a share from 0 to 1; the parser refuses any other value, before
+    anything starts."""
+    miniapp = _example()
+    assert miniapp.parse([]).agents_may_miss == 0.0
+    assert [miniapp.parse(["--agents-may-miss", v]).agents_may_miss for v in ("0", "0.1", "1")] == [0.0, 0.1, 1.0]
+    refused = dict.fromkeys(("1.5", "-0.1", "nan", "inf"), "a share is from 0 to 1")
+    for value, why in {**refused, "a tenth": "not a number"}.items():
+        with pytest.raises(SystemExit) as exited:
+            miniapp.parse(["--agents-may-miss", value])
+        assert exited.value.code == 2
+        err = capsys.readouterr().err
+        assert "--agents-may-miss" in err and why in err, err
+
+
 def _rhapsody_reuses_event_loops() -> bool:
     """Whether this RHAPSODY's Concurrent backend has rhapsody#163's reuse_event_loop."""
     import inspect

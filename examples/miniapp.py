@@ -69,6 +69,17 @@ def json_object(text: str) -> dict:
     return value
 
 
+def share(text: str) -> float:
+    """Parse `--agents-may-miss`: a share, from 0 to 1, refused here rather than after the launcher starts."""
+    try:
+        value = float(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"not a number: {text!r}") from None
+    if not 0 <= value <= 1:
+        raise argparse.ArgumentTypeError(f"a share is from 0 to 1, not {text!r}")
+    return value
+
+
 def parse(argv=None) -> argparse.Namespace:
     """Parse the command line."""
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -121,7 +132,7 @@ def parse(argv=None) -> argparse.Namespace:
     p.add_argument("--timeout", type=float, default=None, help="seconds the populations may run, all together")
     p.add_argument(
         "--agents-may-miss",
-        type=float,
+        type=share,
         default=0.0,
         metavar="SHARE",
         help="share of the agents, from 0 to 1, that a check of the agents one by one may find at fault and "
