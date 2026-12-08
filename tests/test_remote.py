@@ -205,9 +205,10 @@ def test_turns_without_usage_pass_the_usage_check(tmp_path):
                 service, RemoteAgents(engine=ECHO), ToolAgent(system_prompt="Echo.", tools=[]), 0, None, None
             )
             messages = [{"role": "assistant", "content": "a"}, {"role": "tool"}, {"role": "assistant", "content": "b"}]
-            result = SimpleNamespace(new_messages=messages)
-            for n, state in enumerate(("DONE", "FAILED")):
+            # as Dragon's: a turn that ends gives its messages, a failed one none
+            for n, (state, new) in enumerate((("DONE", messages), ("FAILED", []))):
                 turn = {"agent_id": "a0", "n": n, "key": f"t/{n}", "uid": f"u/{n}", "state": state}
+                result = SimpleNamespace(new_messages=new)
                 side.on_turn(SimpleNamespace(**turn, result=result, usage=None, session_ended=False))
             side.on_turn(
                 SimpleNamespace(
@@ -226,7 +227,7 @@ def test_turns_without_usage_pass_the_usage_check(tmp_path):
             await service.stop()
 
     row, stats = asyncio.run(main())
-    assert (row["model_calls"], row["prompt_tokens"], row["usage_partial"]) == (4, 0, 0)
+    assert (row["model_calls"], row["prompt_tokens"], row["usage_partial"]) == (2, 0, 0)
     assert stats["usage_missing"] == 2 and stats["usage_partial"] == 0
     runner = {"agents_started": 1, "start_failures": 0, "agents_stopped": 1, "stop_failures": 0, "unstopped": {}}
     found = {c.name: c for c in checks([PopulationResult(0, 1, [], {"runner": runner, "remote": stats})])}

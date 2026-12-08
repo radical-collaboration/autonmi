@@ -223,7 +223,9 @@ Every remote-side agent's row has AUTONMI's usual fields, with:
 
 - `model_calls`: the engine's model calls, summed over the agent's turns. A turn whose usage the engine
   did not report, as Dragon's agents report none, counts the assistant messages it added, one per model
-  call;
+  call of a turn that ends. Dragon returns no messages for a failed turn (a model error, its timeout,
+  its limit of model calls), so its calls count none, and a final answer Dragon asks again for, as it
+  was cut short, counts one call of two: on Dragon's engine the count is a lower bound;
 - `model_wait_s` and `model_service_s`: None, as the engine reports no times per model call;
 - `suspensions`: 0, as no remote-side turn suspends today.
 
@@ -248,7 +250,9 @@ by kind and by end, the requests it refused, and its set-up errors. The run dire
 the session's files, and `remote/service.json` the engine's agents by state as its stop began, what the
 stop raised, and on Dragon's engine the Batch runtime's hosts and the pipelines. In the store, the runner
 keeps each live agent's state under `remote/p<index>/`, AUTONMI's prefix (C11), and deletes it when the
-agent ends.
+agent ends. Flowgentic's runner counts a turn without usage as partial in its own `runner` counts, with no
+model calls or tokens; AUTONMI's `remote` counts it in `usage_missing`, and its rows count its calls from
+its messages.
 
 The campaign adds four checks:
 

@@ -14,7 +14,7 @@ pipelines, an agent whose calls went to the other population's pipeline shows in
 GPU and no model are needed.
 
 The report holds the rows, the run's checks, each population's stats, the engine's
-`service.json`, each pipeline's own report, by name, the token counts of one model call, and what
+`service.json`, each pipeline's own report, by name, and what
 the run left on this node: Dragon processes and `/dev/shm` entries made since it started.
 
 The process ends with `os._exit` once the report is written, as `dragon_recovery.py` does.

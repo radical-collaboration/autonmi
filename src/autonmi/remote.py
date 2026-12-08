@@ -189,10 +189,10 @@ class RemoteAgents:
             limit.
         max_history_messages: Under Dragon, the messages an agent keeps in its context, at least 1;
             None: all. Another engine keeps them all: the campaign refuses another value with it.
-        start_timeout_s: Under Dragon, passed to RHAPSODY's `DragonAgentBackend`. Its agents start
-            through Dragon's `start_agents`, which does not wait for a start: a session that cannot
-            start fails its agent's first turn. Another engine has no such setting: the campaign
-            refuses another value than the default with it.
+        start_timeout_s: Under Dragon, passed to RHAPSODY's `DragonAgentBackend`, which no longer
+            uses it: its agents start through Dragon's `start_agents`, which does not wait for a
+            start, and a session that cannot start fails its agent's first turn. Another engine has
+            no such setting: the campaign refuses another value than the default with it.
         stop_timeout_s: Seconds each agent's stop may take (the engine's `stop_agents`), and seconds
             a population waits, once its agents have all ended, for the stops of those that were
             cancelled.
@@ -942,8 +942,9 @@ def checks(results: list[PopulationResult]) -> list[Check]:
       AUTONMI recorded; and the runner sent at least the turns AUTONMI recorded. A send whose agent
       was cancelled during its turn is never reported, so the runner may count more.
     - `remote_usage_complete`: no turn the engine ran reported partial usage. A turn it ran without
-      usage, as Dragon's agents' turns are, passes: its model calls are its assistant messages, and its
-      tokens count none. The detail gives those turns by population, in `usage_missing`.
+      usage, as Dragon's agents' turns are, passes: its model calls are its assistant messages (none
+      for a failed turn, so a lower bound), and its tokens count none. The detail gives those turns
+      by population, in `usage_missing`.
     - `remote_tools_served`: each population's tool bridge, where it had one, had no set-up errors,
       refused no request for want of its token, and had no call still in flight once its agents
       had stopped. A tool's own error is the model's to read, not a failure; nor are the calls the
@@ -1004,10 +1005,13 @@ def checks(results: list[PopulationResult]) -> list[Check]:
 
 
 def _model_calls(result: Any) -> int:
-    """Return the model calls of a turn the engine gave no usage for: its assistant messages, one per call.
+    """Return the model calls of a turn the engine gave no usage for: its assistant messages.
 
-    Dragon's agents add one assistant message for each model call of a turn, a tool request or the final
-    answer, to the turn's `new_messages`.
+    Dragon's agents add one assistant message for each model call of a turn that ends, a tool request
+    or the final answer, to the turn's `new_messages`. A turn that failed (a model error, its timeout,
+    its limit of model calls) returns no messages, so its calls count none; a final answer that Dragon
+    asks the model again for, as it was cut short, adds one message for two calls. The count is a
+    lower bound.
     """
     messages = getattr(result, "new_messages", None) or ()
     return sum(1 for m in messages if isinstance(m, dict) and m.get("role") == "assistant")

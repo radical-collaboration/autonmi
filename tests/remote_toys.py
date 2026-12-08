@@ -158,7 +158,7 @@ class Gappy(EchoAgentBackend):
         if task["prompt"] == "task 0":
             calls = [{"role": "assistant", "content": None, "tool_calls": [{"id": "c0"}]}]
             calls += [{"role": "tool", "tool_call_id": "c0", "content": "x"}, {"role": "assistant", "content": "ok"}]
-            return _done(self, agent, task, None, new_messages=[{"role": "user", "content": "task 0"}, *calls])
+            return _done(self, agent, task, None, new_messages=calls)
         if task["prompt"] == "task 1":
             usage = {"prompt_tokens": 1, "output_tokens": 1, "cached_prompt_tokens": 0, "model_calls": 1}
             return _done(self, agent, task, {**usage, "partial": True})
