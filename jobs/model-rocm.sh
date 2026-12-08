@@ -163,13 +163,17 @@ ready() { # index: wait for the server, then write its endpoint and what its log
 }
 # A server's port and the ports vLLM opens for itself (from VLLM_PORT up) lie below the range the
 # kernel gives out, 100 apart: a port from that range can go to another server's engine, or to a
-# client's connection, before its own server binds it.
+# client's connection, before its own server binds it. From 10000 up: with too few free ports there,
+# the job stops.
 read -ra ports <<< "$(python -c 'import random, socket, sys
 n = int(sys.argv[1])
-low = int(open("/proc/sys/net/ipv4/ip_local_port_range").read().split()[0])
+range_file = "/proc/sys/net/ipv4/ip_local_port_range"
+low = int(open(range_file).read().split()[0])
+if low - 100 * n <= 10000:
+    sys.exit(f"no room for {n} servers 100 ports apart between 10000 and {low}, where {range_file} starts")
 port = random.randrange(10000, low - 100 * n, 100)
 ports = []
-while len(ports) < n:
+while len(ports) < n and port + 100 <= low:
     with socket.socket() as s:
         try:
             s.bind(("", port))
@@ -177,7 +181,12 @@ while len(ports) < n:
         except OSError:
             pass
     port += 100
+if len(ports) < n:
+    sys.exit(f"{len(ports)} free ports for {n} servers below {low}, where {range_file} starts")
 print(*ports)' "$n")"
+if [ ${#ports[@]} -ne "$n" ]; then
+	echo "no ports for the servers; stopping"; stop_all; exit 1
+fi
 for ((i = 0; i < n; i++)); do deaths[$i]=0; done
 # The first server alone: it fills vLLM's compile cache. The others start together and read it.
 t0=$(date +%s)

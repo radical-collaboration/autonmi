@@ -355,3 +355,24 @@ def test_a_node_whose_servers_give_up_leaves_the_command_running(tmp_path):
     assert "carried on" in done.stdout and f"the model servers on {node} ended at " in done.stdout
     assert "with status 1" in done.stdout and (fleet / node / "exit").read_text().strip() == "1"
     assert "died too often" in (fleet / "model.out").read_text()
+
+
+def test_the_amd_job_stops_cleanly_without_room_for_its_ports(tmp_path):
+    # the kernel gives out ports from 10150 up: no room below it for two servers 100 ports apart
+    site = tmp_path / "site"
+    site.mkdir()
+    (site / "sitecustomize.py").write_text(
+        "import builtins, io\n"
+        "real = builtins.open\n"
+        "def fake(f, *args, **kwargs):\n"
+        "    if f == '/proc/sys/net/ipv4/ip_local_port_range':\n"
+        "        return io.StringIO('10150\\t60999\\n')\n"
+        "    return real(f, *args, **kwargs)\n"
+        "builtins.open = fake\n"
+    )
+    proc, fleet, log = amd(tmp_path / "job", {"ROCR_VISIBLE_DEVICES": "0,1", "PYTHONPATH": str(site)})
+    out, _ = proc.communicate(timeout=60)
+    assert proc.returncode == 1 and "no room for 2 servers 100 ports apart between 10000 and 10150" in out
+    assert "no ports for the servers; stopping" in out and "unbound variable" not in out
+    assert not log.exists() and not (fleet / "endpoints").exists()
+    assert not (tmp_path / "job" / "autonmi-model-1").exists()  # the job's cleanup ran
