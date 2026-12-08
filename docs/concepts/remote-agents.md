@@ -37,8 +37,11 @@ Two pieces that no release has yet:
   AUTONMI uses.
 
 Dragon's engine also needs a Dragon build that has its agent package (`dragon.ai.agent.batch`), which no
-Dragon release has yet, and the dependencies of RHAPSODY's Dragon inference backend (RHAPSODY's `ai`
-extra, without vLLM where a test stands in for the model).
+Dragon release has yet, with its inference package (`dragon.ai.inference`) and vLLM, unless a test
+stands in for the model; and `aiohttp`, the one package that RHAPSODY's Dragon backends import besides
+Dragon. Install `aiohttp` alone (`pip install aiohttp`), not RHAPSODY's `ai` or `dragon` extras: they
+install Dragon from PyPI (`dragonhpc`), and the `ai` extra also PyTorch and vLLM built for CUDA, over the
+site's own Dragon and vLLM, such as a ROCm build.
 
 Without them, a campaign with remote-side populations raises `ImportError` as it is made, saying what is
 missing; a population whose agents have tools raises it without the tool bridge. The campaign also

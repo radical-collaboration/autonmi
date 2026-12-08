@@ -270,8 +270,9 @@ def require(remote: RemoteAgents | None = None) -> None:
     Remote-side agents need RHAPSODY's agent contract (`rhapsody.backends.agents`) and Flowgentic's
     owner of remote agents (`flowgentic.remote`). Neither is in a release yet. With `remote`, also
     import what its `engine` and `assign` name, so that a name that is wrong fails here, before
-    anything starts; Dragon's engine needs RHAPSODY's Dragon backends, with their dependencies (its
-    `ai` extra), and Dragon's agent package (`dragon.ai.agent.batch`).
+    anything starts; Dragon's engine needs RHAPSODY's Dragon backends, with `aiohttp`, which they
+    import (not RHAPSODY's `ai` or `dragon` extras, which install Dragon from PyPI over the site's
+    own), and Dragon's agent package (`dragon.ai.agent.batch`).
 
     Raises:
         ImportError: A piece is missing, or `engine` or `assign` names a module that is.
@@ -312,8 +313,9 @@ def _require_dragon(remote: RemoteAgents) -> None:
         d = _dragon()
     except ImportError as exc:
         raise ImportError(
-            "remote-side agents on Dragon need RHAPSODY's Dragon backends and their dependencies "
-            f"(install RHAPSODY with its ai extra): {exc}"
+            "remote-side agents on Dragon need RHAPSODY's Dragon backends, which import aiohttp: install "
+            "aiohttp, not RHAPSODY's ai or dragon extras, which install Dragon (and the ai extra vLLM) from "
+            f"PyPI over the site's own: {exc}"
         ) from exc
     if not d.DragonAgentBackend.is_available():
         raise ImportError(

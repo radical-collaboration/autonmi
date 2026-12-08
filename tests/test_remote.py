@@ -998,7 +998,7 @@ def test_dragon_s_engine_needs_dragon_s_agent_package(tmp_path):
     except ImportError:
         pass  # RHAPSODY's Dragon backends cannot import either
     config = CampaignConfig(run_dir=str(tmp_path / "run"), telemetry=None, populations=2, population=_dragon())
-    with pytest.raises(ImportError, match=r"dragon\.ai\.agent\.batch|ai extra"):
+    with pytest.raises(ImportError, match=r"dragon\.ai\.agent\.batch|install aiohttp, not RHAPSODY's ai"):
         Campaign(None, Echoes(2), config)
     assert not (tmp_path / "run").exists()
 
