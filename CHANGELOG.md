@@ -4,47 +4,12 @@ AUTONMI's notable changes, newest first, in the format of [Keep a Changelog](htt
 
 ## Unreleased
 
+## 0.2.0 - 2026-12-08
+
+Two experimental features: calls between a campaign's agents, over a2a-hpc, and remote-side agents, which run on an agent backend of RHAPSODY's, such as Dragon's agents. Both are opt-in and outside the stability promise, and both need pieces that are not on PyPI, which install from git (`requirements-calls.txt`, `requirements-remote.txt`): the documentation's Getting started page says how. Also a model job for AMD Instinct GPUs, which can serve the model on a campaign's own nodes, and Flowgentic 0.7.2. `requirements.txt` pins the versions AUTONMI is tested with, all from PyPI: Flowgentic 0.7.2, AsyncFlow 0.8.0, RHAPSODY 0.8.0 and wfMiniAPI 0.3.0. Runs under Dragon also need Dragon 0.15, from PyPI or a site's own build, and RaDEX, from its source.
+
 ### Added
 
-- `PopulationConfig.conversations` (the mini-app's `--conversations`): a population of tool-calling agents
-  writes the conversation of every agent that did not end `done` with its result (it failed, as at its limit
-  of model calls, or ended without delivering it) to `app/conversations-p<index>.jsonl`: its id, status,
-  error and messages. An agent that ended `done` gives all its messages. One that failed gives those of its
-  last model call and what the runner added to them since; the results of tools it suspended on are not
-  among them. Off by default: the population keeps every agent's messages until its agents have ended. Runs
-  served for calls keep none. A remote-side population refuses it (`ValueError`): the engine holds its agents'
-  conversations, and no runner of the population records them.
-- Remote-side agents, experimental (`autonmi.remote`, `PopulationConfig.remote`): a campaign's populations can
-  run their agents on an agent backend of RHAPSODY's, the engine, which holds each agent's conversation and
-  makes its model calls. The campaign starts one engine, from a `"module:factory"`, in a RHAPSODY `Session` in
-  its process; each population runs its agents on Flowgentic's agent host with Flowgentic's owner of remote
-  agents as their runner, which starts each agent from the spec AUTONMI builds out of the application's
-  `ToolAgent`, sends its input as one turn and its nudge as a second, and stops it however it ends. The engine
-  bounds the model calls per turn, so a nudged agent may make up to twice its `max_model_calls`. An agent's
-  tools are served to the engine over MCP by Flowgentic's tool bridge, one URL per agent, on `bridge_host`:
-  task tools run as tasks of the population's engine, MCP tools through the tool services, inline tools in
-  the population. Each population, or each agent (`assign`), gets an inference pipeline by name. Rows gain
-  `REMOTE_ROW_FIELDS` (turns, token counts, partial usage, an ended session, the pipeline), `population.json`
-  a `remote` section, and the run four checks (`remote_agents_stopped`, `remote_turns_reported_once`,
-  `remote_usage_complete`, `remote_tools_served`). It needs RHAPSODY's agent contract and Flowgentic's owner
-  of remote agents and tool bridge, which no release has yet (`requirements-remote.txt` pins both commits;
-  without them, the tests of remote-side agents skip).
-  On Dragon's engine (`engine="dragon"`) the campaign starts a Dragon Batch runtime (`batch`), a vLLM
-  inference pipeline per `Pipeline` (RHAPSODY's `DragonVllmInferenceBackend`, in async streaming by default),
-  and Dragon's agents (`dragon.ai.agent.batch`, through RHAPSODY's `DragonAgentBackend`), in a campaign that
-  the Dragon launcher runs on one node, and stops the agents first and the Batch runtime last. Each agent's
-  spec maps every host to its pipeline's input queue, and its MCP server waits `turn_timeout_s` for a tool
-  call (RHAPSODY's default, 5 s, would end a longer one). The Hugging Face token comes from `HF_TOKEN`.
-  A pipeline's `chat_template_kwargs`, such as `{"enable_thinking": False}`, go to the model's chat
-  template on every model call of its agents. They need a Dragon whose agents take them and RHAPSODY's
-  `DragonAgentOptions.chat_template_kwargs`, from radical-cybertools/rhapsody#202, not merged yet; the
-  campaign refuses them before it starts when either is missing.
-  `RemoteAgents.engine` is required; Dragon's engine needs `pipelines`. With another engine, the campaign
-  refuses Dragon's settings (`max_history_messages`, `start_timeout_s`, `batch`, a pipeline's `model`,
-  `hardware` and `chat_template_kwargs`), and it warns for the fleet's settings on every engine. Pipelines
-  on one node share its first GPUs. Not yet: Dragon's engine on several nodes, the runtime `"dragon"` for
-  remote-side populations, calls between agents, GPUs for simulations. Clause C11 reserves the store's `remote/` keys; C16 leaves
-  `REMOTE_ROW_FIELDS` out, as the conformance kit runs the local side.
 - A campaign's agents can call each other (`autonmi.calls`, `CampaignConfig.calls`), over a2a-hpc, an A2A
   transport for HPC that is not on PyPI: install it from its repository where calls are on
   (`requirements-calls.txt`). Each population answers calls through an a2a-hpc endpoint, on an agent host of
@@ -70,6 +35,37 @@ AUTONMI's notable changes, newest first, in the format of [Keep a Changelog](htt
   conformance kit on the two calling toys. Each population's stats give its process's CPU time (`cpu_s`). The
   documentation gains a page, Calls between agents, and calls in the guide, the settings, the run directory
   and the install.
+- Remote-side agents, experimental (`autonmi.remote`, `PopulationConfig.remote`): a campaign's populations can
+  run their agents on an agent backend of RHAPSODY's, the engine, which holds each agent's conversation and
+  makes its model calls. The campaign starts one engine, from a `"module:factory"`, in a RHAPSODY `Session` in
+  its process; each population runs its agents on Flowgentic's agent host with Flowgentic's owner of remote
+  agents as their runner, which starts each agent from the spec AUTONMI builds out of the application's
+  `ToolAgent`, sends its input as one turn and its nudge as a second, and stops it however it ends. The engine
+  bounds the model calls per turn, so a nudged agent may make up to twice its `max_model_calls`. An agent's
+  tools are served to the engine over MCP by Flowgentic's tool bridge, one URL per agent, on `bridge_host`:
+  task tools run as tasks of the population's engine, MCP tools through the tool services, inline tools in
+  the population. Each population, or each agent (`assign`), gets an inference pipeline by name. Rows gain
+  `REMOTE_ROW_FIELDS` (turns, token counts, partial usage, an ended session, the pipeline), `population.json`
+  a `remote` section, and the run four checks (`remote_agents_stopped`, `remote_turns_reported_once`,
+  `remote_usage_complete`, `remote_tools_served`). It needs RHAPSODY's agent contract and Flowgentic's owner
+  of remote agents and tool bridge, which no release has yet (`requirements-remote.txt` pins both commits;
+  without them, the tests of remote-side agents skip).
+  On Dragon's engine (`engine="dragon"`) the campaign starts a Dragon Batch runtime (`batch`), a vLLM
+  inference pipeline per `Pipeline` (RHAPSODY's `DragonVllmInferenceBackend`, in async streaming by default),
+  and Dragon's agents (`dragon.ai.agent.batch`, through RHAPSODY's `DragonAgentBackend`), in a campaign that
+  the Dragon launcher runs on one node, and stops the agents first and the Batch runtime last. Each agent's
+  spec maps every host to its pipeline's input queue, and its MCP server waits `turn_timeout_s` for a tool
+  call (RHAPSODY's default, 5 s, would end a longer one). The Hugging Face token comes from `HF_TOKEN`.
+  A pipeline's `chat_template_kwargs`, such as `{"enable_thinking": False}`, go to the model's chat
+  template on every model call of its agents. They need a Dragon whose agents take them and RHAPSODY's
+  `DragonAgentOptions.chat_template_kwargs`, from radical-cybertools/rhapsody#202, in no release yet; the
+  campaign refuses them before it starts when either is missing.
+  `RemoteAgents.engine` is required; Dragon's engine needs `pipelines`. With another engine, the campaign
+  refuses Dragon's settings (`max_history_messages`, `start_timeout_s`, `batch`, a pipeline's `model`,
+  `hardware` and `chat_template_kwargs`), and it warns for the fleet's settings on every engine. Pipelines
+  on one node share its first GPUs. Not yet: Dragon's engine on several nodes, the runtime `"dragon"` for
+  remote-side populations, calls between agents, GPUs for simulations. Clause C11 reserves the store's `remote/` keys; C16 leaves
+  `REMOTE_ROW_FIELDS` out, as the conformance kit runs the local side.
 - `jobs/model-rocm.sh` and `jobs/submit model-rocm`: the model job for AMD Instinct GPUs, with a ROCm build of vLLM
   run from an apptainer image, one server per GPU of the job, each on one entry of Slurm's `ROCR_VISIBLE_DEVICES`. It
   serves with `VLLM_ROCM_USE_AITER=1` and `--attention-backend ROCM_AITER_UNIFIED_ATTN` by default: with vLLM's own
@@ -85,9 +81,14 @@ AUTONMI's notable changes, newest first, in the format of [Keep a Changelog](htt
 - `AUTONMI_VLLM_ENV`: `NAME=VALUE` pairs put in every vLLM server's environment. They cannot change the AMD model
   job's own settings for each server, such as its GPU and ports. The model jobs print the attention backend each
   server chose, or that its log named none, and stop on a word that is not `NAME=VALUE`.
-- The documentation site, https://radical-collaboration.github.io/autonmi/, for the latest release. The release
-  workflow deploys it from the tag (`.github/workflows/pages.yml`), and `pages` can be run by hand for a
-  release tag. `pyproject.toml` gives it as the project's documentation.
+- `PopulationConfig.conversations` (the mini-app's `--conversations`): a population of tool-calling agents
+  writes the conversation of every agent that did not end `done` with its result (it failed, as at its limit
+  of model calls, or ended without delivering it) to `app/conversations-p<index>.jsonl`: its id, status,
+  error and messages. An agent that ended `done` gives all its messages. One that failed gives those of its
+  last model call and what the runner added to them since; the results of tools it suspended on are not
+  among them. Off by default: the population keeps every agent's messages until its agents have ended. Runs
+  served for calls keep none. A remote-side population refuses it (`ValueError`): the engine holds its agents'
+  conversations, and no runner of the population records them.
 - `CampaignConfig.agents_may_miss` and `examples/miniapp.py --agents-may-miss SHARE`: the share of the agents
   that a check of the agents one by one may find at fault and still pass. `Check` gains `missed`, the count
   such a check gives; `every_done_agent_has_its_result` and the toys' checks give it, and `app/checks.json`
@@ -97,9 +98,16 @@ AUTONMI's notable changes, newest first, in the format of [Keep a Changelog](htt
 - `examples/miniapp.py --chat-template-args JSON`: the chat-template arguments sent with every model call
   (`ModelSettings.thinking_off`), for a model whose template takes other arguments than Qwen3's. The parser
   takes only a JSON object and refuses any other value.
+- The documentation site, https://radical-collaboration.github.io/autonmi/, for the latest release. The release
+  workflow deploys it from the tag (`.github/workflows/pages.yml`), and `pages` can be run by hand for a
+  release tag. `pyproject.toml` gives it as the project's documentation.
 
 ### Changed
 
+- Flowgentic 0.7.2 or later (`flowgentic[mcp]>=0.7.2,<0.8`), pinned in `requirements.txt`. Flowgentic 0.7.1
+  fails to import with `opentelemetry-api` 1.46.0, which takes `get_logger`'s version by keyword only, and warns
+  with 1.46.1, which deprecates `opentelemetry._logs`; 0.7.2 imports with both and does not warn.
+  `pip install autonmi-py==0.1.1` already picks up Flowgentic 0.7.2, but 0.1.1's `requirements.txt` pins 0.7.1.
 - The guide to Dragon has a section on a single-node runtime on each node of a job, with measurements of
   it beside one runtime across nodes (`docs/guides/dragon.md`).
 - The tool-calling toy's agents are told their numbers: `lookup` returns them all, and without lookups the
@@ -108,10 +116,6 @@ AUTONMI's notable changes, newest first, in the format of [Keep a Changelog](htt
   without reporting is nudged once.
 - `examples/miniapp.py --max-tokens` defaults to 4096, from 512, which a model that reasons before it
   answers can spend on reasoning alone.
-- Flowgentic 0.7.2 or later (`flowgentic[mcp]>=0.7.2,<0.8`), pinned in `requirements.txt`. Flowgentic 0.7.1
-  fails to import with `opentelemetry-api` 1.46.0, which takes `get_logger`'s version by keyword only, and warns
-  with 1.46.1, which deprecates `opentelemetry._logs`; 0.7.2 imports with both and does not warn.
-  `pip install autonmi-py==0.1.1` already picks up Flowgentic 0.7.2, but 0.1.1's `requirements.txt` pins 0.7.1.
 
 ## 0.1.1 - 2026-11-30
 
