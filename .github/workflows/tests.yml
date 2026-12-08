@@ -70,6 +70,36 @@ jobs:
           pytest -q -rs --cov=autonmi --cov-report=term:skip-covered
           echo "Line coverage of autonmi on Python ${{ matrix.python-version }}, pytest process only: $(coverage report --format=total)%" >> "$GITHUB_STEP_SUMMARY"
 
+  tests-remote:
+    # The whole suite with RHAPSODY's agent contract and Flowgentic's owner of remote agents and tool bridge,
+    # which no release has yet, so that the tests of remote-side agents (tests/test_remote.py) run, with
+    # Flowgentic's own runner: both at requirements-remote.txt's commits, put over their releases without their
+    # dependencies. The other tests show what those commits change.
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: workflow-mini-apps from a clone, at requirements.txt's version
+        run: |
+          git clone --quiet https://github.com/radical-cybertools/workflow-mini-apps ../workflow-mini-apps
+          git -C ../workflow-mini-apps checkout --quiet 5fcefdf1eec414168c1367454686502c5a2bfc80  # v0.3.0
+      - name: Install, then RHAPSODY's and Flowgentic's trees over their releases (requirements-remote.txt)
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt -e '.[test]'
+          pip install --no-deps -e ../workflow-mini-apps
+          pip install --no-deps --force-reinstall -r requirements-remote.txt  # RHAPSODY's commit reports 0.8.0
+      - name: RHAPSODY's agent contract and Flowgentic's runner import
+        # Without them the tests of remote-side agents would skip: fail here instead.
+        run: python -c "import rhapsody.api.session, rhapsody.testing.echo_agent; from flowgentic.remote import RemoteRunner, ToolBridge"
+      - name: Test
+        run: pytest -q -rs
+
   pyright:
     # Pyright in basic mode ([tool.pyright] in pyproject.toml). It fails when the error count rises
     # above 53, the count when it came in, until it becomes blocking at zero.

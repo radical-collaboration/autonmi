@@ -12,6 +12,25 @@ AUTONMI's notable changes, newest first, in the format of [Keep a Changelog](htt
   error and messages. An agent that ended `done` gives all its messages. One that failed gives those of its
   last model call and what the runner added to them since; the results of tools it suspended on are not
   among them. Off by default: the population keeps every agent's messages until its agents have ended.
+- Remote-side agents, experimental (`autonmi.remote`, `PopulationConfig.remote`): a campaign's populations can
+  run their agents on an agent backend of RHAPSODY's, the engine, which holds each agent's conversation and
+  makes its model calls. The campaign starts one engine, from a `"module:factory"`, in a RHAPSODY `Session` in
+  its process; each population runs its agents on Flowgentic's agent host with Flowgentic's owner of remote
+  agents as their runner, which starts each agent from the spec AUTONMI builds out of the application's
+  `ToolAgent`, sends its input as one turn and its nudge as a second, and stops it however it ends. The engine
+  bounds the model calls per turn, so a nudged agent may make up to twice its `max_model_calls`. An agent's
+  tools are served to the engine over MCP by Flowgentic's tool bridge, one URL per agent, on `bridge_host`:
+  task tools run as tasks of the population's engine, MCP tools through the tool services, inline tools in
+  the population. Each population, or each agent (`assign`), gets an inference pipeline by name. Rows gain
+  `REMOTE_ROW_FIELDS` (turns, token counts, partial usage, an ended session, the pipeline), `population.json`
+  a `remote` section, and the run four checks (`remote_agents_stopped`, `remote_turns_reported_once`,
+  `remote_usage_complete`, `remote_tools_served`). `RemoteAgents.engine` is required. With an engine other
+  than Dragon's, the campaign refuses Dragon's settings (`max_history_messages`, `start_timeout_s`, a
+  pipeline's `model` and `hardware`), and warns for the fleet's. It needs RHAPSODY's agent contract and
+  Flowgentic's owner of remote agents and tool bridge, which no release has yet (`requirements-remote.txt`
+  pins both commits; without them, the tests of remote-side agents skip). Not yet: Dragon's agents
+  and their vLLM pipelines, calls between agents, GPUs. Clause C11 reserves the store's `remote/` keys; C16
+  leaves `REMOTE_ROW_FIELDS` out, as the conformance kit runs the local side.
 - A campaign's agents can call each other (`autonmi.calls`, `CampaignConfig.calls`), over a2a-hpc, an A2A
   transport for HPC that is not on PyPI: install it from its repository where calls are on
   (`requirements-calls.txt`). Each population answers calls through an a2a-hpc endpoint, on an agent host of
@@ -40,9 +59,18 @@ AUTONMI's notable changes, newest first, in the format of [Keep a Changelog](htt
 - The documentation site, https://radical-collaboration.github.io/autonmi/, for the latest release. The release
   workflow deploys it from the tag (`.github/workflows/pages.yml`), and `pages` can be run by hand for a
   release tag. `pyproject.toml` gives it as the project's documentation.
+- `examples/miniapp.py --chat-template-args JSON`: the chat-template arguments sent with every model call
+  (`ModelSettings.thinking_off`), for a model whose template takes other arguments than Qwen3's. The parser
+  takes only a JSON object and refuses any other value.
 
 ### Changed
 
+- The tool-calling toy's agents are told their numbers: `lookup` returns them all, and without lookups the
+  agent's input lists them. Before, only the stub knew how many, so a model server could not report the sum
+  the checks expect. The system prompt asks for the `double` calls in one reply, and an agent that ends
+  without reporting is nudged once.
+- `examples/miniapp.py --max-tokens` defaults to 4096, from 512, which a model that reasons before it
+  answers can spend on reasoning alone.
 - Flowgentic 0.7.2 or later (`flowgentic[mcp]>=0.7.2,<0.8`), pinned in `requirements.txt`. Flowgentic 0.7.1
   fails to import with `opentelemetry-api` 1.46.0, which takes `get_logger`'s version by keyword only, and warns
   with 1.46.1, which deprecates `opentelemetry._logs`; 0.7.2 imports with both and does not warn.
