@@ -166,8 +166,9 @@ and its two markers, `AUTONMI_VLLM_ARGS`, `AUTONMI_VLLM_RESTARTS`) are those of 
 A campaign's agents and simulations leave the GPUs of their nodes idle, unless the simulations use
 them. `jobs/with-models.sh FLEET COMMAND...` puts the model servers there: called from a job's batch
 script, it runs `jobs/model-rocm.sh` on every node of the job in a job step, waits until every server
-answers, runs `COMMAND`, then stops the servers. Its exit status is `COMMAND`'s, or 1 when the servers'
-step ends before every server is ready.
+answers, runs `COMMAND`, then stops the servers. Its exit status is `COMMAND`'s, or 1 when a node's
+servers end before every server is ready; it then stops the other nodes' servers, and `COMMAND` does not
+run.
 
 ```bash
 #!/bin/bash
@@ -179,6 +180,11 @@ jobs/with-models.sh "$FLEET" python -m dragon -w slurm -t tcp examples/miniapp.p
 
 - `FLEET/endpoints` lists every node's servers and `FLEET/api-key` is their one key. Each node's
   `gpu.csv` and server logs are in `FLEET/<host>`, and the step's output in `FLEET/model.out`.
+- When a node's servers give up once they are ready (a server died more than `AUTONMI_VLLM_RESTARTS`
+  times), they end on that node only: the other nodes' servers keep serving, and `COMMAND` carries on.
+  `with-models.sh` says which node and when, and `FLEET/<host>/exit` holds that node's status. The
+  campaign's calls to the ended servers wait for them to come back, for at most `outage_s`
+  ([Failures](../concepts/failures.md)), and then fail.
 - The servers' step overlaps the job's other steps on every core of each node, so the servers and the
   campaign share the cores. The step holds the job's GPUs: `COMMAND` runs without Slurm's GPU
   variables, so that the steps it starts do not ask for them. Simulations that need GPUs need nodes of

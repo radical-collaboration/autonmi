@@ -340,3 +340,18 @@ def test_a_requeued_job_lists_only_its_own_servers(tmp_path):
     done, fleet = with_models(tmp_path / "job", {"ROCR_VISIBLE_DEVICES": "0,1"}, 'cat "$0/endpoints"')
     assert done.returncode == 0, done.stdout + done.stderr
     assert "2 servers ready" in done.stdout and done.stdout.count("http://") == 2 and "stale" not in done.stdout
+
+
+def test_a_node_whose_servers_give_up_leaves_the_command_running(tmp_path):
+    # the node's one server dies, and its model job gives up at once: the command carries on, and is told
+    command = (
+        'kill "$(cut -d" " -f1 "$STANDIN_LOG.pids")"; until [ -e "$0/$(hostname -s)/exit" ]; do sleep 1; done;'
+        " sleep 6; echo carried on; exit 3"
+    )
+    more = {"ROCR_VISIBLE_DEVICES": "0", "AUTONMI_VLLM_RESTARTS": "0"}
+    done, fleet = with_models(tmp_path / "job", more, command)
+    node = subprocess.run(["hostname", "-s"], capture_output=True, text=True).stdout.strip()
+    assert done.returncode == 3, done.stdout + done.stderr
+    assert "carried on" in done.stdout and f"the model servers on {node} ended at " in done.stdout
+    assert "with status 1" in done.stdout and (fleet / node / "exit").read_text().strip() == "1"
+    assert "died too often" in (fleet / "model.out").read_text()
