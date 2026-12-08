@@ -5,7 +5,9 @@
 # which radical-cybertools/rhapsody#202 adds and which is not merged yet: with this commit, the campaign refuses a
 # Pipeline that sets chat_template_kwargs. Install RHAPSODY from that pull request for them.
 # Flowgentic's owner of remote agents and its tool bridge (flowgentic.remote), on Flowgentic's main. This commit
-# reports 0.7.1, an older version than AUTONMI requires, but it has all of 0.7.2 that AUTONMI uses.
+# reports 0.7.1, an older version than AUTONMI requires, but it has all of 0.7.2 that AUTONMI uses: 0.7.2 is 0.7.1
+# with one fix, Flowgentic's import with opentelemetry-api 1.46.0, and this commit has that fix (main's ae2ac51): it
+# imports with opentelemetry-api 1.46.0 and 1.46.1 alike.
 #
 # Install them over AUTONMI's install, without their dependencies, which that install already has, in an
 # environment of its own for remote-side agents. Force the reinstall: RHAPSODY's commit reports the release's
