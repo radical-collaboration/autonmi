@@ -280,8 +280,9 @@ def require(remote: RemoteAgents | None = None) -> None:
     Remote-side agents need RHAPSODY's agent contract (`rhapsody.backends.agents`) and Flowgentic's
     owner of remote agents (`flowgentic.remote`). Neither is in a release yet. With `remote`, also
     import what its `engine` and `assign` name, so that a name that is wrong fails here, before
-    anything starts; Dragon's engine needs RHAPSODY's Dragon backends, with their dependencies (its
-    `ai` extra), and Dragon's agent package (`dragon.ai.agent.batch`).
+    anything starts; Dragon's engine needs RHAPSODY's Dragon backends, with `aiohttp`, which they
+    import (not RHAPSODY's `ai` or `dragon` extras, which install Dragon from PyPI over the site's
+    own), and Dragon's agent package (`dragon.ai.agent.batch`).
 
     Raises:
         ImportError: A piece is missing, or `engine` or `assign` names a module that is; or, under
@@ -326,8 +327,9 @@ def _require_dragon(remote: RemoteAgents) -> None:
         d = _dragon()
     except ImportError as exc:
         raise ImportError(
-            "remote-side agents on Dragon need RHAPSODY's Dragon backends and their dependencies "
-            f"(install RHAPSODY with its ai extra): {exc}"
+            "remote-side agents on Dragon need RHAPSODY's Dragon backends, which import aiohttp: install "
+            "aiohttp, not RHAPSODY's ai or dragon extras, which install Dragon (and the ai extra vLLM) from "
+            f"PyPI over the site's own: {exc}"
         ) from exc
     if not d.DragonAgentBackend.is_available():
         raise ImportError(
@@ -506,17 +508,21 @@ def _raise_after(exc: BaseException, errors: list[BaseException]) -> NoReturn:
 async def _shut_down(backends: Iterable[Any], when: str) -> list[BaseException]:
     """Shut each of `backends` down, in order, even past one that fails or is cancelled.
 
+    A `shutdown` that returns no awaitable, as one of something that is no backend may, is not awaited.
     Return what the shutdowns raised, for the caller to raise.
     """
     errors: list[BaseException] = []
     for backend in backends:
+        name = getattr(backend, "name", None) or type(backend).__name__
         try:
-            await backend.shutdown()
+            done = backend.shutdown()
+            if inspect.isawaitable(done):
+                await done
         except BaseException as exc:  # the next ones still stop; the caller raises
             if isinstance(exc, Exception):
-                log.exception("remote-side agents: %s did not shut down %s", backend.name, when)
+                log.exception("remote-side agents: %s did not shut down %s", name, when)
             else:
-                log.warning("remote-side agents: %s's shutdown %s ended with %r", backend.name, when, exc)
+                log.warning("remote-side agents: %s's shutdown %s ended with %r", name, when, exc)
             errors.append(exc)
     return errors
 
@@ -574,7 +580,8 @@ class AgentService:
 
         Under Dragon, start the Batch runtime, then each pipeline, then the agent backend; when one
         fails, shut down those that started, the latest first. Else make the engine with its
-        factory. When the session cannot be made, shut down every backend, in stop order.
+        factory; when it gives no `AgentBackend`, shut down what it gave, if that has a `shutdown`,
+        and refuse it. When the session cannot be made, shut down every backend, in stop order.
 
         Raises:
             TypeError: The factory gave no `AgentBackend`.
@@ -592,7 +599,11 @@ class AgentService:
             made = _load(self.remote.engine, "engine")()
             backend = await made if inspect.isawaitable(made) else made
             if not isinstance(backend, AgentBackend):
-                raise TypeError(f"engine {self.remote.engine!r} gave a {type(backend).__name__}, not an AgentBackend")
+                given = type(backend).__name__
+                refused = TypeError(f"engine {self.remote.engine!r} gave a {given}, not an AgentBackend")
+                # the factory may have started it, and nothing else would stop it
+                shut = callable(getattr(backend, "shutdown", None))
+                _raise_after(refused, await _shut_down([backend], "once refused") if shut else [])
             backends = [backend]
         try:
             self.work_dir.mkdir(parents=True, exist_ok=True)
