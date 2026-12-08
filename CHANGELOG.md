@@ -53,9 +53,18 @@ AUTONMI's notable changes, newest first, in the format of [Keep a Changelog](htt
 - The documentation site, https://radical-collaboration.github.io/autonmi/, for the latest release. The release
   workflow deploys it from the tag (`.github/workflows/pages.yml`), and `pages` can be run by hand for a
   release tag. `pyproject.toml` gives it as the project's documentation.
+- `examples/miniapp.py --chat-template-args JSON`: the chat-template arguments sent with every model call
+  (`ModelSettings.thinking_off`), for a model whose template takes other arguments than Qwen3's. The parser
+  takes only a JSON object and refuses any other value.
 
 ### Changed
 
+- The tool-calling toy's agents are told their numbers: `lookup` returns them all, and without lookups the
+  agent's input lists them. Before, only the stub knew how many, so a model server could not report the sum
+  the checks expect. The system prompt asks for the `double` calls in one reply, and an agent that ends
+  without reporting is nudged once.
+- `examples/miniapp.py --max-tokens` defaults to 4096, from 512, which a model that reasons before it
+  answers can spend on reasoning alone.
 - Flowgentic 0.7.2 or later (`flowgentic[mcp]>=0.7.2,<0.8`), pinned in `requirements.txt`. Flowgentic 0.7.1
   fails to import with `opentelemetry-api` 1.46.0, which takes `get_logger`'s version by keyword only, and warns
   with 1.46.1, which deprecates `opentelemetry._logs`; 0.7.2 imports with both and does not warn.

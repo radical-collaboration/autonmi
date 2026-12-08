@@ -25,7 +25,8 @@ telemetry is complete.
 | `--stagger-batch`, `--stagger-interval` | 100, 0.5 s | agents started per batch, and between batches |
 | `--model` | `stub` | `stub`, or `openai` for model servers |
 | `--endpoints-file`, `--api-key-file` | | the model servers' files; `--endpoints-file` is required with `--model openai` |
-| `--model-name`, `--max-tokens` | `Qwen3-8B`, 512 | the served model, and tokens per reply |
+| `--model-name`, `--max-tokens` | `Qwen3-8B`, 4096 | the served model, and tokens per reply, a model's reasoning included |
+| `--chat-template-args` | `{"enable_thinking": false}` | chat-template arguments sent with every call, as a JSON object: `ModelSettings.thinking_off` |
 | `--cap-tokens`, `--cap-requests` | 235,000, 96 | admission caps per replica |
 | `--model-wait` | 1,800 s | how long to wait for the model servers to answer |
 | `--vllm-interval` | 2 s | between samples of the servers' counters |
