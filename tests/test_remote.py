@@ -175,15 +175,62 @@ def test_the_spec_carries_the_agent_s_settings(local_campaign, tmp_path):
         assert spec.tools is None and not spec.mcp_servers and not spec.initial_messages
 
 
-def test_usage_the_engine_did_not_report_fails_its_check(local_campaign, tmp_path):
+def test_partial_usage_fails_its_check_and_missing_usage_counts_calls_from_messages(local_campaign, tmp_path):
+    """A turn without usage, as Dragon's agents' turns are, counts its assistant messages as its model calls and
+    no tokens, and passes the usage check; a turn with partial usage fails it."""
     campaign = local_campaign(Echoes(3), tmp_path, check=True, population=_remote(engine="remote_toys:gappy"))
     rows = _rows(campaign)
     assert all(r["status"] == "done" for r in rows.values())
-    assert {a: r["usage_partial"] for a, r in rows.items()} == {"a0": 1, "a1": 1, "a2": 0}
-    assert {a: r["model_calls"] for a, r in rows.items()} == {"a0": 0, "a1": 1, "a2": 1}
-    assert _population(campaign.run_dir)["remote"]["usage_partial"] == 2
-    ok = {c.name: c.ok for c in campaign.checks}
+    assert {a: r["usage_partial"] for a, r in rows.items()} == {"a0": 0, "a1": 1, "a2": 0}
+    assert {a: r["model_calls"] for a, r in rows.items()} == {"a0": 2, "a1": 1, "a2": 1}
+    assert (rows["a0"]["prompt_tokens"], rows["a0"]["output_tokens"], rows["a0"]["cached_prompt_tokens"]) == (0, 0, 0)
+    stats = _population(campaign.run_dir)["remote"]
+    assert (stats["usage_partial"], stats["usage_missing"]) == (1, 1)
+    found = {c.name: c for c in campaign.checks}
+    assert found["remote_usage_complete"].detail["usage_missing"] == {"p000": 1}
+    ok = {name: c.ok for name, c in found.items()}
     assert not ok["remote_usage_complete"] and ok["remote_agents_stopped"] and ok["remote_turns_reported_once"]
+
+
+def test_turns_without_usage_pass_the_usage_check(tmp_path):
+    from types import SimpleNamespace
+
+    from autonmi.agent import ToolAgent
+
+    async def main():
+        service = AgentService(RemoteAgents(engine=ECHO), tmp_path)
+        await service.start()
+        try:
+            side = RemoteSide(
+                service, RemoteAgents(engine=ECHO), ToolAgent(system_prompt="Echo.", tools=[]), 0, None, None
+            )
+            messages = [{"role": "assistant", "content": "a"}, {"role": "tool"}, {"role": "assistant", "content": "b"}]
+            result = SimpleNamespace(new_messages=messages)
+            for n, state in enumerate(("DONE", "FAILED")):
+                turn = {"agent_id": "a0", "n": n, "key": f"t/{n}", "uid": f"u/{n}", "state": state}
+                side.on_turn(SimpleNamespace(**turn, result=result, usage=None, session_ended=False))
+            side.on_turn(
+                SimpleNamespace(
+                    agent_id="a0",
+                    n=2,
+                    key="t/2",
+                    uid="u/2",
+                    state="FAILED",
+                    result=None,
+                    usage=None,
+                    session_ended=False,
+                )
+            )  # a turn the engine did not run
+            return side.row("a0"), side.stats()
+        finally:
+            await service.stop()
+
+    row, stats = asyncio.run(main())
+    assert (row["model_calls"], row["prompt_tokens"], row["usage_partial"]) == (4, 0, 0)
+    assert stats["usage_missing"] == 2 and stats["usage_partial"] == 0
+    runner = {"agents_started": 1, "start_failures": 0, "agents_stopped": 1, "stop_failures": 0, "unstopped": {}}
+    found = {c.name: c for c in checks([PopulationResult(0, 1, [], {"runner": runner, "remote": stats})])}
+    assert found["remote_usage_complete"].ok and found["remote_usage_complete"].detail["usage_missing"] == {"p000": 2}
 
 
 def test_an_agent_whose_session_ended_is_not_nudged(local_campaign, tmp_path):
@@ -1104,7 +1151,8 @@ def test_dragon_s_mcp_client_waits_as_long_as_a_turn_for_a_tool_call(local_campa
 def test_under_dragon_remote_side_agents_run_on_dragon_s_engine(dragon_report, monkeypatch):
     """Dragon's agents in a Batch runtime, on one node, with two of RHAPSODY's fake inference pipelines in
     place of vLLM, one per population: every agent's turns end once, each pipeline answers its own
-    agents' calls, the usage adds up with the pipelines', and nothing is left on the node."""
+    agents' calls, which the rows count from the turns' messages as Dragon reports no token counts, and
+    nothing is left on the node."""
     pytest.importorskip("dragon.ai.agent.batch", reason="needs Dragon's agent package (dragon.ai.agent.batch)")
     fakes = os.environ.get("AUTONMI_RHAPSODY_FAKES", "")
     if not (Path(fakes) / "fake_agent_pipeline.py").is_file():
@@ -1115,24 +1163,22 @@ def test_under_dragon_remote_side_agents_run_on_dragon_s_engine(dragon_report, m
     report = dragon_report("dragon_agents.py", "echoes")
     assert all(c["ok"] for c in report["checks"]), [c for c in report["checks"] if not c["ok"]]
     rows = {r["agent_id"]: r for r in report["rows"]}
-    per_call = report["per_call"]
     for i in range(8):
         r = rows[f"a{i}"]
         answers = [f"answer:task {i}|users=1"]
         if f"a{i}" in report["nudged"]:
             answers.append("answer:Report now.|users=2")
         assert r["status"] == "done" and r["answers"] == answers, r
-        calls = len(answers)  # one model call a turn
+        calls = len(answers)  # one model call a turn, its one assistant message
         assert (r["turns"], r["turns_failed"], r["model_calls"], r["usage_partial"]) == (calls, 0, calls, 0), r
-        assert r["output_tokens"] == per_call["output"] * calls
-        assert r["cached_prompt_tokens"] == per_call["cached"] * calls
+        assert (r["prompt_tokens"], r["output_tokens"], r["cached_prompt_tokens"]) == (0, 0, 0), r  # none reported
     assert {a: r["pipeline"] for a, r in rows.items()} == {f"a{i}": "a" if i < 4 else "b" for i in range(8)}
-    usage = ("prompt_tokens", "output_tokens", "cached_prompt_tokens")
     assert sorted(report["pipelines"]) == ["a", "b"]
     for name, pipeline in report["pipelines"].items():  # each pipeline answered its own agents' calls, and no others
         mine = [r for r in rows.values() if r["pipeline"] == name]
         assert pipeline["rejected"] == [] and pipeline["handled"] == sum(r["model_calls"] for r in mine) > 0
-        assert pipeline["usage"] == {k: sum(r[k] for r in mine) for k in usage}  # what the pipeline counted
+    turns = sum(r["turns"] for r in rows.values())
+    assert sum(p["remote"]["usage_missing"] for p in report["populations"]) == turns  # no turn reported usage
     assert report["service"]["agents"] == {"STOPPED": 8} and "stop_error" not in report["service"]
     for stats in report["populations"]:
         assert stats["runner"]["agents_started"] == stats["runner"]["agents_stopped"] == 4
@@ -1174,6 +1220,7 @@ def _result(index: int, runner: dict | None = None, remote: dict | None = None) 
         ({}, {"keys_done_twice": ["t/0"], "keys_done_twice_count": 1}, {"remote_turns_reported_once"}),
         ({}, {"sends_reported_twice": ["u"], "sends_reported_twice_count": 1}, {"remote_turns_reported_once"}),
         ({}, {"usage_partial": 2}, {"remote_usage_complete"}),
+        ({}, {"usage_missing": 2}, set()),
         ({"agents_started": None, "agents_stopped": None}, {}, {"remote_agents_stopped"}),
         ({"turns_done": 1}, {}, {"remote_turns_reported_once"}),
         ({"turns_sent": 1}, {}, {"remote_turns_reported_once"}),
@@ -1192,6 +1239,7 @@ def _result(index: int, runner: dict | None = None, remote: dict | None = None) 
         "key-twice",
         "send-twice",
         "usage-partial",
+        "usage-missing",
         "stops-not-counted",
         "turns-disagree",
         "sends-unreported",

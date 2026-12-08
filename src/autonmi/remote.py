@@ -100,8 +100,8 @@ class Pipeline:
             turns Qwen3's thinking off. Empty: none, so a model whose template thinks by default, as
             Qwen3's does, thinks (on the local side, `ModelSettings.thinking_off` turns it off by
             default). They need a Dragon whose agents take them and a RHAPSODY whose
-            `DragonAgentOptions` has `chat_template_kwargs` (radical-cybertools/rhapsody#202, not
-            merged yet); without either, the campaign refuses them (`require`).
+            `DragonAgentOptions` has `chat_template_kwargs`, as the commit `requirements-remote.txt`
+            pins has; without either, the campaign refuses them (`require`).
 
     Raises:
         ValueError: `name` is empty, `model`, `hardware` or `chat_template_kwargs` is not a dict, or
@@ -189,8 +189,10 @@ class RemoteAgents:
             limit.
         max_history_messages: Under Dragon, the messages an agent keeps in its context, at least 1;
             None: all. Another engine keeps them all: the campaign refuses another value with it.
-        start_timeout_s: Under Dragon, seconds an agent's start may take. Another engine has no
-            such limit: the campaign refuses another value than the default with it.
+        start_timeout_s: Under Dragon, passed to RHAPSODY's `DragonAgentBackend`. Its agents start
+            through Dragon's `start_agents`, which does not wait for a start: a session that cannot
+            start fails its agent's first turn. Another engine has no such setting: the campaign
+            refuses another value than the default with it.
         stop_timeout_s: Seconds each agent's stop may take (the engine's `stop_agents`), and seconds
             a population waits, once its agents have all ended, for the stops of those that were
             cancelled.
@@ -352,7 +354,7 @@ def _require_dragon(remote: RemoteAgents) -> None:
             raise ImportError(
                 f"pipelines {asked} give chat_template_kwargs, which {' and '.join(lacking)} do not take: install "
                 "a Dragon whose agents take chat template arguments and a RHAPSODY whose DragonAgentOptions has "
-                "chat_template_kwargs (radical-cybertools/rhapsody#202)"
+                "chat_template_kwargs (the commit requirements-remote.txt pins)"
             )
     for p in remote.pipelines:  # Dragon's configs check their values only as a pipeline starts
         try:
@@ -658,6 +660,8 @@ class AgentService:
             for p in remote.pipelines:  # one set of options per pipeline, shared by its agents
                 # passed only when given: a RHAPSODY without the field still runs the others
                 kwargs = {"chat_template_kwargs": dict(p.chat_template_kwargs)} if p.chat_template_kwargs else {}
+                # Every host gets the pipeline's one queue. With one runtime per node, as on several nodes
+                # for now, that is the queue of the pipeline on the agents' own node.
                 options[p.name] = d.DragonAgentOptions(
                     inference_queues=dict.fromkeys(hosts, pipelines[p.name].input_queue()),
                     pipeline=p.name,
@@ -785,7 +789,8 @@ class RemoteSide:
         self._defined = {p.name for p in remote.pipelines}
         self._picked: dict[str, str] = {}  # agent -> its pipeline, once its spec was built
         self.pipelines: dict[str, str] = {}  # agent -> its pipeline, once it started (sent a turn)
-        self.turns: dict[str, Counter] = {}  # agent -> its turns by end, its usage sums and its partial ones
+        # agent -> its turns by end, its usage sums, and its turns with partial usage and with none
+        self.turns: dict[str, Counter] = {}
         self.ended: set[str] = set()  # agents whose session ended
         self._keys: Counter = Counter()  # turn keys that ended DONE
         self._uids: Counter = Counter()  # sends reported
@@ -870,8 +875,11 @@ class RemoteSide:
         if usage is not None:
             for k in ("prompt_tokens", "output_tokens", "cached_prompt_tokens", "model_calls"):
                 c[k] += usage.get(k) or 0
-        if event.result is not None and (usage is None or usage.get("partial")):  # a turn the engine ran
-            c["usage_partial"] += 1
+            if usage.get("partial"):
+                c["usage_partial"] += 1
+        elif event.result is not None:  # a turn the engine ran and gave no usage for, as Dragon's agents do
+            c["usage_missing"] += 1
+            c["model_calls"] += _model_calls(event.result)
         # the runner's flag, or the engine's own report: a DONE turn may end its session too
         if event.session_ended or getattr(event.result, "session_ended", False):
             self.ended.add(event.agent_id)
@@ -912,6 +920,7 @@ class RemoteSide:
             "sessions_ended": len(self.ended),
             "usage": {k: total[k] for k in ("prompt_tokens", "output_tokens", "cached_prompt_tokens", "model_calls")},
             "usage_partial": total["usage_partial"],
+            "usage_missing": total["usage_missing"],
             "keys_done_twice": twice_keys[:20],
             "keys_done_twice_count": len(twice_keys),
             "sends_reported_twice": twice_uids[:20],
@@ -932,7 +941,9 @@ def checks(results: list[PopulationResult]) -> list[Check]:
       twice, by its uid; the runner's counts of the turns that ended and that failed are those
       AUTONMI recorded; and the runner sent at least the turns AUTONMI recorded. A send whose agent
       was cancelled during its turn is never reported, so the runner may count more.
-    - `remote_usage_complete`: every turn the engine ran reported its usage, none of it partial.
+    - `remote_usage_complete`: no turn the engine ran reported partial usage. A turn it ran without
+      usage, as Dragon's agents' turns are, passes: its model calls are its assistant messages, and its
+      tokens count none. The detail gives those turns by population, in `usage_missing`.
     - `remote_tools_served`: each population's tool bridge, where it had one, had no set-up errors,
       refused no request for want of its token, and had no call still in flight once its agents
       had stopped. A tool's own error is the model's to read, not a failure; nor are the calls the
@@ -974,6 +985,7 @@ def checks(results: list[PopulationResult]) -> list[Check]:
         if side.get("keys_done_twice_count") or side.get("sends_reported_twice_count"):
             wrong.setdefault(p, {}).update({k: side.get(k) for k in ("keys_done_twice", "sends_reported_twice")})
     partial = {p: s.get("usage_partial", 0) for p, s in sides.items()}
+    missing = {p: s.get("usage_missing", 0) for p, s in sides.items()}
     bridges = {p: s["bridge"] for p, s in sides.items() if s.get("bridge") is not None}
     served = {
         p: {k: b.get(k) for k in ("setup_errors", "unauthorized", "active")}
@@ -983,12 +995,22 @@ def checks(results: list[PopulationResult]) -> list[Check]:
     return [
         Check("remote_agents_stopped", stop_ok, stopped),
         Check("remote_turns_reported_once", not wrong, wrong or None),
-        Check("remote_usage_complete", not any(partial.values()), {"usage_partial": partial}),
+        Check("remote_usage_complete", not any(partial.values()), {"usage_partial": partial, "usage_missing": missing}),
         Check("remote_tools_served", not served, served or None),
     ]
 
 
 # --- helpers -----------------------------------------------------------------------------------------
+
+
+def _model_calls(result: Any) -> int:
+    """Return the model calls of a turn the engine gave no usage for: its assistant messages, one per call.
+
+    Dragon's agents add one assistant message for each model call of a turn, a tool request or the final
+    answer, to the turn's `new_messages`.
+    """
+    messages = getattr(result, "new_messages", None) or ()
+    return sum(1 for m in messages if isinstance(m, dict) and m.get("role") == "assistant")
 
 
 def _loopback(host: str) -> bool:

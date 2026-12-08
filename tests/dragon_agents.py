@@ -150,7 +150,6 @@ async def main(mode: str, report: Path) -> dict:
         "populations": [json.loads(p.read_text()) for p in populations],
         "service": json.loads((run_dir / "remote" / "service.json").read_text()),
         "pipelines": dict(zip(PIPELINES, [f.report for f in FakeInference.made], strict=True)),
-        "per_call": {"output": fake.OUTPUT_TOKENS, "cached": fake.CACHED_PROMPT_TOKENS},
         "left": left,
     }
 

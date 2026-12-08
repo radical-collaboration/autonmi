@@ -134,10 +134,14 @@ def flaky() -> Flaky:
     return engine
 
 
-def _done(engine: EchoAgentBackend, agent, task, usage: dict | None, ended: bool = False) -> None:
-    """End `task` DONE with the echo's answer, `usage` as the engine's report, and `ended` as its end of session."""
+def _done(
+    engine: EchoAgentBackend, agent, task, usage: dict | None, ended: bool = False, new_messages: list | None = None
+) -> None:
+    """End `task` DONE with the echo's answer, `usage` as the engine's report, `ended` as its end of session, and
+    `new_messages` as the messages the turn added."""
     answer = f"{agent.spec.agent_id} re: {task['prompt']}"
-    task["return_value"] = TurnResult(agent.spec.agent_id, agent.turns, answer, None, [], 0.0, usage, ended)
+    new = new_messages or []
+    task["return_value"] = TurnResult(agent.spec.agent_id, agent.turns, answer, None, new, 0.0, usage, ended)
     task["response"], task["usage"] = answer, usage
     agent.turns += 1
     if ended:
@@ -147,11 +151,14 @@ def _done(engine: EchoAgentBackend, agent, task, usage: dict | None, ended: bool
 
 
 class Gappy(EchoAgentBackend):
-    """An echo engine that reports no usage for the turn on `task 0`, and partial usage for the turn on `task 1`."""
+    """An echo engine that reports no usage for the turn on `task 0`, as Dragon's agents report none, with two
+    model calls in its messages (a tool request and the answer), and partial usage for the turn on `task 1`."""
 
     async def _turn(self, agent, task):
         if task["prompt"] == "task 0":
-            return _done(self, agent, task, None)
+            calls = [{"role": "assistant", "content": None, "tool_calls": [{"id": "c0"}]}]
+            calls += [{"role": "tool", "tool_call_id": "c0", "content": "x"}, {"role": "assistant", "content": "ok"}]
+            return _done(self, agent, task, None, new_messages=[{"role": "user", "content": "task 0"}, *calls])
         if task["prompt"] == "task 1":
             usage = {"prompt_tokens": 1, "output_tokens": 1, "cached_prompt_tokens": 0, "model_calls": 1}
             return _done(self, agent, task, {**usage, "partial": True})
