@@ -200,6 +200,34 @@ def test_the_example_has_the_mini_app_shape():
     assert finding.ok, finding.detail
 
 
+def _example():
+    """The example mini-app as a module, to call its parser."""
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("miniapp", EXAMPLE)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_chat_template_args_take_only_a_json_object(capsys):
+    """`--chat-template-args` takes a JSON object, `{}` included (no arguments sent). The parser
+    refuses any other JSON value and bad JSON, before anything starts."""
+    miniapp = _example()
+    assert miniapp.parse([]).chat_template_args is None  # the settings' default
+    assert miniapp.parse(["--chat-template-args", "{}"]).chat_template_args == {}
+    low = miniapp.parse(["--chat-template-args", '{"reasoning_strength": "low"}'])
+    assert low.chat_template_args == {"reasoning_strength": "low"}
+    refused = dict.fromkeys(("[1, 2]", '"x"', "5", "false", "[]", "0", "null"), "a JSON object is needed")
+    for value, why in {**refused, "{oops": "not JSON"}.items():
+        with pytest.raises(SystemExit) as exited:
+            miniapp.parse(["--chat-template-args", value])
+        assert exited.value.code == 2
+        err = capsys.readouterr().err
+        assert "--chat-template-args" in err and why in err, err
+
+
 def _rhapsody_reuses_event_loops() -> bool:
     """Whether this RHAPSODY's Concurrent backend has rhapsody#163's reuse_event_loop."""
     import inspect

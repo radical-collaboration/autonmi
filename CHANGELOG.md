@@ -35,7 +35,8 @@ AUTONMI's notable changes, newest first, in the format of [Keep a Changelog](htt
   workflow deploys it from the tag (`.github/workflows/pages.yml`), and `pages` can be run by hand for a
   release tag. `pyproject.toml` gives it as the project's documentation.
 - `examples/miniapp.py --chat-template-args JSON`: the chat-template arguments sent with every model call
-  (`ModelSettings.thinking_off`), for a model whose template takes other arguments than Qwen3's.
+  (`ModelSettings.thinking_off`), for a model whose template takes other arguments than Qwen3's. The parser
+  takes only a JSON object and refuses any other value.
 
 ### Changed
 
