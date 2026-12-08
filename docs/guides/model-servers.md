@@ -114,6 +114,9 @@ tensor parallelism: with `AUTONMI_TP` set, it stops.
   `SLURM_GPUS_ON_NODE`, else the GPUs `rocm-smi` lists.
 - The servers run with a clean environment (`--cleanenv`): variables exported in `jobs/local.env`
   reach `jobs/model.sh`'s servers, but not these. Use `AUTONMI_VLLM_ENV`.
+- `AUTONMI_MODEL` must be a directory, bound into the container (`AUTONMI_BIND`) if apptainer does not
+  bind it by default: the servers run with `HF_HUB_OFFLINE=1` and a home on the node's local disk, so a
+  model's name on Hugging Face does not work.
 - `gpu.csv` has `rocm-smi`'s columns, not `nvidia-smi`'s: time, card, use, memory total and memory
   used, every two seconds.
 - The job's servers share one compile cache, on the node's local disk (`VLLM_CACHE_ROOT`). The first
@@ -165,9 +168,9 @@ and its two markers, `AUTONMI_VLLM_ARGS`, `AUTONMI_VLLM_RESTARTS`) are those of 
 ### On the campaign's own nodes
 
 A campaign's agents and simulations leave the GPUs of their nodes idle, unless the simulations use
-them. `jobs/with-models.sh FLEET COMMAND...` puts the model servers there: called from a job's batch
-script, it runs `jobs/model-rocm.sh` on every node of the job in a job step, waits until every server
-answers, runs `COMMAND`, then stops the servers. Its exit status is `COMMAND`'s, or 1 when a node's
+them. `jobs/with-models.sh FLEET COMMAND...` puts the model servers on the job's GPUs: called from a
+job's batch script, it runs `jobs/model-rocm.sh` on every node of the job in a job step, waits until
+every server answers, runs `COMMAND`, then stops the servers. Its exit status is `COMMAND`'s, or 1 when a node's
 servers end before every server is ready; it then stops the other nodes' servers, and `COMMAND` does not
 run.
 
@@ -179,8 +182,10 @@ jobs/with-models.sh "$FLEET" python -m dragon -w slurm -t tcp examples/miniapp.p
     --model openai --endpoints-file "$FLEET/endpoints" --api-key-file "$FLEET/api-key" ...
 ```
 
-- `FLEET/endpoints` lists every node's servers and `FLEET/api-key` is their one key. Each node's
-  `gpu.csv` and server logs are in `FLEET/<host>`, and the step's output in `FLEET/model.out`.
+- `FLEET/endpoints` lists every node's servers and `FLEET/api-key` is their one key. The campaign's
+  fleet sends its calls to all of them, so calls do not stay on their agent's node: most cross the
+  network, as they would to a model job on other nodes. Each node's `gpu.csv` and server logs are in
+  `FLEET/<host>`, and the step's output in `FLEET/model.out`.
 - When a node's servers give up once they are ready (a server died more than `AUTONMI_VLLM_RESTARTS`
   times), they end on that node only: the other nodes' servers keep serving, and `COMMAND` carries on.
   `with-models.sh` says which node and when, and `FLEET/<host>/exit` holds that node's status. The
