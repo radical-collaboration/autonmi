@@ -49,6 +49,54 @@ you start:
 - Under Dragon, RHAPSODY's telemetry samples every node for each backend. Across nodes the populations
   leave this to the mini-app's engine (`--node-samplers auto`, the default).
 
+## One runtime on each node
+
+A job of many nodes can also run one single-node runtime on each node, each with a campaign of its
+own, instead of one runtime across them. Start the mini-app under `dragon -s` once per node, as a
+task of one job step, each into its own run directory:
+
+```bash
+srun -N "$SLURM_JOB_NUM_NODES" --ntasks-per-node=1 --cpus-per-task="$SLURM_CPUS_ON_NODE" \
+    --kill-on-bad-exit=0 --wait=0 bash -c 'python -m dragon -s examples/miniapp.py --runtime dragon \
+    --run-dir "RUNS/$(hostname -s)" --populations 64 \
+    --model openai --endpoints-file "FLEET/$(hostname -s)/endpoints" --api-key-file FLEET/api-key'
+```
+
+- `--kill-on-bad-exit=0 --wait=0` keep Slurm from ending the other nodes' campaigns when one node's
+  campaign ends, well or badly.
+- Each campaign is a run of its own: its own store, services, checks and run directory. Agents do
+  not call agents of another node's campaign, and nothing sums the runs: add up their
+  `summary.json` files yourself.
+- Give each campaign the model servers of its own node (an endpoints file per node), or a share of a
+  fleet: a campaign sends to every server its endpoints file lists.
+- Start in a directory, and with run directories, that every node shares, or collect them after.
+
+!!! note "What was measured"
+    The command above was written for this page and not run as it stands. The measurements below
+    are of the same layout, started by job scripts that are not in this repository, under Dragon
+    0.15 on 7 Dec 2026, on nodes of 128 cores and 8 GPUs with a model server on each GPU. The
+    application was the tool-calling toy, with 1,240 agents per population.
+
+| Layout | Nodes | Agents | Model calls per second | Per node |
+|---|---|---|---|---|
+| One single-node runtime (`-s`), 32 populations | 1 | 39,680 | 632 | 632 |
+| One runtime across nodes (TCP), 32 populations | 2 | 39,680 | 299 | 150 |
+| One runtime across nodes (TCP), 32 populations | 4 | 39,680 | 360 | 90 |
+| One runtime across nodes (TCP), 32 populations | 8 | 39,680 | 417 | 52 |
+| One single-node runtime, 64 populations | 1 | 79,360 | 603 | 603 |
+| A single-node runtime on each node, 8 jobs | 8 | 634,880 | 5,099 | 637 |
+| A single-node runtime on each node, one job | 32 | 2,539,520 | 19,804 | 619 |
+
+- With the model servers the limit in these runs, one runtime across 2, 4 and 8 nodes made fewer
+  model calls per second than one node alone. A single-node runtime on each node kept a single
+  node's rate on 8 and on 32 nodes.
+- One runtime across 8 nodes with 79,360 agents in 64 populations did not finish: 495 agents did.
+- On one node, 64 populations ran. A run with 128 populations failed as the campaign started, with
+  an error from Dragon's managed memory.
+- The runs with 64 populations set `DRAGON_DEFAULT_SEG_SZ` to 8 GiB: the campaign keeps a reply
+  queue for each population in Dragon's default memory pool.
+- Their scripts ended a runtime that had not exited 3 minutes after its `summary.json` was written.
+
 ## The store's timeout
 
 `CampaignConfig.store_timeout_s` (10 s) is the store's timeout, Dragon's DDict `timeout`. Dragon 0.15

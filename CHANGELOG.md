@@ -37,6 +37,8 @@ AUTONMI's notable changes, newest first, in the format of [Keep a Changelog](htt
 
 ### Changed
 
+- The guide to Dragon has a section on a single-node runtime on each node of a job, with measurements of
+  it beside one runtime across nodes (`docs/guides/dragon.md`).
 - Flowgentic 0.7.2 or later (`flowgentic[mcp]>=0.7.2,<0.8`), pinned in `requirements.txt`. Flowgentic 0.7.1
   fails to import with `opentelemetry-api` 1.46.0, which takes `get_logger`'s version by keyword only, and warns
   with 1.46.1, which deprecates `opentelemetry._logs`; 0.7.2 imports with both and does not warn.
