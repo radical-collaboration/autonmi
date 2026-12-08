@@ -25,7 +25,7 @@ for h in $hosts; do
 	cp -p "$fleet/api-key" "$fleet/$h/api-key" # one key for every node's servers
 	rm -f "$fleet/$h/endpoints" "$fleet/$h/stop"
 done
-rm -f "$fleet/endpoints"
+rm -f "$fleet/endpoints" "$fleet/endpoints.tmp" # a requeued job writes them again
 echo "starting the model servers on $SLURM_JOB_NODELIST at $(date -Is)"
 t0=$(date +%s)
 srun --overlap --nodes="$SLURM_JOB_NUM_NODES" --ntasks-per-node=1 --cpus-per-task="$SLURM_CPUS_ON_NODE" \

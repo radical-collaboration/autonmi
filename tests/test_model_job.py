@@ -304,7 +304,7 @@ def test_the_amd_job_starts_its_first_server_alone_and_the_others_together(tmp_p
 
 
 def with_models(tmp: Path, more: dict, command: str) -> tuple[subprocess.CompletedProcess, Path]:
-    tmp.mkdir()
+    tmp.mkdir(exist_ok=True)
     slurm = {"SLURM_JOB_NODELIST": "node", "SLURM_JOB_NUM_NODES": "1", "SLURM_CPUS_ON_NODE": "4"}
     env, _ = job_env(tmp, "", None, AMD | slurm | {"TMPDIR": str(tmp), "SLURM_GPUS_PER_NODE": "2"} | more)
     fleet = tmp / "fleet"
@@ -330,3 +330,13 @@ def test_a_command_does_not_run_when_the_servers_do_not_start(tmp_path):
     done, _ = with_models(tmp_path / "job", {"AUTONMI_TP": "2"}, "echo ran")
     assert done.returncode == 1 and "ended before every server was ready" in done.stdout
     assert "AUTONMI_TP is set" in done.stdout and "ran" not in done.stdout.split()
+
+
+def test_a_requeued_job_lists_only_its_own_servers(tmp_path):
+    # the first start of the job ended while it collected the nodes' endpoints, and the job was requeued
+    fleet = tmp_path / "job" / "fleet"
+    fleet.mkdir(parents=True)
+    (fleet / "endpoints.tmp").write_text("http://stale:10000\n")
+    done, fleet = with_models(tmp_path / "job", {"ROCR_VISIBLE_DEVICES": "0,1"}, 'cat "$0/endpoints"')
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert "2 servers ready" in done.stdout and done.stdout.count("http://") == 2 and "stale" not in done.stdout
