@@ -634,6 +634,28 @@ def test_an_engine_factory_must_give_an_agent_backend(tmp_path):
     service = AgentService(RemoteAgents(engine="remote_toys:not_an_engine"), tmp_path)
     with pytest.raises(TypeError, match="not an AgentBackend"):
         asyncio.run(service.start())
+    assert service.session is None and service.backends == []
+
+
+@pytest.mark.parametrize("sync", [False, True], ids=["async", "sync"])
+@pytest.mark.parametrize("fails", [False, True], ids=["shuts-down", "shutdown-fails"])
+@pytest.mark.parametrize("awaited", [False, True], ids=["given", "awaited"])
+def test_what_an_engine_factory_gives_that_is_no_agent_backend_is_shut_down(
+    tmp_path, monkeypatch, caplog, sync, fails, awaited
+):
+    """The factory may have started it, and nothing else would stop it: it is shut down, then refused."""
+    given = remote_toys.Started(sync=sync, fails=fails)
+
+    async def made():
+        return given
+
+    monkeypatch.setattr(remote_toys, "not_an_engine", made if awaited else lambda: given)
+    service = AgentService(RemoteAgents(engine="remote_toys:not_an_engine"), tmp_path)
+    with caplog.at_level(logging.ERROR, logger="autonmi.remote"), pytest.raises(TypeError, match="not an AgentBackend"):
+        asyncio.run(service.start())
+    assert given.shutdowns == 1
+    assert service.session is None and service.backends == []
+    assert ("Started did not shut down once refused" in caplog.text) == fails
 
 
 class _Server:

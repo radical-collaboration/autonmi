@@ -226,6 +226,30 @@ def not_an_engine() -> object:
     return object()
 
 
+class Started:
+    """What a wrong factory gives: no agent backend, but something it started, with a `shutdown`.
+
+    `shutdown` is a coroutine function unless `sync`, and raises after counting when `fails`.
+    """
+
+    def __init__(self, sync: bool = False, fails: bool = False) -> None:
+        self.sync, self.fails, self.shutdowns = sync, fails, 0
+
+    def _shutdown(self) -> None:
+        self.shutdowns += 1
+        if self.fails:
+            raise RuntimeError("it did not shut down")
+
+    def shutdown(self):
+        if self.sync:
+            return self._shutdown()
+
+        async def shut() -> None:
+            self._shutdown()
+
+        return shut()
+
+
 class StubEngine(EchoAgentBackend):
     """An engine whose agents call their tools over MCP, as Dragon's do: it plays the conformance kit's `ToolStub`.
 

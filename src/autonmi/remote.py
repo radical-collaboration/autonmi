@@ -470,17 +470,21 @@ def _raise_after(exc: BaseException, errors: list[BaseException]) -> NoReturn:
 async def _shut_down(backends: Iterable[Any], when: str) -> list[BaseException]:
     """Shut each of `backends` down, in order, even past one that fails or is cancelled.
 
+    A `shutdown` that returns no awaitable, as one of something that is no backend may, is not awaited.
     Return what the shutdowns raised, for the caller to raise.
     """
     errors: list[BaseException] = []
     for backend in backends:
+        name = getattr(backend, "name", None) or type(backend).__name__
         try:
-            await backend.shutdown()
+            done = backend.shutdown()
+            if inspect.isawaitable(done):
+                await done
         except BaseException as exc:  # the next ones still stop; the caller raises
             if isinstance(exc, Exception):
-                log.exception("remote-side agents: %s did not shut down %s", backend.name, when)
+                log.exception("remote-side agents: %s did not shut down %s", name, when)
             else:
-                log.warning("remote-side agents: %s's shutdown %s ended with %r", backend.name, when, exc)
+                log.warning("remote-side agents: %s's shutdown %s ended with %r", name, when, exc)
             errors.append(exc)
     return errors
 
@@ -537,7 +541,8 @@ class AgentService:
 
         Under Dragon, start the Batch runtime, then each pipeline, then the agent backend; when one
         fails, shut down those that started, the latest first. Else make the engine with its
-        factory. When the session cannot be made, shut down every backend, in stop order.
+        factory; when it gives no `AgentBackend`, shut down what it gave, if that has a `shutdown`,
+        and refuse it. When the session cannot be made, shut down every backend, in stop order.
 
         Raises:
             TypeError: The factory gave no `AgentBackend`.
@@ -555,7 +560,11 @@ class AgentService:
             made = _load(self.remote.engine, "engine")()
             backend = await made if inspect.isawaitable(made) else made
             if not isinstance(backend, AgentBackend):
-                raise TypeError(f"engine {self.remote.engine!r} gave a {type(backend).__name__}, not an AgentBackend")
+                given = type(backend).__name__
+                refused = TypeError(f"engine {self.remote.engine!r} gave a {given}, not an AgentBackend")
+                # the factory may have started it, and nothing else would stop it
+                shut = callable(getattr(backend, "shutdown", None))
+                _raise_after(refused, await _shut_down([backend], "once refused") if shut else [])
             backends = [backend]
         try:
             self.work_dir.mkdir(parents=True, exist_ok=True)
