@@ -346,9 +346,11 @@ def _require_dragon(remote: RemoteAgents) -> None:
         ) from exc
     agent_backend = _agent_backend(d, remote.engine)
     if agent_backend is None:
+        why = getattr(d, "DragonBatchAgentBackendError", None)
         raise ImportError(
             "engine 'dragon-batch' needs RHAPSODY's DragonBatchAgentBackend "
             "(rhapsody.backends.agents.dragon_batch): install RHAPSODY at the commit requirements-remote.txt pins"
+            + (f" ({why})" if why else "")
         )
     if not agent_backend.is_available():
         raise ImportError(
@@ -410,7 +412,7 @@ def check_campaign(remote: RemoteAgents, config: Any) -> None:
         if given:
             raise ValueError(
                 f"engine {remote.engine!r} does not use {', '.join(given)}: they are Dragon's settings; "
-                "leave them at their defaults, or give engine 'dragon'"
+                "leave them at their defaults, or give engine 'dragon' or 'dragon-batch'"
             )
     _resolve_bridge_host(remote.bridge_host)
     population = config.population
@@ -478,10 +480,12 @@ def _dragon() -> SimpleNamespace:
     """
     from rhapsody.backends.agents.dragon import DragonAgentBackend, DragonAgentOptions
 
-    try:  # RHAPSODY's second Dragon engine, on the branch requirements-remote.txt pins
+    batch_error = None
+    try:  # RHAPSODY's second Dragon engine, on the commit requirements-remote.txt pins
         from rhapsody.backends.agents.dragon_batch import DragonBatchAgentBackend
-    except ImportError:  # `_require_dragon` refuses engine "dragon-batch" then
+    except ImportError as exc:  # `_require_dragon` refuses engine "dragon-batch" then, with why
         DragonBatchAgentBackend = None  # noqa: N806
+        batch_error = f"{type(exc).__name__}: {exc}"
     from rhapsody.backends.ai.config import (  # Dragon's own, None without dragon.ai.inference
         BatchingConfig,  # pyright: ignore[reportAttributeAccessIssue]
         HardwareConfig,  # pyright: ignore[reportAttributeAccessIssue]
@@ -502,6 +506,7 @@ def _dragon() -> SimpleNamespace:
         DragonVllmInferenceBackend=DragonVllmInferenceBackend,
         DragonAgentBackend=DragonAgentBackend,
         DragonBatchAgentBackend=DragonBatchAgentBackend,
+        DragonBatchAgentBackendError=batch_error,
         DragonAgentOptions=DragonAgentOptions,
         DragonAgentSpec=agent_spec,
         ModelConfig=ModelConfig,
@@ -680,7 +685,10 @@ class AgentService:
                 )
                 started.append(llm)
                 pipelines[p.name] = llm
-            agents = await _agent_backend(d, remote.engine)(
+            agent_backend = _agent_backend(d, remote.engine)
+            if agent_backend is None:  # `require` refuses it first, in a campaign
+                raise ImportError(f"engine {remote.engine!r}: RHAPSODY has no DragonBatchAgentBackend")
+            agents = await agent_backend(
                 "agents",
                 execution_backend=batch,
                 inference_backend=next(iter(pipelines.values())),  # each spec names its own pipeline's queues

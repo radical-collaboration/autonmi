@@ -25,7 +25,8 @@ AUTONMI's notable changes, newest first, in the format of [Keep a Changelog](htt
   task tools run as tasks of the population's engine, MCP tools through the tool services, inline tools in
   the population. Each population, or each agent (`assign`), gets an inference pipeline by name. Rows gain
   `REMOTE_ROW_FIELDS` (turns, token counts, partial usage, an ended session, the pipeline), `population.json`
-  a `remote` section (with the turns without usage, `usage_missing`), and the run four checks (`remote_agents_stopped`, `remote_turns_reported_once`,
+  a `remote` section (with the turns without usage, `usage_missing`), and the run four checks
+  (`remote_agents_stopped`, `remote_turns_reported_once`,
   `remote_usage_complete`, `remote_tools_served`). It needs RHAPSODY's agent contract and Flowgentic's owner
   of remote agents and tool bridge, which no release has yet (`requirements-remote.txt` pins both commits;
   without them, the tests of remote-side agents skip).
@@ -42,8 +43,10 @@ AUTONMI's notable changes, newest first, in the format of [Keep a Changelog](htt
   `engine="dragon-batch"` runs the same pieces with RHAPSODY's `DragonBatchAgentBackend` for the agents: it
   starts them with Dragon's `start_agents`, sends their turns through Dragon's sessions, and stops them with
   Dragon's `stop_agents`, and they call the model with Dragon's own client. Its turns report no token
-  counts: a turn without usage counts its model calls from the assistant messages it added, its tokens as
-  0, and passes `remote_usage_complete`, which fails only on partial usage.
+  counts. On every engine, a turn without usage counts its model calls from the assistant messages it
+  added (a lower bound: a failed Dragon turn returns none), its tokens as 0, and passes
+  `remote_usage_complete`, which fails only on partial usage; before, such a turn counted as partial and
+  failed it. The run's `model_calls` and `model_calls_per_s` are then lower bounds too.
   `RemoteAgents.engine` is required; Dragon's engine needs `pipelines`. With another engine, the campaign
   refuses Dragon's settings (`max_history_messages`, `start_timeout_s`, `batch`, a pipeline's `model`,
   `hardware` and `chat_template_kwargs`), and it warns for the fleet's settings on every engine. Pipelines

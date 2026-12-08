@@ -8,6 +8,7 @@ its tool bridge (`flowgentic.remote`), which no release of either has yet: witho
 
 import asyncio
 import dataclasses
+import importlib
 import inspect
 import json
 import logging
@@ -33,7 +34,6 @@ from remote_toys import Echoes
 from autonmi.conformance.toy import ToolToy, wanted
 from autonmi.population import PopulationConfig, PopulationResult
 from autonmi.remote import (
-    DRAGON_ENGINES,
     REMOTE_CHECKS,
     REMOTE_ROW_FIELDS,
     AgentService,
@@ -829,7 +829,7 @@ def test_the_service_stops_once(tmp_path):
 # --- Dragon's engine --------------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("engine", DRAGON_ENGINES)
+@pytest.mark.parametrize("engine", ["dragon", "dragon-batch"])
 def test_dragon_s_engine_starts_a_batch_runtime_a_pipeline_each_and_the_agents(
     local_campaign, tmp_path, fake_dragon, monkeypatch, engine
 ):
@@ -856,6 +856,13 @@ def test_dragon_s_engine_starts_a_batch_runtime_a_pipeline_each_and_the_agents(
     batch, pa, pb, agents = fake.made
     batch_class = fake.ns.DragonBatchAgentBackend
     assert isinstance(agents, batch_class) == (engine == "dragon-batch")
+    # RHAPSODY's own class takes what the campaign passes the fake
+    module, name = {
+        "dragon": ("dragon", "DragonAgentBackend"),
+        "dragon-batch": ("dragon_batch", "DragonBatchAgentBackend"),
+    }[engine]
+    real = getattr(importlib.import_module(f"rhapsody.backends.agents.{module}"), name)
+    inspect.signature(real).bind("agents", **agents.kwargs)
     assert batch.name == "batch" and batch.batch_kwargs == {"num_nodes": 1, "workers_per_node": 4}
     assert pa.name == "pipeline-a" and pa.use_service is False and pa.hardware is None
     assert vars(pa.model) == {
@@ -1179,7 +1186,7 @@ def test_dragon_s_mcp_client_waits_as_long_as_a_turn_for_a_tool_call(local_campa
 
 
 @pytest.mark.dragon
-@pytest.mark.parametrize("engine", DRAGON_ENGINES)
+@pytest.mark.parametrize("engine", ["dragon", "dragon-batch"])
 def test_under_dragon_remote_side_agents_run_on_dragon_s_engine(dragon_report, monkeypatch, engine):
     """Dragon's agents in a Batch runtime, on one node, with two of RHAPSODY's fake inference pipelines in
     place of vLLM, one per population: every agent's turns end once, each pipeline answers its own

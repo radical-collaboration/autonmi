@@ -11,7 +11,8 @@ agent backend of RHAPSODY's, the *engine*. The engine holds the agent's conversa
 calls. AUTONMI sends it turns.
 
 This version runs remote-side agents on Dragon's agents (`dragon.ai.agent.batch`, through RHAPSODY's
-`DragonAgentBackend`, or its `DragonBatchAgentBackend` with `engine="dragon-batch"`), with a Dragon Batch runtime and vLLM inference pipelines, on one node; or on an
+`DragonAgentBackend`, or its `DragonBatchAgentBackend` with `engine="dragon-batch"`), with a Dragon Batch
+runtime and vLLM inference pipelines, on one node; or on an
 engine that a factory gives, such as RHAPSODY's echo engine for tests. Flowgentic's tool bridge serves
 the agents' tools.
 
@@ -37,14 +38,14 @@ Two pieces that no release has yet:
   AUTONMI uses.
 
 Dragon's engine also needs a Dragon build that has its agent package (`dragon.ai.agent.batch`), which no
-Dragon release has yet. Two engines run Dragon's agents, with the same settings. `engine="dragon"` is
-RHAPSODY's `DragonAgentBackend`, whose agents call the model through a client of RHAPSODY's and whose
-turns report token counts. `engine="dragon-batch"` is RHAPSODY's `DragonBatchAgentBackend`: it starts
-each agent with the agent package's `start_agents`, sends its turns through the session it returns, and
-stops it with `stop_agents`; the agents make their model calls with Dragon's own client, on the input
-queue their spec gives for their node, and their turns report no token counts. The build also needs its inference package
-(`dragon.ai.inference`) and vLLM, unless a test
-stands in for the model; and `aiohttp`, the one package that RHAPSODY's Dragon backends import besides
+Dragon release has yet. Two engines run Dragon's agents, with the same settings (`"dragon-batch"` does
+not use `start_timeout_s`). `engine="dragon"` is RHAPSODY's `DragonAgentBackend`, whose agents call the
+model through a client of RHAPSODY's and whose turns report token counts. `engine="dragon-batch"` is
+RHAPSODY's `DragonBatchAgentBackend`: it starts each agent with the agent package's `start_agents`, sends
+its turns through the session it returns, and stops it with `stop_agents`; the agents make their model
+calls with Dragon's own client, on the input queue their spec gives for their node, and their turns
+report no token counts. The build also needs its inference package (`dragon.ai.inference`) and vLLM,
+unless a test stands in for the model; and `aiohttp`, the one package that RHAPSODY's Dragon backends import besides
 Dragon. Install `aiohttp` alone (`pip install aiohttp`), not RHAPSODY's `ai` or `dragon` extras: they
 install Dragon from PyPI (`dragonhpc`), and the `ai` extra also PyTorch and vLLM built for CUDA, over the
 site's own Dragon and vLLM, such as a ROCm build. A pipeline's `chat_template_kwargs` need a Dragon
@@ -105,7 +106,8 @@ every agent of that pipeline then fails to start.
   `Session` of its own (`autonmi.remote.AgentService`). One engine serves every population. On
   Dragon's engine it starts a Batch runtime (RHAPSODY's `DragonExecutionBackend`, with `batch`), then
   each pipeline (a `DragonVllmInferenceBackend`, in async streaming unless the pipeline's `model` turns
-  it off), then the agents (`DragonAgentBackend`, or `DragonBatchAgentBackend`), each agent a session of the Batch runtime; if one
+  it off), then the agents (`DragonAgentBackend`, or `DragonBatchAgentBackend`), each agent a session
+  of the Batch runtime; if one
   fails to start, or the session cannot be made, it shuts down those that started. On another engine
   it calls the factory. `stop_services` stops the agent backend first, which stops every agent still
   live, then each pipeline, then the Batch runtime, each one even when one before it failed or was
