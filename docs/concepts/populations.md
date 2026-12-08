@@ -63,6 +63,8 @@ Once every agent has ended, the population writes into the run directory, where 
 and its index in three digits (`p000`, `p001`, ...):
 
 - `app/agents-p<index>.jsonl`: one row per agent, the application's fields and AUTONMI's;
+- `app/conversations-p<index>.jsonl`, with `conversations` and tool-calling agents: one record per
+  agent that did not end `done` with its result (see below);
 - `populations/p<index>/population.json`: its stats: agents by how they ended, the host's states and
   loop lag, the runner's counts, its tasks, its fleet calls, model outages, tasks lost to dead
   workers, the node it ran on;
@@ -87,3 +89,24 @@ every population would sample every node and the mini-app's engine already does.
   mini-app's process and its event loop.
 - `reuse_event_loop` (one event loop per worker thread) needs a RHAPSODY whose Concurrent backend
   takes it; with another, the population raises `TypeError` as it starts.
+
+## The conversations of agents that end without their result
+
+With `conversations=True` (the mini-app's `--conversations`), a population of tool-calling agents
+writes `app/conversations-p<index>.jsonl`: one line for each agent whose row has a `status` other than
+`done`, or is not `finished`. A line holds the agent's `agent_id`, `status`, `finished`, `error` and
+`messages`, in the OpenAI format the model was sent, without the system prompt.
+
+- An agent that ended `done` gives all its messages, a nudge and what followed it included.
+- An agent that failed gives the messages of its last model call and what the runner added to them
+  since: the model's reply, and its tools' results, except those of tools it suspended on. Flowgentic's
+  `LoopRunner` gives no output for a failed agent, so AUTONMI keeps the messages the runner passes to
+  `model_kwargs`.
+- An agent that failed before its first model call has no messages.
+
+The setting is off by default, since the population then keeps every agent's messages until its
+agents have ended. A real model's messages take more room than the stub's, which come to about
+1.6 KB per agent. The messages of the runs a population serves for calls (`calls`) are not kept.
+Scripted agents have no conversation, and the file is not written for them. A remote-side
+population (`remote`) refuses the setting with a `ValueError`: the engine holds its agents'
+conversations, and no runner of the population records them.

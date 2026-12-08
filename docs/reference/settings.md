@@ -24,6 +24,7 @@ configure the job scripts, the tests and debugging.
 | `store_timeout_s` | 10 | under Dragon, the store's timeout (Dragon's DDict `timeout`): how long each of a manager's sends and receives may wait, and how long the store's start may take. Below the clients' own 30 s, which it does not change. None: no limit, Dragon's default ([Run under Dragon](../guides/dragon.md#the-stores-timeout)) |
 | `simulation_gpus` | None | the simulations' GPUs on each node: None, `"all"`, a list, or a dict per node ([Placement](../concepts/placement.md)) |
 | `calls` | None | how the agents call each other (below); None: they do not ([Calls between agents](../concepts/calls.md)) |
+| `agents_may_miss` | 0.0 | the share of the agents, from 0 to 1, that a check of the agents one by one may find at fault and still pass ([The run's checks](../concepts/telemetry.md#the-runs-checks)) |
 
 ## `PopulationConfig`
 
@@ -38,6 +39,7 @@ configure the job scripts, the tests and debugging.
 | `gpus` | None | this population's GPUs; give the campaign's `simulation_gpus` instead |
 | `gpu_slots` | 1 | simulations at once on each GPU |
 | `max_live` | None | agents live at once, suspended ones included; None: all |
+| `conversations` | False | tool-calling agents on the local side: write the conversation of every agent that did not end `done` with its result to `app/conversations-p<index>.jsonl`; not with `remote` |
 | `stagger_batch`, `stagger_interval_s` | 100, 0.5 | agents started per batch, and seconds between batches |
 | `gc_threshold` | 100,000 | the collector's first threshold |
 | `cap_tokens`, `cap_requests` | 235,000, 96 | admission per model replica, across every population; `cap_tokens=0` counts requests only |

@@ -113,18 +113,22 @@ class PopulationConfig:
             checkpoint keeps its tasks' events and no node resources. None: yes without a `host`,
             no with one, where the mini-app's own engine samples every node.
         max_live: Agents live at once, suspended ones included. None: all of them.
+        conversations: Tool-calling agents only. Whether the population writes the conversation of
+            every agent that did not end `done` with its result (its row's `finished`) to
+            `app/conversations-p<index>.jsonl`. It keeps every agent's messages until its agents
+            have ended; not those of the runs it serves for calls (`calls`). Not with `remote`.
         model: The model servers (`autonmi.models.wait_for_servers`). None: the application's stub.
         otel: OpenTelemetry settings: the population configures an export with them in its process,
             into `otel/p<index>/`. The campaign sets them under Dragon, where that process is the
             population's own. None: the population configures none; locally the campaign configures
             one for its process.
         remote: Experimental. The agents run on the remote side, on the campaign's agent backend,
-            which makes their model calls (`autonmi.remote.RemoteAgents`): not with `model`, `gpus`
-            or scripted agents. None: on the local side, on Flowgentic's loop and the population's
-            fleet.
+            which makes their model calls (`autonmi.remote.RemoteAgents`): not with `model`, `gpus`,
+            `conversations` or scripted agents. None: on the local side, on Flowgentic's loop and
+            the population's fleet.
 
     Raises:
-        ValueError: `gpu_slots` is below 1; or `remote` with `model` or `gpus`.
+        ValueError: `gpu_slots` is below 1; or `remote` with `model`, `gpus` or `conversations`.
     """
 
     workers: int = 8
@@ -148,6 +152,7 @@ class PopulationConfig:
     rhapsody_telemetry: bool = True
     node_samplers: bool | None = None
     max_live: int | None = None
+    conversations: bool = False
     model: ModelSettings | None = None
     otel: Telemetry | None = None
     remote: RemoteAgents | None = None
@@ -159,6 +164,11 @@ class PopulationConfig:
             raise ValueError("remote-side agents' model calls go to the engine's pipelines: give no model")
         if self.remote is not None and self.gpus:
             raise ValueError("remote-side populations take no gpus yet")
+        if self.remote is not None and self.conversations:
+            raise ValueError(
+                "remote-side agents' conversations are the engine's, and no runner here records them: "
+                "give conversations=False"
+            )
 
 
 @dataclass
@@ -330,7 +340,7 @@ async def run_population(
             if agent.on_task is not None:
                 runtime.add_listener(agent.on_task)
             calls_of: dict[str, list] = {}  # agent -> [model calls, admission wait s, service s]
-            fleet = recovery = side = None
+            fleet = recovery = side = conversations = None
             if cfg.remote is not None:  # the engine makes the model calls: no fleet
                 from autonmi.remote import RemoteSide
 
@@ -386,6 +396,8 @@ async def run_population(
                             index,
                             cfg.max_retries,
                         )
+                    if cfg.conversations:
+                        conversations = _Conversations(agent.model_kwargs, pop.agent_ids)
                     runner = LoopRunner(
                         fleet,
                         agent.tools,
@@ -393,7 +405,7 @@ async def run_population(
                         store=store,
                         system_prompt=agent.system_prompt,
                         max_model_calls=agent.max_model_calls,
-                        model_kwargs=agent.model_kwargs,
+                        model_kwargs=agent.model_kwargs if conversations is None else conversations.model_kwargs,
                         key_prefix=f"loop/p{index:03d}/",
                     )
                     if agent.nudge is not None:
@@ -410,6 +422,8 @@ async def run_population(
                     "t_end": result.t_end,
                     "suspensions": result.suspensions,
                 }
+                if conversations is not None and result.status == "done":
+                    conversations.messages[result.id] = output.messages  # all of them, a nudge's included
                 if agent.on_done is not None:
                     agent.on_done(result, output)
 
@@ -498,6 +512,10 @@ async def run_population(
     app = run_dir / "app"
     app.mkdir(parents=True, exist_ok=True)
     (app / f"agents-p{index:03d}.jsonl").write_text("".join(json.dumps(r, default=str) + "\n" for r in rows))
+    if conversations is not None:
+        (app / f"conversations-p{index:03d}.jsonl").write_text(
+            "".join(json.dumps(r, default=str) + "\n" for r in conversations.of_those_that_missed(rows))
+        )
     if served is not None:
         (app / f"calls-p{index:03d}.jsonl").write_text("".join(json.dumps(r, default=str) + "\n" for r in called_rows))
         (pdir / "calls-made.jsonl").write_text(
@@ -591,6 +609,44 @@ async def _close_transports(replicas: list, recovery: Any) -> None:
         seen.add(id(t))
         with contextlib.suppress(Exception):
             await close()
+
+
+class _Conversations:
+    """The messages of a population's tool-calling agents, for those that end without their result.
+
+    An agent that ends `done` gives its messages with its output. One that fails gives none: for it,
+    these are the messages of its last model call, which the runner passes to `model_kwargs`, and
+    what the runner added to that list since (the model's reply, and its tools' results unless the
+    agent suspended on them: the runner then goes on with the copy it saved in the store).
+
+    Only the population's own agents are kept. The runs it serves for calls go through the same
+    runner, under ids of their own (`<agent>@<uuid>`), and have no row to write them with.
+    """
+
+    def __init__(self, model_kwargs: Any, agent_ids: Iterable[str]) -> None:
+        self._kwargs = model_kwargs
+        self._ours = frozenset(agent_ids)
+        self.messages: dict[str, list[dict]] = {}
+
+    def model_kwargs(self, agent_id: str, messages: list[dict]) -> Any:
+        """Keep the messages of the population's own agent; return the agent's `model_kwargs` for the call."""
+        if agent_id in self._ours:
+            self.messages[agent_id] = messages
+        return self._kwargs(agent_id, messages) if callable(self._kwargs) else (self._kwargs or {})
+
+    def of_those_that_missed(self, rows: list[dict]) -> list[dict]:
+        """Return a record for each row's agent that did not end `done` with its result."""
+        return [
+            {
+                "agent_id": r["agent_id"],
+                "status": r.get("status"),
+                "finished": bool(r.get("finished")),
+                "error": r.get("error"),
+                "messages": self.messages.get(r["agent_id"], []),
+            }
+            for r in rows
+            if r.get("status") != "done" or not r.get("finished")
+        ]
 
 
 class _Nudged:

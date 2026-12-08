@@ -54,6 +54,32 @@ from autonmi.vllm import VllmSampler
 NODE_SAMPLERS = {"auto": None, "on": True, "off": False}
 
 
+def json_object(text: str) -> dict:
+    """Parse `--chat-template-args`: a JSON object only.
+
+    Any other JSON value is refused here, rather than after the servers are up (a list, a string, a
+    number) or silently (`false`, `[]` and `0` would send no arguments).
+    """
+    try:
+        value = json.loads(text)
+    except json.JSONDecodeError as e:
+        raise argparse.ArgumentTypeError(f"not JSON ({e}): {text!r}") from None
+    if not isinstance(value, dict):
+        raise argparse.ArgumentTypeError(f'a JSON object is needed, such as {{"enable_thinking": false}}, not {text!r}')
+    return value
+
+
+def share(text: str) -> float:
+    """Parse `--agents-may-miss`: a share, from 0 to 1, refused here rather than after the launcher starts."""
+    try:
+        value = float(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"not a number: {text!r}") from None
+    if not 0 <= value <= 1:
+        raise argparse.ArgumentTypeError(f"a share is from 0 to 1, not {text!r}")
+    return value
+
+
 def parse(argv=None) -> argparse.Namespace:
     """Parse the command line."""
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -86,7 +112,15 @@ def parse(argv=None) -> argparse.Namespace:
     p.add_argument("--endpoints-file", default=None, help="the model servers' base URLs, one per line")
     p.add_argument("--api-key-file", default=None)
     p.add_argument("--model-name", default="Qwen3-8B")
-    p.add_argument("--max-tokens", type=int, default=512)
+    p.add_argument("--max-tokens", type=int, default=4096, help="tokens per reply, a model's reasoning included")
+    p.add_argument(
+        "--chat-template-args",
+        type=json_object,
+        default=None,
+        metavar="JSON",
+        help="chat-template arguments sent with every call, as a JSON object, in place of "
+        '{"enable_thinking": false}; a model whose template takes another, such as a reasoning strength, needs its own',
+    )
     p.add_argument("--cap-tokens", type=int, default=235_000, help="admitted tokens per replica")
     p.add_argument("--cap-requests", type=int, default=96, help="admitted requests per replica")
     p.add_argument("--model-wait", type=float, default=1800.0, help="seconds to wait for the model servers")
@@ -96,6 +130,14 @@ def parse(argv=None) -> argparse.Namespace:
     )
     p.add_argument("--metrics-interval", type=float, default=10.0, help="seconds between metric exports")
     p.add_argument("--timeout", type=float, default=None, help="seconds the populations may run, all together")
+    p.add_argument(
+        "--agents-may-miss",
+        type=share,
+        default=0.0,
+        metavar="SHARE",
+        help="share of the agents, from 0 to 1, that a check of the agents one by one may find at fault and "
+        "still pass, as when a model server's agents end without their result or with a wrong one",
+    )
     p.add_argument(
         "--no-rhapsody-telemetry",
         dest="rhapsody_telemetry",
@@ -108,6 +150,12 @@ def parse(argv=None) -> argparse.Namespace:
         default="auto",
         help="under Dragon, whether the populations' RHAPSODY telemetry samples the nodes (the mini-app's "
         "does); auto: on one node yes, across nodes no",
+    )
+    p.add_argument(
+        "--conversations",
+        action="store_true",
+        help="write the conversation of every tool-calling agent that ends without its result "
+        "(app/conversations-p<index>.jsonl)",
     )
     p.add_argument("--run-dir", default=None)
     return p.parse_args(argv)
@@ -156,9 +204,10 @@ async def miniapp_workflow(cfg: argparse.Namespace, flow, run_dir: Path, app) ->
     definition = getattr(importlib.import_module(module), factory)(cfg.agents, run_dir)
     model = None
     if cfg.model == "openai":  # the model servers, once all answer: the fleet's settings
-        model = await wait_for_servers(
-            cfg.endpoints_file, cfg.api_key_file, wait_s=cfg.model_wait, name=cfg.model_name, max_tokens=cfg.max_tokens
-        )
+        settings = {"name": cfg.model_name, "max_tokens": cfg.max_tokens}
+        if cfg.chat_template_args is not None:
+            settings["thinking_off"] = cfg.chat_template_args
+        model = await wait_for_servers(cfg.endpoints_file, cfg.api_key_file, wait_s=cfg.model_wait, **settings)
     campaign = Campaign(
         flow,
         definition,
@@ -170,6 +219,7 @@ async def miniapp_workflow(cfg: argparse.Namespace, flow, run_dir: Path, app) ->
             toolservices=cfg.toolservices,
             telemetry=Telemetry(span_ratio=cfg.span_ratio, interval_s=cfg.metrics_interval),
             timeout_s=cfg.timeout,
+            agents_may_miss=cfg.agents_may_miss,
             population=PopulationConfig(
                 workers=cfg.workers,
                 stagger_batch=cfg.stagger_batch,
@@ -180,6 +230,7 @@ async def miniapp_workflow(cfg: argparse.Namespace, flow, run_dir: Path, app) ->
                 model=model,
                 rhapsody_telemetry=cfg.rhapsody_telemetry,
                 node_samplers=NODE_SAMPLERS[cfg.node_samplers],
+                conversations=cfg.conversations,
             ),
         ),
         app=app,

@@ -42,6 +42,15 @@ process, as the example mini-app does, for each run to have its export.
 | `remote_agents_stopped`, `remote_turns_reported_once`, `remote_usage_complete`, `remote_tools_served` | with remote-side agents, in place of the fleet and server checks: the runners' starts and stops, their turns against the rows, the engine's usage, and the tool bridges ([Remote-side agents](remote-agents.md)) |
 | the application's | from `definition.verify`: for the toys, every agent's sum; the tool-calling toy's, as it went through the store |
 
+`every_done_agent_has_its_result` and the toys' checks count the agents they find at fault
+(`Check.missed`). With `CampaignConfig.agents_may_miss`, a share of the agents, such a check passes
+when it finds at most that share at fault; its detail then gives `missed`, `allowed` and, as `found`,
+what it found. `app/checks.json` gives every such check's `missed` and `allowed`, passed or failed.
+The default, 0, fails the run on one agent. A model server's agents are not all right:
+some reach their limit of model calls, end without their result, or deliver a wrong one. An
+application's check takes part by giving its `Check` the count. A failed check that gives 0 failed
+for another reason, and fails the run at any share.
+
 The rows' verifier also counts the agents by how they ended (finished, done without a result, failed,
 cancelled, interrupted) into the report and the summary.
 
