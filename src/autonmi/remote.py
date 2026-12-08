@@ -199,10 +199,8 @@ class RemoteAgents:
             limit.
         max_history_messages: Under Dragon, the messages an agent keeps in its context, at least 1;
             None: all. Another engine keeps them all: the campaign refuses another value with it.
-        start_timeout_s: Under `"dragon"`, seconds an agent's start may take. `"dragon-batch"` does
-            not use it: its agents start through Dragon's `start_agents`, which does not wait for a
-            start, and a session that cannot start fails its agent's first turn. Another engine has
-            no such setting: the campaign refuses another value than the default with it.
+        start_timeout_s: Under Dragon, seconds an agent's start may take. Another engine has no
+            such setting: the campaign refuses another value than the default with it.
         stop_timeout_s: Seconds each agent's stop may take (the engine's `stop_agents`), and seconds
             a population waits, once its agents have all ended, for the stops of those that were
             cancelled.

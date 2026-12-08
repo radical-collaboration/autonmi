@@ -14,5 +14,5 @@
 # version, so pip would otherwise keep the release:
 #   pip install --no-deps --force-reinstall -r requirements-remote.txt
 # CI's optional job does (.github/workflows/tests.yml); elsewhere the tests of remote-side agents skip.
-rhapsody-py[testing] @ git+https://github.com/radical-cybertools/rhapsody@68d8fcfe56d4226608152435f876ed22e5c963e4
+rhapsody-py[testing] @ git+https://github.com/radical-cybertools/rhapsody@374d162cb0f2e7c3cb37f4fac00a1f344744e635
 flowgentic[mcp] @ git+https://github.com/stride-research/flowgentic@1da567bada16b7af87fd6c11767e063ad1c55c6d

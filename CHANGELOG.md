@@ -41,8 +41,8 @@ AUTONMI's notable changes, newest first, in the format of [Keep a Changelog](htt
   `DragonAgentOptions.chat_template_kwargs`, which the pinned commit has; the campaign refuses them before
   it starts when either is missing.
   `engine="dragon-batch"` runs the same pieces with RHAPSODY's `DragonBatchAgentBackend` for the agents: it
-  starts them with Dragon's `start_agents`, sends their turns through Dragon's sessions, and stops them with
-  Dragon's `stop_agents`, and they call the model with Dragon's own client. Its turns report no token
+  starts them as Dragon's `start_agents` does, sends their turns through Dragon's sessions, and stops them
+  with Dragon's `stop_agents`, and they call the model with Dragon's own client. Its turns report no token
   counts. On every engine, a turn without usage counts its model calls from the assistant messages it
   added (a lower bound: a failed Dragon turn returns none), its tokens as 0, and passes
   `remote_usage_complete`, which fails only on partial usage; before, such a turn counted as partial and

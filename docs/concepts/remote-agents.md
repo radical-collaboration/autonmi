@@ -38,11 +38,11 @@ Two pieces that no release has yet:
   AUTONMI uses.
 
 Dragon's engine also needs a Dragon build that has its agent package (`dragon.ai.agent.batch`), which no
-Dragon release has yet. Two engines run Dragon's agents, with the same settings (`"dragon-batch"` does
-not use `start_timeout_s`). `engine="dragon"` is RHAPSODY's `DragonAgentBackend`, whose agents call the
+Dragon release has yet. Two engines run Dragon's agents, with the same settings. `engine="dragon"` is RHAPSODY's `DragonAgentBackend`, whose agents call the
 model through a client of RHAPSODY's and whose turns report token counts. `engine="dragon-batch"` is
-RHAPSODY's `DragonBatchAgentBackend`: it starts each agent with the agent package's `start_agents`, sends
-its turns through the session it returns, and stops it with `stop_agents`; the agents make their model
+RHAPSODY's `DragonBatchAgentBackend`: it starts each agent as the agent package's `start_agents` does (the
+package's `agent_session` on a Batch runtime session), sends its turns through that session, and stops it
+with `stop_agents`; the agents make their model
 calls with Dragon's own client, on the input queue their spec gives for their node, and their turns
 report no token counts. The build also needs its inference package (`dragon.ai.inference`) and vLLM,
 unless a test stands in for the model; and `aiohttp`, the one package that RHAPSODY's Dragon backends import besides
@@ -212,11 +212,9 @@ of their own, on one node for now:
   pipelines on their own node. One Batch runtime across nodes needs a pipeline per host, each host's
   agents sending their calls to the pipeline on their own node; that is still to come.
 - **`max_live`.** Set the populations' `max_live` at scale. Its default, None, lets every agent of a
-  population start at once. Under `"dragon"`, the engine gives each agent's start `start_timeout_s`,
-  300 s by default: an agent that the Batch runtime has not started by then fails. Under
-  `"dragon-batch"`, Dragon's `start_agents` does not wait for an agent's session to start: the agent's
-  first turn waits behind its start in the Batch runtime, and a session that cannot start fails that
-  turn. Agents past `max_live` wait for a place on their population's agent host.
+  population start at once. Under Dragon, the engine gives each agent's start `start_timeout_s`, 300 s
+  by default: an agent that the Batch runtime has not started by then fails. Agents past `max_live`
+  wait for a place on their population's agent host.
 
 After each turn that ends DONE,
 Flowgentic's runner also puts the agent's state in the store, its whole conversation so far included, so
