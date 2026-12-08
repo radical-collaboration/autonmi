@@ -113,7 +113,7 @@ class PopulationConfig:
         conversations: Tool-calling agents only. Whether the population writes the conversation of
             every agent that did not end `done` with its result (its row's `finished`) to
             `app/conversations-p<index>.jsonl`. It keeps every agent's messages until its agents
-            have ended.
+            have ended; not those of the runs it serves for calls (`calls`).
         model: The model servers (`autonmi.models.wait_for_servers`). None: the application's stub.
         otel: OpenTelemetry settings: the population configures an export with them in its process,
             into `otel/p<index>/`. The campaign sets them under Dragon, where that process is the
@@ -352,7 +352,7 @@ async def run_population(
                         cfg.max_retries,
                     )
                 if cfg.conversations:
-                    conversations = _Conversations(agent.model_kwargs)
+                    conversations = _Conversations(agent.model_kwargs, pop.agent_ids)
                 runner = LoopRunner(
                     fleet,
                     agent.tools,
@@ -568,15 +568,20 @@ class _Conversations:
     these are the messages of its last model call, which the runner passes to `model_kwargs`, and
     what the runner added to that list since (the model's reply, and its tools' results unless the
     agent suspended on them: the runner then goes on with the copy it saved in the store).
+
+    Only the population's own agents are kept. The runs it serves for calls go through the same
+    runner, under ids of their own (`<agent>@<uuid>`), and have no row to write them with.
     """
 
-    def __init__(self, model_kwargs: Any) -> None:
+    def __init__(self, model_kwargs: Any, agent_ids: Iterable[str]) -> None:
         self._kwargs = model_kwargs
+        self._ours = frozenset(agent_ids)
         self.messages: dict[str, list[dict]] = {}
 
     def model_kwargs(self, agent_id: str, messages: list[dict]) -> Any:
-        """Keep the agent's messages; return the agent's own `model_kwargs` for the call."""
-        self.messages[agent_id] = messages
+        """Keep the messages of the population's own agent; return the agent's `model_kwargs` for the call."""
+        if agent_id in self._ours:
+            self.messages[agent_id] = messages
         return self._kwargs(agent_id, messages) if callable(self._kwargs) else (self._kwargs or {})
 
     def of_those_that_missed(self, rows: list[dict]) -> list[dict]:

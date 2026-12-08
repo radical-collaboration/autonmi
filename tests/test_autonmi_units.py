@@ -890,3 +890,15 @@ def test_the_conversation_of_an_agent_that_ends_without_its_result_is_written(po
 def test_no_conversation_is_written_unless_asked(tmp_path):
     _doubles(tmp_path, max_model_calls=3)
     assert not (tmp_path / "app" / "conversations-p000.jsonl").exists()
+
+
+def test_runs_served_for_calls_keep_no_conversation():
+    """The runs a population serves for calls share its runner, under ids `<agent>@<uuid>`: only the
+    population's own agents have their messages kept (the calls tests run it in a campaign)."""
+    from autonmi.population import _Conversations
+
+    conversations = _Conversations(lambda agent_id, messages: {"seed": len(messages)}, ["a0"])
+    ours, served = [{"role": "user", "content": "go"}], [{"role": "user", "content": "a call"}] * 2
+    assert conversations.model_kwargs("a0", ours) == {"seed": 1}
+    assert conversations.model_kwargs("a0@" + "0" * 32, served) == {"seed": 2}  # its own model_kwargs still
+    assert conversations.messages == {"a0": ours}
