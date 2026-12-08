@@ -54,6 +54,21 @@ from autonmi.vllm import VllmSampler
 NODE_SAMPLERS = {"auto": None, "on": True, "off": False}
 
 
+def json_object(text: str) -> dict:
+    """Parse `--chat-template-args`: a JSON object only.
+
+    Any other JSON value is refused here, rather than after the servers are up (a list, a string, a
+    number) or silently (`false`, `[]` and `0` would send no arguments).
+    """
+    try:
+        value = json.loads(text)
+    except json.JSONDecodeError as e:
+        raise argparse.ArgumentTypeError(f"not JSON ({e}): {text!r}") from None
+    if not isinstance(value, dict):
+        raise argparse.ArgumentTypeError(f'a JSON object is needed, such as {{"enable_thinking": false}}, not {text!r}')
+    return value
+
+
 def parse(argv=None) -> argparse.Namespace:
     """Parse the command line."""
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -89,7 +104,7 @@ def parse(argv=None) -> argparse.Namespace:
     p.add_argument("--max-tokens", type=int, default=4096, help="tokens per reply, a model's reasoning included")
     p.add_argument(
         "--chat-template-args",
-        type=json.loads,
+        type=json_object,
         default=None,
         metavar="JSON",
         help="chat-template arguments sent with every call, as a JSON object, in place of "
