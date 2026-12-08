@@ -41,7 +41,8 @@ Dragon release has yet, with its inference package (`dragon.ai.inference`) and v
 stands in for the model; and `aiohttp`, the one package that RHAPSODY's Dragon backends import besides
 Dragon. Install `aiohttp` alone (`pip install aiohttp`), not RHAPSODY's `ai` or `dragon` extras: they
 install Dragon from PyPI (`dragonhpc`), and the `ai` extra also PyTorch and vLLM built for CUDA, over the
-site's own Dragon and vLLM, such as a ROCm build.
+site's own Dragon and vLLM, such as a ROCm build. A pipeline's `chat_template_kwargs` need more, a
+RHAPSODY from an open pull request among them ([Turn it on](#turn-it-on)).
 
 Without them, a campaign with remote-side populations raises `ImportError` as it is made, saying what is
 missing; a population whose agents have tools raises it without the tool bridge. The campaign also
@@ -82,9 +83,16 @@ A pipeline's `chat_template_kwargs` go to the model's chat template on every mod
 `Pipeline("qwen", {"model_name": "Qwen/Qwen3-8B"}, chat_template_kwargs={"enable_thinking": False})`
 turns Qwen3's thinking off. Without them, a model whose template thinks by default, as Qwen3's does,
 thinks on the remote side, where the local side turns thinking off by default (`ModelSettings.thinking_off`).
-They are the pipeline's, so agents that think and agents that do not need two pipelines. They need a
-Dragon whose agents take chat template arguments and a RHAPSODY whose Dragon agent options pass them on;
-the campaign refuses them, before anything starts, when either does not. Dragon checks the keys as each
+They are the pipeline's, so agents that think and agents that do not need two pipelines. They need two
+pieces that `requirements-remote.txt` does not pin:
+
+- RHAPSODY's `DragonAgentOptions` with its `chat_template_kwargs` field, which
+  [radical-cybertools/rhapsody#202](https://github.com/radical-cybertools/rhapsody/pull/202) adds, with
+  `reply_format_prompt`, and which is not merged yet: install RHAPSODY from that pull request;
+- a Dragon build whose agents' `AgentSpec` takes `chat_template_kwargs`.
+
+Without either, the campaign refuses a pipeline that sets them (`ImportError`, naming what lacks them),
+before anything starts; pipelines that set none run as before. Dragon checks the keys as each
 agent starts, and refuses those it sets from the request's other fields, such as `tools` and `messages`:
 every agent of that pipeline then fails to start.
 

@@ -1,7 +1,9 @@
 # What remote-side agents (autonmi.remote) need, at the commits AUTONMI is tested with. No release has them yet.
 #
 # RHAPSODY's agent contract and its echo engine. This commit has all of RHAPSODY 0.8.0 and reports that version;
-# installing it replaces the release's code in the environment.
+# installing it replaces the release's code in the environment. It lacks DragonAgentOptions.chat_template_kwargs,
+# which radical-cybertools/rhapsody#202 adds and which is not merged yet: with this commit, the campaign refuses a
+# Pipeline that sets chat_template_kwargs. Install RHAPSODY from that pull request for them.
 # Flowgentic's owner of remote agents and its tool bridge (flowgentic.remote), on Flowgentic's main. This commit
 # reports 0.7.1, an older version than AUTONMI requires, but it has all of 0.7.2 that AUTONMI uses.
 #

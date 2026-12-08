@@ -99,8 +99,9 @@ class Pipeline:
             model call of the pipeline's agents carries, such as `{"enable_thinking": False}`, which
             turns Qwen3's thinking off. Empty: none, so a model whose template thinks by default, as
             Qwen3's does, thinks (on the local side, `ModelSettings.thinking_off` turns it off by
-            default). They need a Dragon whose agents take them and a RHAPSODY that passes them on
-            (`require`).
+            default). They need a Dragon whose agents take them and a RHAPSODY whose
+            `DragonAgentOptions` has `chat_template_kwargs` (radical-cybertools/rhapsody#202, not
+            merged yet); without either, the campaign refuses them (`require`).
 
     Raises:
         ValueError: `name` is empty, `model`, `hardware` or `chat_template_kwargs` is not a dict, or
@@ -350,7 +351,8 @@ def _require_dragon(remote: RemoteAgents) -> None:
         if lacking:
             raise ImportError(
                 f"pipelines {asked} give chat_template_kwargs, which {' and '.join(lacking)} do not take: install "
-                "a Dragon whose agents take chat template arguments and a RHAPSODY that passes them on"
+                "a Dragon whose agents take chat template arguments and a RHAPSODY whose DragonAgentOptions has "
+                "chat_template_kwargs (radical-cybertools/rhapsody#202)"
             )
     for p in remote.pipelines:  # Dragon's configs check their values only as a pipeline starts
         try:
