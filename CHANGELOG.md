@@ -70,6 +70,21 @@ AUTONMI's notable changes, newest first, in the format of [Keep a Changelog](htt
   conformance kit on the two calling toys. Each population's stats give its process's CPU time (`cpu_s`). The
   documentation gains a page, Calls between agents, and calls in the guide, the settings, the run directory
   and the install.
+- `jobs/model-rocm.sh` and `jobs/submit model-rocm`: the model job for AMD Instinct GPUs, with a ROCm build of vLLM
+  run from an apptainer image, one server per GPU of the job, each on one entry of Slurm's `ROCR_VISIBLE_DEVICES`. It
+  serves with `VLLM_ROCM_USE_AITER=1` and `--attention-backend ROCM_AITER_UNIFIED_ATTN` by default: with vLLM's own
+  choice of backend, one MI355X took 59 s for a 100,000-token prompt that this backend answers in 6 s (the
+  documentation's Model servers page, "AMD GPUs"). With `AUTONMI_AITER_DIR`, AITER builds its kernels in a shared
+  directory per image. The job's servers share one compile cache, which the first fills before the others start
+  together, each on ports below the range the kernel gives out; each runs in a process group of its own, which the job
+  ends before it restarts a dead server; and the job cleans up when Slurm ends it.
+- `jobs/with-models.sh FLEET COMMAND...`: in a job's batch script, runs `COMMAND` with the AMD model job's servers on
+  every node of the job, so that the job's own GPUs serve the campaign's model (the documentation's Model servers
+  page, "On the campaign's own nodes"). A node whose servers give up ends alone: the other nodes' servers keep
+  serving, and `COMMAND` carries on.
+- `AUTONMI_VLLM_ENV`: `NAME=VALUE` pairs put in every vLLM server's environment. They cannot change the AMD model
+  job's own settings for each server, such as its GPU and ports. The model jobs print the attention backend each
+  server chose, or that its log named none, and stop on a word that is not `NAME=VALUE`.
 - The documentation site, https://radical-collaboration.github.io/autonmi/, for the latest release. The release
   workflow deploys it from the tag (`.github/workflows/pages.yml`), and `pages` can be run by hand for a
   release tag. `pyproject.toml` gives it as the project's documentation.
