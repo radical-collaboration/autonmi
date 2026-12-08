@@ -6,6 +6,14 @@ AUTONMI's notable changes, newest first, in the format of [Keep a Changelog](htt
 
 ### Added
 
+- `PopulationConfig.conversations` (the mini-app's `--conversations`): a population of tool-calling agents
+  writes the conversation of every agent that did not end `done` with its result (it failed, as at its limit
+  of model calls, or ended without delivering it) to `app/conversations-p<index>.jsonl`: its id, status,
+  error and messages. An agent that ended `done` gives all its messages. One that failed gives those of its
+  last model call and what the runner added to them since; the results of tools it suspended on are not
+  among them. Off by default: the population keeps every agent's messages until its agents have ended. Runs
+  served for calls keep none. A remote-side population refuses it (`ValueError`): the engine holds its agents'
+  conversations, and no runner of the population records them.
 - Remote-side agents, experimental (`autonmi.remote`, `PopulationConfig.remote`): a campaign's populations can
   run their agents on an agent backend of RHAPSODY's, the engine, which holds each agent's conversation and
   makes its model calls. The campaign starts one engine, from a `"module:factory"`, in a RHAPSODY `Session` in

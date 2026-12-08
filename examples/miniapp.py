@@ -151,6 +151,12 @@ def parse(argv=None) -> argparse.Namespace:
         help="under Dragon, whether the populations' RHAPSODY telemetry samples the nodes (the mini-app's "
         "does); auto: on one node yes, across nodes no",
     )
+    p.add_argument(
+        "--conversations",
+        action="store_true",
+        help="write the conversation of every tool-calling agent that ends without its result "
+        "(app/conversations-p<index>.jsonl)",
+    )
     p.add_argument("--run-dir", default=None)
     return p.parse_args(argv)
 
@@ -224,6 +230,7 @@ async def miniapp_workflow(cfg: argparse.Namespace, flow, run_dir: Path, app) ->
                 model=model,
                 rhapsody_telemetry=cfg.rhapsody_telemetry,
                 node_samplers=NODE_SAMPLERS[cfg.node_samplers],
+                conversations=cfg.conversations,
             ),
         ),
         app=app,

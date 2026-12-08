@@ -106,11 +106,12 @@ A campaign refuses, before it writes anything, remote-side populations with:
   with the call pending, and gets the reply in its next turn;
 - `simulation_gpus`, or a pipeline per population whose count is not the populations'.
 
-`PopulationConfig` refuses `remote` with `model` (the model calls are the engine's) and with `gpus`. A
-remote-side population refuses scripted agents (`TypeError`), and its tool bridge refuses agent tools
-and, without the campaign's tool services, MCP tools (`ValueError`). The campaign warns for each of the
-fleet's settings that is set (`cap_requests`, `cap_tokens`, `reply_reserve`, `stub_replicas`): no fleet
-makes remote-side agents' model calls.
+`PopulationConfig` refuses `remote` with `model` (the model calls are the engine's), with `gpus`, and
+with `conversations` (the engine holds the agents' conversations, and no runner of the population
+records them). A remote-side population refuses scripted agents (`TypeError`), and its tool bridge
+refuses agent tools and, without the campaign's tool services, MCP tools (`ValueError`). The campaign
+warns for each of the fleet's settings that is set (`cap_requests`, `cap_tokens`, `reply_reserve`,
+`stub_replicas`): no fleet makes remote-side agents' model calls.
 
 The tool bridge serves plain HTTP: the bearer token crosses the network in the clear. `bridge_host` must
 be an address on a network only the engine's workers reach. `RemoteAgents` refuses an address for
