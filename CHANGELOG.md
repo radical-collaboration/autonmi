@@ -59,6 +59,8 @@ AUTONMI's notable changes, newest first, in the format of [Keep a Changelog](htt
 
 ### Changed
 
+- The guide to Dragon has a section on a single-node runtime on each node of a job, with measurements of
+  it beside one runtime across nodes (`docs/guides/dragon.md`).
 - The tool-calling toy's agents are told their numbers: `lookup` returns them all, and without lookups the
   agent's input lists them. Before, only the stub knew how many, so a model server could not report the sum
   the checks expect. The system prompt asks for the `double` calls in one reply, and an agent that ends
