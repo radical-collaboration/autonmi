@@ -32,7 +32,9 @@
 #                      FLEET_DIR are, if apptainer does not bind them by default
 #   AUTONMI_SERVERS    servers, on the first GPUs of the job (default: one per GPU of the job)
 #   AUTONMI_VLLM_ENV   NAME=VALUE pairs separated by spaces, for the servers' environment; a value
-#                      cannot hold a space
+#                      cannot hold a space. The job's own settings for each server come after them:
+#                      ROCR_VISIBLE_DEVICES, HIP_VISIBLE_DEVICES, VLLM_PORT, VLLM_API_KEY, HF_HOME,
+#                      HF_HUB_OFFLINE (1: AUTONMI_MODEL is a directory) and VLLM_CACHE_ROOT
 #   AUTONMI_AITER_DIR  a writable directory on a shared file system. AITER compiles kernels on first use
 #                      into its own package directory, which is read-only in an image; with this set,
 #                      it builds into a directory of its own per image under this one (AITER_JIT_DIR),
@@ -62,11 +64,14 @@ echo "model job $SLURM_JOB_ID on $(hostname -s), $(date -Is), commit $AUTONMI_CO
 rocm-smi --showproductname --csv 2> /dev/null | head -12
 echo "servers: $n, GPUs per server: 1 (${gpus[*]})"
 # NAME=VALUE words for the servers' environment: the default first, so that AUTONMI_VLLM_ENV adds to it
-# and can replace it. `read` splits on spaces without expanding a `*`.
+# and can replace it. `read` splits on spaces without expanding a `*`. The job's own settings for each
+# server (`own`) come after these words, which cannot change them.
 envs=(VLLM_ROCM_USE_AITER=1)
+own=" ROCR_VISIBLE_DEVICES HIP_VISIBLE_DEVICES VLLM_PORT VLLM_API_KEY HF_HOME HF_HUB_OFFLINE VLLM_CACHE_ROOT "
 read -ra more <<< "${AUTONMI_VLLM_ENV:-}"
 for e in "${more[@]}"; do
-	[[ $e == [A-Za-z_]*=* ]] || { echo "AUTONMI_VLLM_ENV: $e is not NAME=VALUE"; exit 1; }
+	[[ $e =~ ^[A-Za-z_][A-Za-z0-9_]*= ]] || { echo "AUTONMI_VLLM_ENV: $e is not NAME=VALUE"; exit 1; }
+	[[ $own == *" ${e%%=*} "* ]] && echo "AUTONMI_VLLM_ENV: the job sets ${e%%=*} itself; $e has no effect"
 	envs+=("$e")
 done
 [ -s "$run/api-key" ] || (umask 077 && python -c 'import secrets; print(secrets.token_hex(24))' > "$run/api-key")
@@ -125,12 +130,13 @@ start_server() { # index
 	echo "=== start $(date -Is), job $SLURM_JOB_ID, start ${SLURM_RESTART_COUNT:-0}" >> "$run/vllm-$i.log"
 	# The servers' environment goes through APPTAINERENV_ variables, not `--env`: that keeps the key off
 	# the command line, which other users of the node can read, and `--env` splits a value at a comma.
-	# HIP's variable is a position among the GPUs that ROCr's leaves: one, so 0.
+	# HIP's variable is a position among the GPUs that ROCr's leaves: one, so 0. The job's own settings
+	# come after AUTONMI_VLLM_ENV's, so that each server keeps its GPU, its ports and the fleet's key.
 	(
+		for e in "${envs[@]}"; do export "APPTAINERENV_$e"; done
 		export APPTAINERENV_ROCR_VISIBLE_DEVICES=${gpus[$i]} APPTAINERENV_HIP_VISIBLE_DEVICES=0
 		export APPTAINERENV_VLLM_API_KEY=$VLLM_API_KEY APPTAINERENV_HF_HOME=$home/hf APPTAINERENV_HF_HUB_OFFLINE=1
 		export APPTAINERENV_VLLM_CACHE_ROOT=$scratch/vllm-cache APPTAINERENV_VLLM_PORT=$((ports[i] + 1))
-		for e in "${envs[@]}"; do export "APPTAINERENV_$e"; done
 		# shellcheck disable=SC2086
 		exec apptainer exec --rocm --cleanenv --home "$home" "${binds[@]}" \
 			"$sif" vllm serve "$AUTONMI_MODEL" --served-model-name "${AUTONMI_MODEL_NAME:-Qwen3-8B}" \

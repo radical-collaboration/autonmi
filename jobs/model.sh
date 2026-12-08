@@ -57,7 +57,7 @@ smi=$!
 # without `=` would be taken by `env` as the command to run.
 read -ra envs <<< "${AUTONMI_VLLM_ENV:-}"
 for e in "${envs[@]}"; do
-	[[ $e == [A-Za-z_]*=* ]] || { echo "AUTONMI_VLLM_ENV: $e is not NAME=VALUE"; kill $smi; exit 1; }
+	[[ $e =~ ^[A-Za-z_][A-Za-z0-9_]*= ]] || { echo "AUTONMI_VLLM_ENV: $e is not NAME=VALUE"; kill $smi; exit 1; }
 done
 reasoning=()
 if [ -n "${AUTONMI_REASONING:-}" ]; then

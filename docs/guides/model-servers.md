@@ -155,7 +155,7 @@ there, such as `AUTONMI_VLLM_ARGS="--gpu-memory-utilization 0.5"`.
 | `AUTONMI_SIF` | required | the apptainer image with vLLM |
 | `AUTONMI_BIND` | | directories bound into the container, separated by commas: where the model and `FLEET` are |
 | `AUTONMI_SERVERS` | one per GPU of the job | servers, on the first GPUs of the job |
-| `AUTONMI_VLLM_ENV` | | `NAME=VALUE` pairs separated by spaces, added to the servers' environment after `VLLM_ROCM_USE_AITER=1`, which `VLLM_ROCM_USE_AITER=0` here replaces |
+| `AUTONMI_VLLM_ENV` | | `NAME=VALUE` pairs separated by spaces, added to the servers' environment after `VLLM_ROCM_USE_AITER=1`, which `VLLM_ROCM_USE_AITER=0` here replaces. The job's own settings for each server come after them, which they cannot change: `ROCR_VISIBLE_DEVICES`, `HIP_VISIBLE_DEVICES`, `VLLM_PORT`, `VLLM_API_KEY`, `HF_HOME`, `HF_HUB_OFFLINE` and `VLLM_CACHE_ROOT`; the job says so for a pair that names one |
 | `AUTONMI_ATTENTION` | `ROCM_AITER_UNIFIED_ATTN` | vLLM's `--attention-backend`; empty for vLLM's choice |
 | `AUTONMI_AITER_DIR` | | a writable directory on a shared file system, where AITER builds its kernels (`AITER_JIT_DIR`), in a directory per image. AITER compiles kernels on first use, by default into its package directory, which is read-only in an image. Without it, an image whose AITER kernels are not compiled yet fails at start with `No module named 'aiter.jit.module_aiter_core'` |
 

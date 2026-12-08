@@ -141,12 +141,15 @@ def test_autonmi_vllm_env_reaches_every_server(tmp_path):
     assert [c.split("|")[0] for c in calls] == ["0", "1"] and all(c.endswith("|on") for c in calls)
 
 
-def test_a_word_of_autonmi_vllm_env_without_a_value_stops_the_job(tmp_path):
-    for job, more in (("model.sh", {}), ("model-rocm.sh", {"AUTONMI_SIF": "/images/vllm.sif"})):
-        proc, fleet, log = start(tmp_path / job, "0", None, more | {"AUTONMI_VLLM_ENV": "A=1 sleep"}, job)
-        out, _ = proc.communicate(timeout=60)
-        assert proc.returncode == 1 and "AUTONMI_VLLM_ENV: sleep is not NAME=VALUE" in out
-        assert not log.exists() and not (fleet / "endpoints").exists()
+def test_a_word_of_autonmi_vllm_env_that_is_not_name_value_stops_the_job(tmp_path):
+    # a word without a value, and one whose name `export` refuses
+    for word in ("sleep", "A-B=1"):
+        for job, more in (("model.sh", {}), ("model-rocm.sh", {"AUTONMI_SIF": "/images/vllm.sif"})):
+            where = tmp_path / f"{job}-{word}"
+            proc, fleet, log = start(where, "0", None, more | {"AUTONMI_VLLM_ENV": f"A=1 {word}"}, job)
+            out, _ = proc.communicate(timeout=60)
+            assert proc.returncode == 1 and f"AUTONMI_VLLM_ENV: {word} is not NAME=VALUE" in out, out
+            assert not log.exists() and not (fleet / "endpoints").exists()
 
 
 AMD = {"AUTONMI_SIF": "/images/vllm.sif", "AUTONMI_BIND": "/data"}
@@ -376,3 +379,21 @@ def test_the_amd_job_stops_cleanly_without_room_for_its_ports(tmp_path):
     assert "no ports for the servers; stopping" in out and "unbound variable" not in out
     assert not log.exists() and not (fleet / "endpoints").exists()
     assert not (tmp_path / "job" / "autonmi-model-1").exists()  # the job's cleanup ran
+
+
+def test_autonmi_vllm_env_cannot_move_a_server_off_its_gpu_or_port(tmp_path):
+    pairs = "ROCR_VISIBLE_DEVICES=7 HIP_VISIBLE_DEVICES=3 VLLM_PORT=1 HF_HUB_OFFLINE=0 OTHER=x"
+    proc, fleet, log = amd(tmp_path / "job", {"ROCR_VISIBLE_DEVICES": "2,3", "AUTONMI_VLLM_ENV": pairs})
+    try:
+        until_ready(proc, fleet)
+        ports = sorted(int(line.rsplit(":", 1)[1]) for line in (fleet / "endpoints").read_text().splitlines())
+    finally:
+        out = stop(proc, fleet)
+    calls = served(log)
+    assert [env["ROCR_VISIBLE_DEVICES"] for _, env in calls] == ["2", "3"]
+    assert all(env["HIP_VISIBLE_DEVICES"] == "0" and env["HF_HUB_OFFLINE"] == "1" for _, env in calls)
+    assert sorted(int(env["VLLM_PORT"]) for _, env in calls) == [p + 1 for p in ports]
+    assert all(env["OTHER"] == "x" for _, env in calls)
+    for name in ("ROCR_VISIBLE_DEVICES", "HIP_VISIBLE_DEVICES", "VLLM_PORT", "HF_HUB_OFFLINE"):
+        assert f"AUTONMI_VLLM_ENV: the job sets {name} itself" in out
+    assert "OTHER itself" not in out
