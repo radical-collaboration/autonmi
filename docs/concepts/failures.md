@@ -9,7 +9,8 @@ Every agent ends once: done, failed, cancelled or interrupted. One agent's failu
 another. Its row says how it ended (`status`, `error`), and the run's report counts the agents by
 end. Of these ends, only an agent done without its result (`status` done, `finished` false) fails the
 run, through the campaign's check `every_done_agent_has_its_result`. Whether failed or cancelled
-agents fail the run is for the application's own checks to say.
+agents fail the run is for the application's own checks to say. `CampaignConfig.agents_may_miss`
+lets a share of the agents fail these checks without failing the run.
 
 - A tool-calling agent's model reads a failed task's error, and may call again.
 - A scripted agent fails (`SimulationFailed`) when one of its simulations fails or is cancelled,

@@ -198,7 +198,7 @@ class Toy:
     def verify(self, rows: list[dict], store) -> list[Check]:
         """Check that every agent's result is the one `expected` gives."""
         wrong = [r["agent_id"] for r in rows if r["result"] != expected(int(r["agent_id"][1:]))]
-        return [Check("every_sum_is_right", not wrong, {"wrong": wrong[:10]})]
+        return [Check("every_sum_is_right", not wrong, {"wrong": wrong[:10]}, len(wrong))]
 
 
 # --- the tool-calling toy ---------------------------------------------------------------------------
@@ -363,7 +363,7 @@ class ToolToy(Toy):
             return store.get(f"report/{agent_id}", None) == expected(int(agent_id[1:]))["total"]
 
         wrong = [r["agent_id"] for r in rows if not right(r["agent_id"])]
-        return [Check("every_sum_is_right", not wrong, {"wrong": wrong[:10]})]
+        return [Check("every_sum_is_right", not wrong, {"wrong": wrong[:10]}, len(wrong))]
 
 
 # --- the toys that call each other -------------------------------------------------------------------
@@ -443,7 +443,7 @@ class CallingToy(Toy):
     def verify(self, rows: list[dict], store) -> list[Check]:
         """Check that every agent got the replies `expected` gives."""
         wrong = [r["agent_id"] for r in rows if r["result"] != self.expected(int(r["agent_id"][1:]))]
-        return [Check("every_reply_is_right", not wrong, {"wrong": wrong[:10]})]
+        return [Check("every_reply_is_right", not wrong, {"wrong": wrong[:10]}, len(wrong))]
 
 
 class CallStub:
@@ -522,7 +522,7 @@ class CallingToolToy(Toy):
         """Check that every agent reported the next agent's index."""
         n = self.knobs["agents"]
         wrong = [r["agent_id"] for r in rows if r["result"] != (int(r["agent_id"][1:]) + 1) % n]
-        return [Check("every_reply_is_right", not wrong, {"wrong": wrong[:10]})]
+        return [Check("every_reply_is_right", not wrong, {"wrong": wrong[:10]}, len(wrong))]
 
 
 def serve(port: int) -> None:

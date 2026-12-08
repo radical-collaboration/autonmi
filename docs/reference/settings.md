@@ -24,6 +24,7 @@ configure the job scripts, the tests and debugging.
 | `store_timeout_s` | 10 | under Dragon, the store's timeout (Dragon's DDict `timeout`): how long each of a manager's sends and receives may wait, and how long the store's start may take. Below the clients' own 30 s, which it does not change. None: no limit, Dragon's default ([Run under Dragon](../guides/dragon.md#the-stores-timeout)) |
 | `simulation_gpus` | None | the simulations' GPUs on each node: None, `"all"`, a list, or a dict per node ([Placement](../concepts/placement.md)) |
 | `calls` | None | how the agents call each other (below); None: they do not ([Calls between agents](../concepts/calls.md)) |
+| `agents_may_miss` | 0.0 | the share of the agents, from 0 to 1, that a check of the agents one by one may find at fault and still pass ([The run's checks](../concepts/telemetry.md#the-runs-checks)) |
 
 ## `PopulationConfig`
 
