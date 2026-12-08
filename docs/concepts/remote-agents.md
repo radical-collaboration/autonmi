@@ -225,9 +225,9 @@ deletes that state when the agent ends.
 
 Every remote-side agent's row has AUTONMI's usual fields, with:
 
-- `model_calls`: the engine's model calls, summed over the agent's turns. A turn whose usage the engine
-  did not report, as the agents of `"dragon-batch"` report none, counts the assistant messages it added, one per model
-  call of a turn that ends. Dragon returns no messages for a failed turn (a model error, its timeout,
+- `model_calls`: the engine's model calls, summed over the agent's turns. Under `"dragon-batch"`, whose
+  agents report no usage, a turn counts the assistant messages it added, one per model call of a turn
+  that ends. Dragon returns no messages for a failed turn (a model error, its timeout,
   its limit of model calls), so its calls count none, and a final answer Dragon asks again for, as it
   was cut short, counts one call of two: under `"dragon-batch"` the count is a lower bound;
 - `model_wait_s` and `model_service_s`: None, as the engine reports no times per model call;
@@ -241,22 +241,23 @@ application may name a field of its own `turns` or `pipeline`.
 |---|---|
 | `turns`, `turns_failed` | the agent's turns that ended DONE, and that failed |
 | `prompt_tokens`, `output_tokens`, `cached_prompt_tokens` | the engine's token counts, summed over its turns; 0 for a turn without usage, so 0 under `"dragon-batch"` |
-| `usage_partial` | turns the engine ran whose usage it reported as partial |
+| `usage_partial` | turns the engine ran whose usage it reported as partial, or, on an engine other than `"dragon-batch"`, did not report |
 | `session_ended` | whether the agent's session ended with a turn |
 | `pipeline` | the agent's pipeline; None if it did not start |
 
 Each population's `population.json` has the runner's counts in `runner` (agents started, refused,
 stopped, and not stopped, with why), `fleet_calls` None, and a `remote` section: the engine, the agents
 by pipeline (the agents that started), the turns by end, the sends, the sessions that ended, the usage
-summed, the turns with partial usage (`usage_partial`) and without usage (`usage_missing`), the turns
+summed, the turns with partial usage (`usage_partial`) and, under `"dragon-batch"`, without usage (`usage_missing`), the turns
 found twice, and the tool bridge's counts in `bridge` (None without tools): its calls
 by kind and by end, the requests it refused, and its set-up errors. The run directory's `remote/` holds
 the session's files, and `remote/service.json` the engine's agents by state as its stop began, what the
 stop raised, and on Dragon's engine the Batch runtime's hosts and the pipelines. In the store, the runner
 keeps each live agent's state under `remote/p<index>/`, AUTONMI's prefix (C11), and deletes it when the
 agent ends. Flowgentic's runner counts a turn without usage as partial in its own `runner` counts, with no
-model calls or tokens; AUTONMI's `remote` counts it in `usage_missing`, and its rows count its calls from
-its messages.
+model calls or tokens. AUTONMI does the same on every engine but `"dragon-batch"` (`USAGE_OPTIONAL_ENGINES`),
+whose agents never report usage: there its `remote` counts the turn in `usage_missing`, and its rows count
+its calls from its messages.
 
 The campaign adds four checks:
 
@@ -265,9 +266,10 @@ The campaign adds four checks:
 - `remote_turns_reported_once`: no turn ended twice, no send was reported twice, and the runner's counts
   of the turns that ended and that failed are those in the rows. A send whose agent was cancelled during
   its turn is not reported, so the runner may count more sends;
-- `remote_usage_complete`: no turn the engine ran reported partial usage. A turn without usage passes,
-  as every turn under `"dragon-batch"` does: Dragon's turns report no token counts, so the run has none,
-  and counts the model calls from the turns' messages. The check's detail gives the turns without usage;
+- `remote_usage_complete`: every turn the engine ran reported its usage, none of it partial. Under
+  `"dragon-batch"` a turn without usage passes, as every turn there does: Dragon's turns report no token
+  counts, so the run has none, and counts the model calls from the turns' messages. The check's detail
+  gives those turns;
 - `remote_tools_served`: each population's tool bridge had no set-up errors, refused no request for
   want of its token, and had no call still in flight once its agents had ended. A tool's own error is
   the model's to read, not a failure. A request without the token fails it, even a port scan's: on a

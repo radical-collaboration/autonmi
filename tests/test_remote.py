@@ -184,63 +184,77 @@ def test_the_spec_carries_the_agent_s_settings(local_campaign, tmp_path):
         assert spec.tools is None and not spec.mcp_servers and not spec.initial_messages
 
 
-def test_partial_usage_fails_its_check_and_missing_usage_counts_calls_from_messages(local_campaign, tmp_path):
-    """A turn without usage, as Dragon's agents' turns are, counts its assistant messages as its model calls and
-    no tokens, and passes the usage check; a turn with partial usage fails it."""
+def test_partial_or_missing_usage_fails_its_check_on_an_engine_that_reports_usage(local_campaign, tmp_path):
+    """On an engine that reports usage, a turn without it counts as partial, with no model calls or tokens,
+    and fails the usage check, as a turn with partial usage does; only `"dragon-batch"` may leave it out."""
     campaign = local_campaign(Echoes(3), tmp_path, check=True, population=_remote(engine="remote_toys:gappy"))
     rows = _rows(campaign)
     assert all(r["status"] == "done" for r in rows.values())
-    assert {a: r["usage_partial"] for a, r in rows.items()} == {"a0": 0, "a1": 1, "a2": 0}
-    assert {a: r["model_calls"] for a, r in rows.items()} == {"a0": 2, "a1": 1, "a2": 1}
+    assert {a: r["usage_partial"] for a, r in rows.items()} == {"a0": 1, "a1": 1, "a2": 0}
+    assert {a: r["model_calls"] for a, r in rows.items()} == {"a0": 0, "a1": 1, "a2": 1}
     assert (rows["a0"]["prompt_tokens"], rows["a0"]["output_tokens"], rows["a0"]["cached_prompt_tokens"]) == (0, 0, 0)
     stats = _population(campaign.run_dir)["remote"]
-    assert (stats["usage_partial"], stats["usage_missing"]) == (1, 1)
+    assert (stats["usage_partial"], stats["usage_missing"]) == (2, 0)
     found = {c.name: c for c in campaign.checks}
-    assert found["remote_usage_complete"].detail["usage_missing"] == {"p000": 1}
+    assert found["remote_usage_complete"].detail == {"usage_partial": {"p000": 2}, "usage_missing": {"p000": 0}}
     ok = {name: c.ok for name, c in found.items()}
     assert not ok["remote_usage_complete"] and ok["remote_agents_stopped"] and ok["remote_turns_reported_once"]
 
 
-def test_turns_without_usage_pass_the_usage_check(tmp_path):
+@pytest.mark.parametrize("engine", ["dragon-batch", "dragon", ECHO])
+def test_turns_without_usage_pass_the_usage_check_only_under_dragon_batch(tmp_path, engine):
+    """Under `"dragon-batch"`, whose Dragon agents report no usage, a turn without it counts its assistant
+    messages as its model calls and passes; on an engine that reports usage, it counts as partial and fails.
+    On every engine, a turn with usage counts it, and a turn the engine did not run counts in neither."""
     from types import SimpleNamespace
 
     from autonmi.agent import ToolAgent
+
+    if engine in ("dragon", "dragon-batch"):
+        remote = RemoteAgents(engine=engine, pipelines=(Pipeline("default", {"model_name": "m"}),))
+    else:
+        remote = RemoteAgents(engine=engine)
 
     async def main():
         service = AgentService(RemoteAgents(engine=ECHO), tmp_path)
         await service.start()
         try:
-            side = RemoteSide(
-                service, RemoteAgents(engine=ECHO), ToolAgent(system_prompt="Echo.", tools=[]), 0, None, None
-            )
+            side = RemoteSide(service, remote, ToolAgent(system_prompt="Echo.", tools=[]), 0, None, None)
             messages = [{"role": "assistant", "content": "a"}, {"role": "tool"}, {"role": "assistant", "content": "b"}]
             # as Dragon's: a turn that ends gives its messages, a failed one none
             for n, (state, new) in enumerate((("DONE", messages), ("FAILED", []))):
                 turn = {"agent_id": "a0", "n": n, "key": f"t/{n}", "uid": f"u/{n}", "state": state}
                 result = SimpleNamespace(new_messages=new)
                 side.on_turn(SimpleNamespace(**turn, result=result, usage=None, session_ended=False))
-            side.on_turn(
-                SimpleNamespace(
-                    agent_id="a0",
-                    n=2,
-                    key="t/2",
-                    uid="u/2",
-                    state="FAILED",
-                    result=None,
-                    usage=None,
-                    session_ended=False,
-                )
-            )  # a turn the engine did not run
+            full = {"prompt_tokens": 3, "output_tokens": 1, "cached_prompt_tokens": 0, "model_calls": 1}
+            for n, (state, result, usage) in enumerate(
+                (
+                    ("FAILED", None, None),  # turns the engine did not run, without usage and with partial usage
+                    ("FAILED", None, {"partial": True}),
+                    ("DONE", SimpleNamespace(new_messages=messages), full),  # a turn that reports its usage
+                ),
+                start=2,
+            ):
+                turn = {"agent_id": "a0", "n": n, "key": f"t/{n}", "uid": f"u/{n}", "state": state}
+                side.on_turn(SimpleNamespace(**turn, result=result, usage=usage, session_ended=False))
             return side.row("a0"), side.stats()
         finally:
             await service.stop()
 
     row, stats = asyncio.run(main())
-    assert (row["model_calls"], row["prompt_tokens"], row["usage_partial"]) == (2, 0, 0)
-    assert stats["usage_missing"] == 2 and stats["usage_partial"] == 0
     runner = {"agents_started": 1, "start_failures": 0, "agents_stopped": 1, "stop_failures": 0, "unstopped": {}}
     found = {c.name: c for c in checks([PopulationResult(0, 1, [], {"runner": runner, "remote": stats})])}
-    assert found["remote_usage_complete"].ok and found["remote_usage_complete"].detail["usage_missing"] == {"p000": 2}
+    usage = found["remote_usage_complete"]
+    assert stats["engine"] == engine
+    assert (row["prompt_tokens"], row["output_tokens"]) == (3, 1)  # the turn with usage, on every engine
+    if engine == "dragon-batch":  # the two turns it ran without usage: 2 calls from their messages, and 1
+        assert (row["model_calls"], row["usage_partial"]) == (3, 0)
+        assert stats["usage_missing"] == 2 and stats["usage_partial"] == 0
+        assert usage.ok and usage.detail["usage_missing"] == {"p000": 2}
+    else:  # the two turns it ran without usage are partial, with no calls; the ones it did not run, neither
+        assert (row["model_calls"], row["usage_partial"]) == (1, 2)
+        assert stats["usage_missing"] == 0 and stats["usage_partial"] == 2
+        assert not usage.ok and usage.detail["usage_partial"] == {"p000": 2}
 
 
 def test_an_agent_whose_session_ended_is_not_nudged(local_campaign, tmp_path):

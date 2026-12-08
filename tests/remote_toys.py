@@ -151,8 +151,9 @@ def _done(
 
 
 class Gappy(EchoAgentBackend):
-    """An echo engine that reports no usage for the turn on `task 0`, as Dragon's agents report none, with two
-    model calls in its messages (a tool request and the answer), and partial usage for the turn on `task 1`."""
+    """An echo engine that reports no usage for the turn on `task 0`, with two model calls in its messages (a
+    tool request and the answer), and partial usage for the turn on `task 1`: an engine that reports usage
+    and leaves some out."""
 
     async def _turn(self, agent, task):
         if task["prompt"] == "task 0":

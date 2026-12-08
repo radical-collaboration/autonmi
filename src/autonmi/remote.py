@@ -66,6 +66,11 @@ DRAGON_ENGINES: tuple[str, ...] = ("dragon", "dragon-batch")
 RHAPSODY's and token counts; `"dragon-batch"`, RHAPSODY's `DragonBatchAgentBackend`, through Dragon's own
 agent batch API and model client, with no token counts. Both take the same settings."""
 
+USAGE_OPTIONAL_ENGINES: tuple[str, ...] = ("dragon-batch",)
+"""The engines whose turns report no usage: `"dragon-batch"`, whose Dragon agents give no token counts. On
+these only, a turn without usage counts in `usage_missing`, its model calls from its assistant messages, and
+passes `remote_usage_complete`; on any other engine, which reports usage, it counts as partial and fails it."""
+
 DRAGON_SETTINGS: tuple[str, ...] = ("max_history_messages", "start_timeout_s", "batch")
 """`RemoteAgents`' settings that only Dragon's engine uses, with a pipeline's `model`, `hardware` and
 `chat_template_kwargs`: with another engine, the campaign refuses any value but the default
@@ -914,11 +919,14 @@ class RemoteSide:
         if usage is not None:
             for k in ("prompt_tokens", "output_tokens", "cached_prompt_tokens", "model_calls"):
                 c[k] += usage.get(k) or 0
-            if usage.get("partial"):
+            if usage.get("partial") and event.result is not None:  # a turn the engine ran
                 c["usage_partial"] += 1
-        elif event.result is not None:  # a turn the engine ran and gave no usage for, as Dragon's agents do
-            c["usage_missing"] += 1
-            c["model_calls"] += _model_calls(event.result)
+        elif event.result is not None:  # a turn the engine ran and gave no usage for
+            if self.remote.engine in USAGE_OPTIONAL_ENGINES:  # as Dragon's own agents never do
+                c["usage_missing"] += 1
+                c["model_calls"] += _model_calls(event.result)
+            else:  # an engine that reports usage left it out: the turn's usage is incomplete
+                c["usage_partial"] += 1
         # the runner's flag, or the engine's own report: a DONE turn may end its session too
         if event.session_ended or getattr(event.result, "session_ended", False):
             self.ended.add(event.agent_id)
@@ -980,10 +988,11 @@ def checks(results: list[PopulationResult]) -> list[Check]:
       twice, by its uid; the runner's counts of the turns that ended and that failed are those
       AUTONMI recorded; and the runner sent at least the turns AUTONMI recorded. A send whose agent
       was cancelled during its turn is never reported, so the runner may count more.
-    - `remote_usage_complete`: no turn the engine ran reported partial usage. A turn it ran without
-      usage, as Dragon's agents' turns are, passes: its model calls are its assistant messages (none
-      for a failed turn, so a lower bound), and its tokens count none. The detail gives those turns
-      by population, in `usage_missing`.
+    - `remote_usage_complete`: every turn the engine ran reported its usage, none of it partial; on
+      an engine whose turns report none (`USAGE_OPTIONAL_ENGINES`, `"dragon-batch"`), no turn reported
+      partial usage. A turn there without usage passes: its model calls are its assistant messages
+      (none for a failed turn, so a lower bound), and its tokens count none. The detail gives those
+      turns by population, in `usage_missing`.
     - `remote_tools_served`: each population's tool bridge, where it had one, had no set-up errors,
       refused no request for want of its token, and had no call still in flight once its agents
       had stopped. A tool's own error is the model's to read, not a failure; nor are the calls the
