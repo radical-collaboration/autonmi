@@ -1,5 +1,9 @@
 # Calls between agents
 
+!!! warning "Experimental"
+    Calls are opt-in and outside the stability promise of AUTONMI's releases: their interface
+    (`autonmi.calls`) may change in any release. A run that does not ask for them runs as before.
+
 With `CampaignConfig.calls` set, a campaign's agents can call each other: an agent sends another agent
 of the same campaign a message, and waits for its reply. Calls go over
 [a2a-hpc](https://github.com/radical-collaboration/a2a-hpc), an A2A transport for HPC.
