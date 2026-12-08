@@ -804,8 +804,12 @@ def _every_done_agent_has_its_result(rows: list[dict]) -> Check:
 
 
 def _within(check: Check, allowed: int) -> Check:
-    """Return `check`, passed when it failed on at most `allowed` agents (`Check.missed`)."""
-    if check.ok or check.missed is None or check.missed > allowed:
+    """Return `check`, passed when it failed on at least one agent and at most `allowed` (`Check.missed`).
+
+    A failed check that found no agent at fault (`missed` 0 or None) failed for another reason, and
+    stays failed whatever the share.
+    """
+    if check.ok or check.missed is None or not 0 < check.missed <= allowed:
         return check
     return Check(check.name, True, {"missed": check.missed, "allowed": allowed, "found": check.detail}, check.missed)
 

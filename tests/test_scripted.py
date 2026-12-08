@@ -479,6 +479,19 @@ def test_a_share_of_the_agents_may_miss(tmp_path, local_campaign):
         local_campaign(toy, tmp_path / "refused", populations=2, agents_may_miss=1.5)
 
 
+def test_a_failed_check_with_no_agent_missed_stays_failed():
+    """A failed check passes within the allowance only when it found agents at fault: one with
+    `missed` 0 or None failed for another reason, and stays failed at any share."""
+    from autonmi.agent import Check
+    from autonmi.campaign import _within
+
+    for missed in (0, None):
+        for allowed in (0, 1, 100):
+            assert not _within(Check("x", False, {}, missed), allowed).ok, (missed, allowed)
+    assert _within(Check("x", False, {}, 2), 2).ok and not _within(Check("x", False, {}, 3), 2).ok
+    assert _within(Check("x", True, {}, 0), 0).ok
+
+
 # --- the framework alone ---------------------------------------------------------------------------
 
 

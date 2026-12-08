@@ -46,7 +46,8 @@ process, as the example mini-app does, for each run to have its export.
 when it finds at most that share at fault; its detail then gives `missed`, `allowed` and, as `found`,
 what it found. The default, 0, fails the run on one agent. A model server's agents are not all right:
 some reach their limit of model calls, end without their result, or deliver a wrong one. An
-application's check takes part by giving its `Check` the count.
+application's check takes part by giving its `Check` the count. A failed check that gives 0 failed
+for another reason, and fails the run at any share.
 
 The rows' verifier also counts the agents by how they ended (finished, done without a result, failed,
 cancelled, interrupted) into the report and the summary.
