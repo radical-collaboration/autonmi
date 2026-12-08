@@ -753,7 +753,8 @@ class Campaign:
         app.component("application", self.run_dir / "app", verify="autonmi.assemble:verify_rows")
         app.check("simulation_tasks_match_the_application", verify="autonmi.assemble:simulations_match")
         # remote-side agents' model calls are the engine's: no fleet counts them, and the rows' come
-        # from the engine's usage, so neither the fleets' calls nor the servers' tokens are compared
+        # from the engine's usage, or from the turns' messages where it gives none, so neither the
+        # fleets' calls nor the servers' tokens are compared
         fleets = self.config.population.remote is None
         if exported:
             verifier = "verify_sampled_export" if telemetry is not None and telemetry.sampled else "verify_export"

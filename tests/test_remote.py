@@ -32,7 +32,16 @@ from remote_toys import Echoes
 
 from autonmi.conformance.toy import ToolToy, wanted
 from autonmi.population import PopulationConfig, PopulationResult
-from autonmi.remote import REMOTE_CHECKS, REMOTE_ROW_FIELDS, AgentService, Pipeline, RemoteAgents, RemoteSide, checks
+from autonmi.remote import (
+    DRAGON_ENGINES,
+    REMOTE_CHECKS,
+    REMOTE_ROW_FIELDS,
+    AgentService,
+    Pipeline,
+    RemoteAgents,
+    RemoteSide,
+    checks,
+)
 
 if not hasattr(_owner, "ToolBridge"):
     pytest.skip("needs Flowgentic's tool bridge: requirements-remote.txt", allow_module_level=True)
@@ -175,15 +184,63 @@ def test_the_spec_carries_the_agent_s_settings(local_campaign, tmp_path):
         assert spec.tools is None and not spec.mcp_servers and not spec.initial_messages
 
 
-def test_usage_the_engine_did_not_report_fails_its_check(local_campaign, tmp_path):
+def test_partial_usage_fails_its_check_and_missing_usage_counts_calls_from_messages(local_campaign, tmp_path):
+    """A turn without usage, as Dragon's agents' turns are, counts its assistant messages as its model calls and
+    no tokens, and passes the usage check; a turn with partial usage fails it."""
     campaign = local_campaign(Echoes(3), tmp_path, check=True, population=_remote(engine="remote_toys:gappy"))
     rows = _rows(campaign)
     assert all(r["status"] == "done" for r in rows.values())
-    assert {a: r["usage_partial"] for a, r in rows.items()} == {"a0": 1, "a1": 1, "a2": 0}
-    assert {a: r["model_calls"] for a, r in rows.items()} == {"a0": 0, "a1": 1, "a2": 1}
-    assert _population(campaign.run_dir)["remote"]["usage_partial"] == 2
-    ok = {c.name: c.ok for c in campaign.checks}
+    assert {a: r["usage_partial"] for a, r in rows.items()} == {"a0": 0, "a1": 1, "a2": 0}
+    assert {a: r["model_calls"] for a, r in rows.items()} == {"a0": 2, "a1": 1, "a2": 1}
+    assert (rows["a0"]["prompt_tokens"], rows["a0"]["output_tokens"], rows["a0"]["cached_prompt_tokens"]) == (0, 0, 0)
+    stats = _population(campaign.run_dir)["remote"]
+    assert (stats["usage_partial"], stats["usage_missing"]) == (1, 1)
+    found = {c.name: c for c in campaign.checks}
+    assert found["remote_usage_complete"].detail["usage_missing"] == {"p000": 1}
+    ok = {name: c.ok for name, c in found.items()}
     assert not ok["remote_usage_complete"] and ok["remote_agents_stopped"] and ok["remote_turns_reported_once"]
+
+
+def test_turns_without_usage_pass_the_usage_check(tmp_path):
+    from types import SimpleNamespace
+
+    from autonmi.agent import ToolAgent
+
+    async def main():
+        service = AgentService(RemoteAgents(engine=ECHO), tmp_path)
+        await service.start()
+        try:
+            side = RemoteSide(
+                service, RemoteAgents(engine=ECHO), ToolAgent(system_prompt="Echo.", tools=[]), 0, None, None
+            )
+            messages = [{"role": "assistant", "content": "a"}, {"role": "tool"}, {"role": "assistant", "content": "b"}]
+            # as Dragon's: a turn that ends gives its messages, a failed one none
+            for n, (state, new) in enumerate((("DONE", messages), ("FAILED", []))):
+                turn = {"agent_id": "a0", "n": n, "key": f"t/{n}", "uid": f"u/{n}", "state": state}
+                result = SimpleNamespace(new_messages=new)
+                side.on_turn(SimpleNamespace(**turn, result=result, usage=None, session_ended=False))
+            side.on_turn(
+                SimpleNamespace(
+                    agent_id="a0",
+                    n=2,
+                    key="t/2",
+                    uid="u/2",
+                    state="FAILED",
+                    result=None,
+                    usage=None,
+                    session_ended=False,
+                )
+            )  # a turn the engine did not run
+            return side.row("a0"), side.stats()
+        finally:
+            await service.stop()
+
+    row, stats = asyncio.run(main())
+    assert (row["model_calls"], row["prompt_tokens"], row["usage_partial"]) == (2, 0, 0)
+    assert stats["usage_missing"] == 2 and stats["usage_partial"] == 0
+    runner = {"agents_started": 1, "start_failures": 0, "agents_stopped": 1, "stop_failures": 0, "unstopped": {}}
+    found = {c.name: c for c in checks([PopulationResult(0, 1, [], {"runner": runner, "remote": stats})])}
+    assert found["remote_usage_complete"].ok and found["remote_usage_complete"].detail["usage_missing"] == {"p000": 2}
 
 
 def test_an_agent_whose_session_ended_is_not_nudged(local_campaign, tmp_path):
@@ -772,17 +829,23 @@ def test_the_service_stops_once(tmp_path):
 # --- Dragon's engine --------------------------------------------------------------------------------
 
 
+@pytest.mark.parametrize("engine", DRAGON_ENGINES)
 def test_dragon_s_engine_starts_a_batch_runtime_a_pipeline_each_and_the_agents(
-    local_campaign, tmp_path, fake_dragon, monkeypatch
+    local_campaign, tmp_path, fake_dragon, monkeypatch, engine
 ):
     """On a stand-in for RHAPSODY's Dragon backends: what the campaign starts, with what, the specs'
-    Dragon options, and the order of the stops."""
+    Dragon options, and the order of the stops. Both engines start the same pieces with the same
+    settings; `"dragon-batch"` starts RHAPSODY's `DragonBatchAgentBackend` for the agents."""
     from rhapsody.backends.agents.dragon import DragonAgentOptions
 
     monkeypatch.setenv("HF_TOKEN", "hf-secret")
     fake = fake_dragon()
     population = _dragon(
-        batch={"num_nodes": 1, "workers_per_node": 4}, max_history_messages=6, start_timeout_s=120.0, stop_timeout_s=5.0
+        engine=engine,
+        batch={"num_nodes": 1, "workers_per_node": 4},
+        max_history_messages=6,
+        start_timeout_s=120.0,
+        stop_timeout_s=5.0,
     )
     campaign = local_campaign(Echoes(4, nudge=("a1",)), tmp_path, check=True, populations=2, population=population)
     assert all(c.ok for c in campaign.checks), [c for c in campaign.checks if not c.ok]
@@ -791,6 +854,8 @@ def test_dragon_s_engine_starts_a_batch_runtime_a_pipeline_each_and_the_agents(
     assert rows["a1"]["answers"] == ["a1 re: task 1", "a1 re: Report now."] and rows["a1"]["turns"] == 2
 
     batch, pa, pb, agents = fake.made
+    batch_class = fake.ns.DragonBatchAgentBackend
+    assert isinstance(agents, batch_class) == (engine == "dragon-batch")
     assert batch.name == "batch" and batch.batch_kwargs == {"num_nodes": 1, "workers_per_node": 4}
     assert pa.name == "pipeline-a" and pa.use_service is False and pa.hardware is None
     assert vars(pa.model) == {
@@ -819,7 +884,7 @@ def test_dragon_s_engine_starts_a_batch_runtime_a_pipeline_each_and_the_agents(
     assert fake.shutdowns[:4] == ["agents", "pipeline-a", "pipeline-b", "batch"]  # the agents first, the Batch last
     service = json.loads((campaign.run_dir / "remote" / "service.json").read_text())
     assert service == {
-        "engine": "dragon",
+        "engine": engine,
         "backend": "agents",
         "hosts": ["node-0"],
         "pipelines": ["a", "b"],
@@ -1084,16 +1149,29 @@ def test_dragon_s_engine_needs_dragon_s_agent_package(tmp_path):
     assert not (tmp_path / "run").exists()
 
 
-@pytest.mark.parametrize("default_timeout", [False, True], ids=["the-spec-s-timeout", "rhapsody-s-default"])
-def test_dragon_s_mcp_client_waits_as_long_as_a_turn_for_a_tool_call(local_campaign, tmp_path, default_timeout):
+def test_engine_dragon_batch_needs_a_rhapsody_with_its_backend(tmp_path, fake_dragon):
+    from autonmi import Campaign, CampaignConfig
+
+    fake_dragon(batch_backend=False)
+    population = _dragon(engine="dragon-batch")
+    config = CampaignConfig(run_dir=str(tmp_path / "run"), telemetry=None, populations=2, population=population)
+    with pytest.raises(ImportError, match="DragonBatchAgentBackend"):
+        Campaign(None, Echoes(2), config)
+    assert not (tmp_path / "run").exists()
+    # engine "dragon" still runs on such a RHAPSODY
+    Campaign(None, Echoes(2), dataclasses.replace(config, run_dir=str(tmp_path / "run-dragon"), population=_dragon()))
+
+
+@pytest.mark.parametrize("short_timeout", [False, True], ids=["the-spec-s-timeout", "a-shorter-timeout"])
+def test_dragon_s_mcp_client_waits_as_long_as_a_turn_for_a_tool_call(local_campaign, tmp_path, short_timeout):
     """Dragon's MCP client waits its server's `timeout` for every request, a tool call included: with
-    the spec's (`turn_timeout_s`) a call longer than 5 s ends; with RHAPSODY's default, 5 s, it fails."""
+    the spec's (`turn_timeout_s`) a call longer than 5 s ends; with a timeout of 5 s, it fails."""
     pytest.importorskip("dragon.ai.agent.tools.mcp_tool", reason="needs Dragon's agent package (dragon.ai.agent)")
     pytest.importorskip("fastmcp", reason="needs fastmcp, Dragon's MCP client")
-    engine = "remote_toys:dragon_client_engine" + ("_default" if default_timeout else "")
+    engine = "remote_toys:dragon_client_engine" + ("_short" if short_timeout else "")
     campaign = local_campaign(remote_toys.Naps(1), tmp_path, population=_remote(engine=engine, turn_timeout_s=60.0))
     row = _rows(campaign)["a0"]
-    if default_timeout:
+    if short_timeout:
         assert row["status"] == "failed" and row["turns_failed"] == 1, row
         assert "'tools/call' timed out" in row["error"], row
     else:
@@ -1101,18 +1179,23 @@ def test_dragon_s_mcp_client_waits_as_long_as_a_turn_for_a_tool_call(local_campa
 
 
 @pytest.mark.dragon
-def test_under_dragon_remote_side_agents_run_on_dragon_s_engine(dragon_report, monkeypatch):
+@pytest.mark.parametrize("engine", DRAGON_ENGINES)
+def test_under_dragon_remote_side_agents_run_on_dragon_s_engine(dragon_report, monkeypatch, engine):
     """Dragon's agents in a Batch runtime, on one node, with two of RHAPSODY's fake inference pipelines in
     place of vLLM, one per population: every agent's turns end once, each pipeline answers its own
-    agents' calls, the usage adds up with the pipelines', and nothing is left on the node."""
+    agents' calls, and nothing is left on the node. Under `"dragon"` the usage adds up with the
+    pipelines'; under `"dragon-batch"`, which reports no token counts, the rows count the calls from
+    the turns' messages."""
     pytest.importorskip("dragon.ai.agent.batch", reason="needs Dragon's agent package (dragon.ai.agent.batch)")
+    if engine == "dragon-batch":
+        pytest.importorskip("rhapsody.backends.agents.dragon_batch", reason="needs RHAPSODY's DragonBatchAgentBackend")
     fakes = os.environ.get("AUTONMI_RHAPSODY_FAKES", "")
     if not (Path(fakes) / "fake_agent_pipeline.py").is_file():
         pytest.skip(
             "needs RHAPSODY's fake inference pipeline: set AUTONMI_RHAPSODY_FAKES to RHAPSODY's tests/integration"
         )
     monkeypatch.setenv("PYTHONPATH", os.pathsep.join([fakes, os.environ.get("PYTHONPATH", "")]))
-    report = dragon_report("dragon_agents.py", "echoes")
+    report = dragon_report("dragon_agents.py", "echoes", engine)
     assert all(c["ok"] for c in report["checks"]), [c for c in report["checks"] if not c["ok"]]
     rows = {r["agent_id"]: r for r in report["rows"]}
     per_call = report["per_call"]
@@ -1122,17 +1205,24 @@ def test_under_dragon_remote_side_agents_run_on_dragon_s_engine(dragon_report, m
         if f"a{i}" in report["nudged"]:
             answers.append("answer:Report now.|users=2")
         assert r["status"] == "done" and r["answers"] == answers, r
-        calls = len(answers)  # one model call a turn
+        calls = len(answers)  # one model call a turn, its one assistant message
         assert (r["turns"], r["turns_failed"], r["model_calls"], r["usage_partial"]) == (calls, 0, calls, 0), r
-        assert r["output_tokens"] == per_call["output"] * calls
-        assert r["cached_prompt_tokens"] == per_call["cached"] * calls
+        if engine == "dragon":
+            assert r["output_tokens"] == per_call["output"] * calls
+            assert r["cached_prompt_tokens"] == per_call["cached"] * calls
+        else:  # none reported
+            assert (r["prompt_tokens"], r["output_tokens"], r["cached_prompt_tokens"]) == (0, 0, 0), r
     assert {a: r["pipeline"] for a, r in rows.items()} == {f"a{i}": "a" if i < 4 else "b" for i in range(8)}
     usage = ("prompt_tokens", "output_tokens", "cached_prompt_tokens")
     assert sorted(report["pipelines"]) == ["a", "b"]
     for name, pipeline in report["pipelines"].items():  # each pipeline answered its own agents' calls, and no others
         mine = [r for r in rows.values() if r["pipeline"] == name]
         assert pipeline["rejected"] == [] and pipeline["handled"] == sum(r["model_calls"] for r in mine) > 0
-        assert pipeline["usage"] == {k: sum(r[k] for r in mine) for k in usage}  # what the pipeline counted
+        if engine == "dragon":
+            assert pipeline["usage"] == {k: sum(r[k] for r in mine) for k in usage}  # what the pipeline counted
+    missing = sum(p["remote"]["usage_missing"] for p in report["populations"])
+    assert missing == (0 if engine == "dragon" else sum(r["turns"] for r in rows.values()))
+    assert report["service"]["engine"] == engine
     assert report["service"]["agents"] == {"STOPPED": 8} and "stop_error" not in report["service"]
     for stats in report["populations"]:
         assert stats["runner"]["agents_started"] == stats["runner"]["agents_stopped"] == 4
@@ -1174,6 +1264,7 @@ def _result(index: int, runner: dict | None = None, remote: dict | None = None) 
         ({}, {"keys_done_twice": ["t/0"], "keys_done_twice_count": 1}, {"remote_turns_reported_once"}),
         ({}, {"sends_reported_twice": ["u"], "sends_reported_twice_count": 1}, {"remote_turns_reported_once"}),
         ({}, {"usage_partial": 2}, {"remote_usage_complete"}),
+        ({}, {"usage_missing": 2}, set()),
         ({"agents_started": None, "agents_stopped": None}, {}, {"remote_agents_stopped"}),
         ({"turns_done": 1}, {}, {"remote_turns_reported_once"}),
         ({"turns_sent": 1}, {}, {"remote_turns_reported_once"}),
@@ -1192,6 +1283,7 @@ def _result(index: int, runner: dict | None = None, remote: dict | None = None) 
         "key-twice",
         "send-twice",
         "usage-partial",
+        "usage-missing",
         "stops-not-counted",
         "turns-disagree",
         "sends-unreported",

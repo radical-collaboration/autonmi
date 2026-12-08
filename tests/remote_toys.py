@@ -134,10 +134,14 @@ def flaky() -> Flaky:
     return engine
 
 
-def _done(engine: EchoAgentBackend, agent, task, usage: dict | None, ended: bool = False) -> None:
-    """End `task` DONE with the echo's answer, `usage` as the engine's report, and `ended` as its end of session."""
+def _done(
+    engine: EchoAgentBackend, agent, task, usage: dict | None, ended: bool = False, new_messages: list | None = None
+) -> None:
+    """End `task` DONE with the echo's answer, `usage` as the engine's report, `ended` as its end of session, and
+    `new_messages` as the messages the turn added."""
     answer = f"{agent.spec.agent_id} re: {task['prompt']}"
-    task["return_value"] = TurnResult(agent.spec.agent_id, agent.turns, answer, None, [], 0.0, usage, ended)
+    new = new_messages or []
+    task["return_value"] = TurnResult(agent.spec.agent_id, agent.turns, answer, None, new, 0.0, usage, ended)
     task["response"], task["usage"] = answer, usage
     agent.turns += 1
     if ended:
@@ -147,11 +151,14 @@ def _done(engine: EchoAgentBackend, agent, task, usage: dict | None, ended: bool
 
 
 class Gappy(EchoAgentBackend):
-    """An echo engine that reports no usage for the turn on `task 0`, and partial usage for the turn on `task 1`."""
+    """An echo engine that reports no usage for the turn on `task 0`, as Dragon's agents report none, with two
+    model calls in its messages (a tool request and the answer), and partial usage for the turn on `task 1`."""
 
     async def _turn(self, agent, task):
         if task["prompt"] == "task 0":
-            return _done(self, agent, task, None)
+            calls = [{"role": "assistant", "content": None, "tool_calls": [{"id": "c0"}]}]
+            calls += [{"role": "tool", "tool_call_id": "c0", "content": "x"}, {"role": "assistant", "content": "ok"}]
+            return _done(self, agent, task, None, new_messages=calls)
         if task["prompt"] == "task 1":
             usage = {"prompt_tokens": 1, "output_tokens": 1, "cached_prompt_tokens": 0, "model_calls": 1}
             return _done(self, agent, task, {**usage, "partial": True})
@@ -335,7 +342,10 @@ def stub_engine() -> StubEngine:
 
 
 NAP_S = 6.0
-"""How long `Naps`' tool sleeps: longer than RHAPSODY's default MCP server timeout, 5 s."""
+"""How long `Naps`' tool sleeps: longer than `SHORT_TIMEOUT_S`."""
+
+SHORT_TIMEOUT_S = 5.0
+"""A server timeout shorter than `NAP_S`: RHAPSODY's default before its `MCPServer.timeout` became None."""
 
 
 async def nap(seconds: float) -> dict:
@@ -356,17 +366,16 @@ class Naps(Echoes):
 class DragonClientEngine(StubEngine):
     """An engine whose turns call `nap` once, for `NAP_S`, through Dragon's own MCP client
     (`dragon.ai.agent.tools.mcp_tool.MCPServerClient`), with the agent's server's `timeout`, or with
-    RHAPSODY's default when `default_timeout`. The turn's answer is the call's result."""
+    `SHORT_TIMEOUT_S` when `short_timeout`. The turn's answer is the call's result."""
 
-    def __init__(self, name: str = "agents", default_timeout: bool = False) -> None:
+    def __init__(self, name: str = "agents", short_timeout: bool = False) -> None:
         super().__init__(name)
-        self.default_timeout = default_timeout
+        self.short_timeout = short_timeout
 
     async def _steps(self, agent, prompt: str, server) -> tuple[list[dict], int]:
         from dragon.ai.agent.tools.mcp_tool import MCPServerClient
-        from rhapsody.backends.agents import MCPServer
 
-        timeout = MCPServer(url=server.url, alias=server.alias).timeout if self.default_timeout else server.timeout
+        timeout = SHORT_TIMEOUT_S if self.short_timeout else server.timeout
         client = MCPServerClient(alias=server.alias, max_retries=1, timeout=timeout)
         await client.start(server.url, server.token)
         try:
@@ -383,8 +392,8 @@ def dragon_client_engine() -> DragonClientEngine:
     return engine
 
 
-def dragon_client_engine_default() -> DragonClientEngine:
-    engine = DragonClientEngine(default_timeout=True)
+def dragon_client_engine_short() -> DragonClientEngine:
+    engine = DragonClientEngine(short_timeout=True)
     ENGINES.append(engine)
     return engine
 
@@ -404,7 +413,8 @@ class FakeDragon:
     too, as a RHAPSODY that passes them has, else RHAPSODY's own; with `"spec"`, Dragon's `AgentSpec`
     has that field, as a Dragon whose agents take them has. A pipeline named in `fail_pipeline` fails
     as it starts; a backend named in `fail_shutdown` raises at each shutdown, and one named in
-    `cancel_shutdown` is cancelled at its first.
+    `cancel_shutdown` is cancelled at its first. `DragonBatchAgentBackend` is a subclass of the fake
+    agent backend, so a test sees which engine started; `batch_backend=False` is a RHAPSODY without it.
     """
 
     def __init__(
@@ -414,6 +424,7 @@ class FakeDragon:
         fail_shutdown=(),
         cancel_shutdown=(),
         chat_template_kwargs=(),
+        batch_backend: bool = True,
     ) -> None:
         import asyncio
         import dataclasses
@@ -490,6 +501,9 @@ class FakeDragon:
                 await super().shutdown()
                 fake.fail(self.name)
 
+        class BatchAgents(Agents):  # RHAPSODY's DragonBatchAgentBackend
+            pass
+
         @dataclasses.dataclass
         class ModelConfig:
             model_name: str
@@ -524,6 +538,7 @@ class FakeDragon:
             DragonExecutionBackend=Batch,
             DragonVllmInferenceBackend=Pipeline,
             DragonAgentBackend=Agents,
+            DragonBatchAgentBackend=BatchAgents if batch_backend else None,
             DragonAgentOptions=OptionsWithKwargs if "options" in chat_template_kwargs else DragonAgentOptions,
             DragonAgentSpec=AgentSpecWithKwargs if "spec" in chat_template_kwargs else AgentSpec,
             ModelConfig=ModelConfig,

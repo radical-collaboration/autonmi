@@ -11,7 +11,7 @@ agent backend of RHAPSODY's, the *engine*. The engine holds the agent's conversa
 calls. AUTONMI sends it turns.
 
 This version runs remote-side agents on Dragon's agents (`dragon.ai.agent.batch`, through RHAPSODY's
-`DragonAgentBackend`), with a Dragon Batch runtime and vLLM inference pipelines, on one node; or on an
+`DragonAgentBackend`, or its `DragonBatchAgentBackend` with `engine="dragon-batch"`), with a Dragon Batch runtime and vLLM inference pipelines, on one node; or on an
 engine that a factory gives, such as RHAPSODY's echo engine for tests. Flowgentic's tool bridge serves
 the agents' tools.
 
@@ -37,12 +37,18 @@ Two pieces that no release has yet:
   AUTONMI uses.
 
 Dragon's engine also needs a Dragon build that has its agent package (`dragon.ai.agent.batch`), which no
-Dragon release has yet, with its inference package (`dragon.ai.inference`) and vLLM, unless a test
+Dragon release has yet. Two engines run Dragon's agents, with the same settings. `engine="dragon"` is
+RHAPSODY's `DragonAgentBackend`, whose agents call the model through a client of RHAPSODY's and whose
+turns report token counts. `engine="dragon-batch"` is RHAPSODY's `DragonBatchAgentBackend`: it starts
+each agent with the agent package's `start_agents`, sends its turns through the session it returns, and
+stops it with `stop_agents`; the agents make their model calls with Dragon's own client, on the input
+queue their spec gives for their node, and their turns report no token counts. The build also needs its inference package
+(`dragon.ai.inference`) and vLLM, unless a test
 stands in for the model; and `aiohttp`, the one package that RHAPSODY's Dragon backends import besides
 Dragon. Install `aiohttp` alone (`pip install aiohttp`), not RHAPSODY's `ai` or `dragon` extras: they
 install Dragon from PyPI (`dragonhpc`), and the `ai` extra also PyTorch and vLLM built for CUDA, over the
-site's own Dragon and vLLM, such as a ROCm build. A pipeline's `chat_template_kwargs` need more, a
-RHAPSODY from an open pull request among them ([Turn it on](#turn-it-on)).
+site's own Dragon and vLLM, such as a ROCm build. A pipeline's `chat_template_kwargs` need a Dragon
+whose agents take them ([Turn it on](#turn-it-on)).
 
 Without them, a campaign with remote-side populations raises `ImportError` as it is made, saying what is
 missing; a population whose agents have tools raises it without the tool bridge. The campaign also
@@ -83,13 +89,10 @@ A pipeline's `chat_template_kwargs` go to the model's chat template on every mod
 `Pipeline("qwen", {"model_name": "Qwen/Qwen3-8B"}, chat_template_kwargs={"enable_thinking": False})`
 turns Qwen3's thinking off. Without them, a model whose template thinks by default, as Qwen3's does,
 thinks on the remote side, where the local side turns thinking off by default (`ModelSettings.thinking_off`).
-They are the pipeline's, so agents that think and agents that do not need two pipelines. They need two
-pieces that `requirements-remote.txt` does not pin:
-
-- RHAPSODY's `DragonAgentOptions` with its `chat_template_kwargs` field, which
-  [radical-cybertools/rhapsody#202](https://github.com/radical-cybertools/rhapsody/pull/202) adds, with
-  `reply_format_prompt`, and which is not merged yet: install RHAPSODY from that pull request;
-- a Dragon build whose agents' `AgentSpec` takes `chat_template_kwargs`.
+They are the pipeline's, so agents that think and agents that do not need two pipelines. They need
+RHAPSODY's `DragonAgentOptions` with its `chat_template_kwargs` field, which the commit that
+`requirements-remote.txt` pins has, and a Dragon build whose agents' `AgentSpec` takes
+`chat_template_kwargs`.
 
 Without either, the campaign refuses a pipeline that sets them (`ImportError`, naming what lacks them),
 before anything starts; pipelines that set none run as before. Dragon checks the keys as each
@@ -102,7 +105,7 @@ every agent of that pipeline then fails to start.
   `Session` of its own (`autonmi.remote.AgentService`). One engine serves every population. On
   Dragon's engine it starts a Batch runtime (RHAPSODY's `DragonExecutionBackend`, with `batch`), then
   each pipeline (a `DragonVllmInferenceBackend`, in async streaming unless the pipeline's `model` turns
-  it off), then the agents (`DragonAgentBackend`), each agent a session of the Batch runtime; if one
+  it off), then the agents (`DragonAgentBackend`, or `DragonBatchAgentBackend`), each agent a session of the Batch runtime; if one
   fails to start, or the session cannot be made, it shuts down those that started. On another engine
   it calls the factory. `stop_services` stops the agent backend first, which stops every agent still
   live, then each pipeline, then the Batch runtime, each one even when one before it failed or was
@@ -135,7 +138,7 @@ every agent of that pipeline then fails to start.
   so `turn_timeout_s` must cover the longest task. A task tool's `suspend` does not apply: in today's
   agent contract a turn runs to its end (RHAPSODY's D3 reserves a suspended turn). The agent's MCP
   server has `turn_timeout_s` as its `timeout`: Dragon's MCP client waits that long for every request, a
-  tool call included, and RHAPSODY's default of 5 s would end a longer call. Without a turn timeout, the
+  tool call included, and a shorter timeout would end a longer call. Without a turn timeout, the
   server's timeout is the tool bridge's default, 600 s, so no tool call may take longer, though the turn
   has no limit.
 - **Pipelines.** Each population's agents get a pipeline by name: `pipeline` names one for every
@@ -202,12 +205,16 @@ of their own, on one node for now:
 - **One node.** Each pipeline is one vLLM backend, and its agents' options give every host of the Batch
   runtime the same input queue, that backend's (`dict.fromkeys(hosts, ...)`). Every agent of a pipeline,
   on whatever host, would send its model calls to that one backend, on its one node, so remote-side
-  agents run on one node. One Batch runtime across nodes needs a pipeline per host, each host's agents
-  sending their calls to the pipeline on their own node; that is still to come.
+  agents run on one node. On several nodes, run one campaign per node, each with its own Batch runtime
+  and pipelines ([Dragon](../guides/dragon.md)): each runtime has one host, whose agents call the
+  pipelines on their own node. One Batch runtime across nodes needs a pipeline per host, each host's
+  agents sending their calls to the pipeline on their own node; that is still to come.
 - **`max_live`.** Set the populations' `max_live` at scale. Its default, None, lets every agent of a
-  population start at once, and Dragon's engine gives each agent's start `start_timeout_s`, 300 s by
-  default: an agent that the Batch runtime has not started by then fails. Agents past `max_live` wait
-  for a place on their population's agent host, where no start timeout runs.
+  population start at once. Under `"dragon"`, the engine gives each agent's start `start_timeout_s`,
+  300 s by default: an agent that the Batch runtime has not started by then fails. Under
+  `"dragon-batch"`, Dragon's `start_agents` does not wait for an agent's session to start: the agent's
+  first turn waits behind its start in the Batch runtime, and a session that cannot start fails that
+  turn. Agents past `max_live` wait for a place on their population's agent host.
 
 After each turn that ends DONE,
 Flowgentic's runner also puts the agent's state in the store, its whole conversation so far included, so
@@ -218,7 +225,11 @@ deletes that state when the agent ends.
 
 Every remote-side agent's row has AUTONMI's usual fields, with:
 
-- `model_calls`: the engine's model calls, summed over the agent's turns;
+- `model_calls`: the engine's model calls, summed over the agent's turns. A turn whose usage the engine
+  did not report, as the agents of `"dragon-batch"` report none, counts the assistant messages it added, one per model
+  call of a turn that ends. Dragon returns no messages for a failed turn (a model error, its timeout,
+  its limit of model calls), so its calls count none, and a final answer Dragon asks again for, as it
+  was cut short, counts one call of two: under `"dragon-batch"` the count is a lower bound;
 - `model_wait_s` and `model_service_s`: None, as the engine reports no times per model call;
 - `suspensions`: 0, as no remote-side turn suspends today.
 
@@ -229,20 +240,23 @@ application may name a field of its own `turns` or `pipeline`.
 | Field | What |
 |---|---|
 | `turns`, `turns_failed` | the agent's turns that ended DONE, and that failed |
-| `prompt_tokens`, `output_tokens`, `cached_prompt_tokens` | the engine's token counts, summed over its turns |
-| `usage_partial` | turns the engine ran whose usage it did not report, or reported as partial |
+| `prompt_tokens`, `output_tokens`, `cached_prompt_tokens` | the engine's token counts, summed over its turns; 0 for a turn without usage, so 0 under `"dragon-batch"` |
+| `usage_partial` | turns the engine ran whose usage it reported as partial |
 | `session_ended` | whether the agent's session ended with a turn |
 | `pipeline` | the agent's pipeline; None if it did not start |
 
 Each population's `population.json` has the runner's counts in `runner` (agents started, refused,
 stopped, and not stopped, with why), `fleet_calls` None, and a `remote` section: the engine, the agents
 by pipeline (the agents that started), the turns by end, the sends, the sessions that ended, the usage
-summed, the turns found twice, and the tool bridge's counts in `bridge` (None without tools): its calls
+summed, the turns with partial usage (`usage_partial`) and without usage (`usage_missing`), the turns
+found twice, and the tool bridge's counts in `bridge` (None without tools): its calls
 by kind and by end, the requests it refused, and its set-up errors. The run directory's `remote/` holds
 the session's files, and `remote/service.json` the engine's agents by state as its stop began, what the
 stop raised, and on Dragon's engine the Batch runtime's hosts and the pipelines. In the store, the runner
 keeps each live agent's state under `remote/p<index>/`, AUTONMI's prefix (C11), and deletes it when the
-agent ends.
+agent ends. Flowgentic's runner counts a turn without usage as partial in its own `runner` counts, with no
+model calls or tokens; AUTONMI's `remote` counts it in `usage_missing`, and its rows count its calls from
+its messages.
 
 The campaign adds four checks:
 
@@ -251,7 +265,9 @@ The campaign adds four checks:
 - `remote_turns_reported_once`: no turn ended twice, no send was reported twice, and the runner's counts
   of the turns that ended and that failed are those in the rows. A send whose agent was cancelled during
   its turn is not reported, so the runner may count more sends;
-- `remote_usage_complete`: every turn the engine ran reported its usage, none of it partial;
+- `remote_usage_complete`: no turn the engine ran reported partial usage. A turn without usage passes,
+  as every turn under `"dragon-batch"` does: Dragon's turns report no token counts, so the run has none,
+  and counts the model calls from the turns' messages. The check's detail gives the turns without usage;
 - `remote_tools_served`: each population's tool bridge had no set-up errors, refused no request for
   want of its token, and had no call still in flight once its agents had ended. A tool's own error is
   the model's to read, not a failure. A request without the token fails it, even a port scan's: on a

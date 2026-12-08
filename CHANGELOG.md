@@ -25,7 +25,7 @@ AUTONMI's notable changes, newest first, in the format of [Keep a Changelog](htt
   task tools run as tasks of the population's engine, MCP tools through the tool services, inline tools in
   the population. Each population, or each agent (`assign`), gets an inference pipeline by name. Rows gain
   `REMOTE_ROW_FIELDS` (turns, token counts, partial usage, an ended session, the pipeline), `population.json`
-  a `remote` section, and the run four checks (`remote_agents_stopped`, `remote_turns_reported_once`,
+  a `remote` section (with the turns without usage, `usage_missing`), and the run four checks (`remote_agents_stopped`, `remote_turns_reported_once`,
   `remote_usage_complete`, `remote_tools_served`). It needs RHAPSODY's agent contract and Flowgentic's owner
   of remote agents and tool bridge, which no release has yet (`requirements-remote.txt` pins both commits;
   without them, the tests of remote-side agents skip).
@@ -34,11 +34,16 @@ AUTONMI's notable changes, newest first, in the format of [Keep a Changelog](htt
   and Dragon's agents (`dragon.ai.agent.batch`, through RHAPSODY's `DragonAgentBackend`), in a campaign that
   the Dragon launcher runs on one node, and stops the agents first and the Batch runtime last. Each agent's
   spec maps every host to its pipeline's input queue, and its MCP server waits `turn_timeout_s` for a tool
-  call (RHAPSODY's default, 5 s, would end a longer one). The Hugging Face token comes from `HF_TOKEN`.
+  call (a shorter timeout would end a longer one). The Hugging Face token comes from `HF_TOKEN`.
   A pipeline's `chat_template_kwargs`, such as `{"enable_thinking": False}`, go to the model's chat
   template on every model call of its agents. They need a Dragon whose agents take them and RHAPSODY's
-  `DragonAgentOptions.chat_template_kwargs`, from radical-cybertools/rhapsody#202, not merged yet; the
-  campaign refuses them before it starts when either is missing.
+  `DragonAgentOptions.chat_template_kwargs`, which the pinned commit has; the campaign refuses them before
+  it starts when either is missing.
+  `engine="dragon-batch"` runs the same pieces with RHAPSODY's `DragonBatchAgentBackend` for the agents: it
+  starts them with Dragon's `start_agents`, sends their turns through Dragon's sessions, and stops them with
+  Dragon's `stop_agents`, and they call the model with Dragon's own client. Its turns report no token
+  counts: a turn without usage counts its model calls from the assistant messages it added, its tokens as
+  0, and passes `remote_usage_complete`, which fails only on partial usage.
   `RemoteAgents.engine` is required; Dragon's engine needs `pipelines`. With another engine, the campaign
   refuses Dragon's settings (`max_history_messages`, `start_timeout_s`, `batch`, a pipeline's `model`,
   `hardware` and `chat_template_kwargs`), and it warns for the fleet's settings on every engine. Pipelines
