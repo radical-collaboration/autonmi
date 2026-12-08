@@ -1082,12 +1082,12 @@ def test_rhapsody_and_dragon_carry_the_timeout_to_dragon_s_mcp_client(tmp_path, 
     pytest.importorskip("dragon.ai.agent.batch", reason="needs Dragon's agent package (dragon.ai.agent.batch)")
     pytest.importorskip("fastmcp", reason="needs fastmcp, Dragon's MCP client")
     from dragon.ai.agent.batch.runtime import _default_mcp_factory
-    from rhapsody.backends.agents.dragon import DragonAgentBackend
+    from rhapsody.backends.agents.dragon import DragonAgentBackend, _dragon_types
 
     fake = fake_dragon()
     spec = _dragon_tool_spec(tmp_path, turn_timeout_s)
     backend = SimpleNamespace(_hosts=fake.hosts, _default_queues=None)  # what the conversion reads of the backend
-    dragon_spec = DragonAgentBackend._to_dragon_spec(backend, spec)  # pyright: ignore[reportArgumentType]
+    dragon_spec = DragonAgentBackend._to_dragon_spec(backend, spec, _dragon_types())  # pyright: ignore[reportArgumentType]
     (server,) = dragon_spec.mcp_servers
     assert _default_mcp_factory(server).timeout == timeout
     assert dragon_spec.pipeline == "a" and dragon_spec.inference_queues == {"node-0": "queue of pipeline-a"}
@@ -1131,16 +1131,16 @@ def test_dragon_s_engine_needs_dragon_s_agent_package(tmp_path):
     assert not (tmp_path / "run").exists()
 
 
-@pytest.mark.parametrize("default_timeout", [False, True], ids=["the-spec-s-timeout", "rhapsody-s-default"])
-def test_dragon_s_mcp_client_waits_as_long_as_a_turn_for_a_tool_call(local_campaign, tmp_path, default_timeout):
+@pytest.mark.parametrize("short_timeout", [False, True], ids=["the-spec-s-timeout", "a-shorter-timeout"])
+def test_dragon_s_mcp_client_waits_as_long_as_a_turn_for_a_tool_call(local_campaign, tmp_path, short_timeout):
     """Dragon's MCP client waits its server's `timeout` for every request, a tool call included: with
-    the spec's (`turn_timeout_s`) a call longer than 5 s ends; with RHAPSODY's default, 5 s, it fails."""
+    the spec's (`turn_timeout_s`) a call longer than 5 s ends; with a timeout of 5 s, it fails."""
     pytest.importorskip("dragon.ai.agent.tools.mcp_tool", reason="needs Dragon's agent package (dragon.ai.agent)")
     pytest.importorskip("fastmcp", reason="needs fastmcp, Dragon's MCP client")
-    engine = "remote_toys:dragon_client_engine" + ("_default" if default_timeout else "")
+    engine = "remote_toys:dragon_client_engine" + ("_short" if short_timeout else "")
     campaign = local_campaign(remote_toys.Naps(1), tmp_path, population=_remote(engine=engine, turn_timeout_s=60.0))
     row = _rows(campaign)["a0"]
-    if default_timeout:
+    if short_timeout:
         assert row["status"] == "failed" and row["turns_failed"] == 1, row
         assert "'tools/call' timed out" in row["error"], row
     else:

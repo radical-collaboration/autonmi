@@ -136,7 +136,7 @@ every agent of that pipeline then fails to start.
   so `turn_timeout_s` must cover the longest task. A task tool's `suspend` does not apply: in today's
   agent contract a turn runs to its end (RHAPSODY's D3 reserves a suspended turn). The agent's MCP
   server has `turn_timeout_s` as its `timeout`: Dragon's MCP client waits that long for every request, a
-  tool call included, and RHAPSODY's default of 5 s would end a longer call. Without a turn timeout, the
+  tool call included, and a shorter timeout would end a longer call. Without a turn timeout, the
   server's timeout is the tool bridge's default, 600 s, so no tool call may take longer, though the turn
   has no limit.
 - **Pipelines.** Each population's agents get a pipeline by name: `pipeline` names one for every

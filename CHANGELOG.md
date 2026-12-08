@@ -36,7 +36,7 @@ AUTONMI's notable changes, newest first, in the format of [Keep a Changelog](htt
   `stop_agents`; they call the model with Dragon's own client), in a campaign that
   the Dragon launcher runs on one node, and stops the agents first and the Batch runtime last. Each agent's
   spec maps every host to its pipeline's input queue, and its MCP server waits `turn_timeout_s` for a tool
-  call (RHAPSODY's default, 5 s, would end a longer one). The Hugging Face token comes from `HF_TOKEN`.
+  call (a shorter timeout would end a longer one). The Hugging Face token comes from `HF_TOKEN`.
   A pipeline's `chat_template_kwargs`, such as `{"enable_thinking": False}`, go to the model's chat
   template on every model call of its agents. They need a Dragon whose agents take them and RHAPSODY's
   `DragonAgentOptions.chat_template_kwargs`, which the pinned commit has; the campaign refuses them before

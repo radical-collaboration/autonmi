@@ -342,7 +342,10 @@ def stub_engine() -> StubEngine:
 
 
 NAP_S = 6.0
-"""How long `Naps`' tool sleeps: longer than RHAPSODY's default MCP server timeout, 5 s."""
+"""How long `Naps`' tool sleeps: longer than `SHORT_TIMEOUT_S`."""
+
+SHORT_TIMEOUT_S = 5.0
+"""A server timeout shorter than `NAP_S`: RHAPSODY's default before its `MCPServer.timeout` became None."""
 
 
 async def nap(seconds: float) -> dict:
@@ -363,17 +366,16 @@ class Naps(Echoes):
 class DragonClientEngine(StubEngine):
     """An engine whose turns call `nap` once, for `NAP_S`, through Dragon's own MCP client
     (`dragon.ai.agent.tools.mcp_tool.MCPServerClient`), with the agent's server's `timeout`, or with
-    RHAPSODY's default when `default_timeout`. The turn's answer is the call's result."""
+    `SHORT_TIMEOUT_S` when `short_timeout`. The turn's answer is the call's result."""
 
-    def __init__(self, name: str = "agents", default_timeout: bool = False) -> None:
+    def __init__(self, name: str = "agents", short_timeout: bool = False) -> None:
         super().__init__(name)
-        self.default_timeout = default_timeout
+        self.short_timeout = short_timeout
 
     async def _steps(self, agent, prompt: str, server) -> tuple[list[dict], int]:
         from dragon.ai.agent.tools.mcp_tool import MCPServerClient
-        from rhapsody.backends.agents import MCPServer
 
-        timeout = MCPServer(url=server.url, alias=server.alias).timeout if self.default_timeout else server.timeout
+        timeout = SHORT_TIMEOUT_S if self.short_timeout else server.timeout
         client = MCPServerClient(alias=server.alias, max_retries=1, timeout=timeout)
         await client.start(server.url, server.token)
         try:
@@ -390,8 +392,8 @@ def dragon_client_engine() -> DragonClientEngine:
     return engine
 
 
-def dragon_client_engine_default() -> DragonClientEngine:
-    engine = DragonClientEngine(default_timeout=True)
+def dragon_client_engine_short() -> DragonClientEngine:
+    engine = DragonClientEngine(short_timeout=True)
     ENGINES.append(engine)
     return engine
 
