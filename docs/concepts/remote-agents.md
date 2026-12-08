@@ -155,7 +155,7 @@ A campaign refuses, before it writes anything, remote-side populations with:
 `Pipeline` refuses a `model` or `hardware` that is not a dict, and a `model` with `hf_token`, which
 `campaign.json` would record. On Dragon's engine, the campaign refuses a field that Dragon's
 `ModelConfig` or `HardwareConfig` does not have; Dragon checks the fields' values only as the pipeline
-starts. Dragon's engine has run on one node only. On more, an agent with tools
+starts. Dragon's engine runs on one node for now ([Scale](#scale)). On more, an agent with tools
 needs a `bridge_host` that every host reaches: a population refuses a loopback address there.
 
 `PopulationConfig` refuses `remote` with `model` (the model calls are the engine's) and with `gpus`. A
@@ -175,7 +175,19 @@ and refuses one that does not resolve, or resolves to every interface.
 Every population's agent host and tool bridge, and the runner of each agent, run in the campaign's
 process, on its event loop, and so does an engine that a factory gives, such as the echo engine. Dragon's
 engine runs its agents in Dragon's Batch runtime and their model calls in its vLLM pipelines, in processes
-of their own, on one node for now. After each turn that ends DONE,
+of their own, on one node for now:
+
+- **One node.** Each pipeline is one vLLM backend, and its agents' options give every host of the Batch
+  runtime the same input queue, that backend's (`dict.fromkeys(hosts, ...)`). Every agent of a pipeline,
+  on whatever host, would send its model calls to that one backend, on its one node, so remote-side
+  agents run on one node. One Batch runtime across nodes needs a pipeline per host, each host's agents
+  sending their calls to the pipeline on their own node; that is still to come.
+- **`max_live`.** Set the populations' `max_live` at scale. Its default, None, lets every agent of a
+  population start at once, and Dragon's engine gives each agent's start `start_timeout_s`, 300 s by
+  default: an agent that the Batch runtime has not started by then fails. Agents past `max_live` wait
+  for a place on their population's agent host, where no start timeout runs.
+
+After each turn that ends DONE,
 Flowgentic's runner also puts the agent's state in the store, its whole conversation so far included, so
 that it could start the agent again from it; AUTONMI never asks it to (`max_restarts=0`), and the runner
 deletes that state when the agent ends.
