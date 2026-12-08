@@ -144,7 +144,7 @@ The framework's Dragon tests start their own runtime, so run them on a node with
 `dragon`:
 
 ```bash
-AUTONMI_DRAGON_TEST=1 python -m pytest -m dragon tests/test_autonmi.py tests/test_recovery.py
+AUTONMI_DRAGON_TEST=1 python -m pytest -m dragon tests/test_autonmi.py tests/test_recovery.py tests/test_remote.py
 ```
 
 | Variable | Adds |
@@ -158,6 +158,7 @@ AUTONMI_DRAGON_TEST=1 python -m pytest -m dragon tests/test_autonmi.py tests/tes
 | `AUTONMI_DRAGON_AGENTS` | agents in the Dragon run of `tests/test_autonmi.py` (100) |
 | `AUTONMI_DRAGON_CUDA` | `1` (the default): the GPU tests' simulations also ask PyTorch what CUDA sees, where PyTorch is installed. `0`: no PyTorch |
 | `AUTONMI_KILL_GRACE` | the `kill_grace` of the mini-app's backend in `tests/test_nodes.py`'s runs |
+| `AUTONMI_RHAPSODY_FAKES=<dir>` | the Dragon run of remote-side agents (`tests/test_remote.py`): RHAPSODY's `tests/integration`, whose fake inference pipeline stands in for vLLM. It needs RHAPSODY's agent contract and Flowgentic's owner of remote agents (`requirements-remote.txt`) and Dragon's agent package |
 
 ### On Slurm
 

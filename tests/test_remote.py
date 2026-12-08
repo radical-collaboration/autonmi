@@ -1,4 +1,5 @@
-"""Remote-side agents (`autonmi.remote`), on RHAPSODY's echo engine, in campaigns in this process.
+"""Remote-side agents (`autonmi.remote`), on RHAPSODY's echo engine, in campaigns in this process; and on
+a stand-in for RHAPSODY's Dragon backends, and on Dragon itself under `AUTONMI_DRAGON_TEST=1`.
 
 They need RHAPSODY's agent contract and its echo engine, and Flowgentic's owner of remote agents and
 its tool bridge (`flowgentic.remote`), which no release of either has yet: without them they skip
@@ -6,14 +7,18 @@ its tool bridge (`flowgentic.remote`), which no release of either has yet: witho
 """
 
 import asyncio
+import dataclasses
+import inspect
 import json
 import logging
+import os
 import socket
 import subprocess
 import sys
 import threading
 import uuid
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -37,6 +42,35 @@ ECHO = "rhapsody.testing.echo_agent:EchoAgentBackend"
 
 def _remote(**settings) -> PopulationConfig:
     return PopulationConfig(workers=2, stagger_interval_s=0.0, remote=RemoteAgents(**{"engine": ECHO, **settings}))
+
+
+PIPELINES = (
+    Pipeline("a", {"model_name": "model-a"}),
+    Pipeline("b", {"model_name": "model-b", "use_async_streaming": False}, {"num_gpus": 1}),
+)
+
+
+BRIDGE_TIMEOUT = inspect.signature(_owner.ToolBridge).parameters["server_timeout"].default
+"""The MCP timeout Flowgentic's tool bridge gives an agent's server when it is given none: 600 s."""
+
+
+def _dragon(**settings) -> PopulationConfig:
+    """Remote-side populations on Dragon's engine, the first on pipeline `a`, the second on `b`."""
+    remote = RemoteAgents(**{"engine": "dragon", "pipelines": PIPELINES, "pipeline": ("a", "b"), **settings})
+    return PopulationConfig(workers=2, stagger_interval_s=0.0, remote=remote)
+
+
+@pytest.fixture
+def fake_dragon(monkeypatch):
+    """`fake_dragon(**settings)`: RHAPSODY's Dragon backends replaced by a `remote_toys.FakeDragon`."""
+    from autonmi import remote
+
+    def use(**settings):
+        fake = remote_toys.FakeDragon(**settings)
+        monkeypatch.setattr(remote, "_dragon", lambda: fake.ns)
+        return fake
+
+    return use
 
 
 def _rows(campaign) -> dict:
@@ -210,6 +244,7 @@ def test_local_only_settings_are_warned_about(local_campaign, tmp_path, caplog):
         campaign = local_campaign(Echoes(2, local_only=True), tmp_path, check=True, population=_remote())
     assert all(c.ok for c in campaign.checks)
     assert "model_kwargs and on_call not used" in caplog.text
+    assert "a pipeline's chat_template_kwargs reach the model's chat template" in caplog.text
 
 
 class _Kept(ToolToy):
@@ -245,6 +280,20 @@ def test_the_tool_calling_toy_runs_remote_side(local_campaign, tmp_path, lookups
     server = engine.servers["a0"][0]
     assert server.alias == "app" and server.token
     assert server.url.startswith("http://127.0.0.1:") and server.url.endswith("/agents/a0/mcp")  # on bridge_host
+    assert server.timeout == 600.0  # turn_timeout_s: Dragon's MCP client waits that long for a tool call
+
+
+def test_without_a_turn_timeout_a_tool_call_gets_the_bridge_s_default(local_campaign, tmp_path):
+    remote_toys.ENGINES.clear()
+    campaign = local_campaign(
+        _Kept(2, lookups=False),
+        tmp_path,
+        check=True,
+        population=_remote(engine="remote_toys:stub_engine", turn_timeout_s=None),
+    )
+    assert all(c.ok for c in campaign.checks), [c for c in campaign.checks if not c.ok]
+    (engine,) = remote_toys.ENGINES
+    assert engine.servers["a0"][0].timeout == BRIDGE_TIMEOUT  # the bridge's server_timeout, not RHAPSODY's 5 s
 
 
 def test_a_cancelled_population_stops_its_agents_before_its_bridge_closes(local_campaign, tmp_path, monkeypatch):
@@ -321,21 +370,26 @@ def test_an_agent_with_tools_needs_the_tool_runtime_and_the_bridge(tmp_path, mon
 @pytest.mark.parametrize(
     "settings, refused",
     [
-        ({"population": _remote(engine="dragon")}, NotImplementedError),
+        ({"population": _dragon(), "runtime": "dragon"}, NotImplementedError),
         ({"population": _remote(), "runtime": "dragon"}, NotImplementedError),
         ({"population": _remote(), "simulation_gpus": [0]}, ValueError),
         ({"population": _remote(pipeline=("a", "b")), "populations": 3}, ValueError),
-        ({"population": _remote(max_history_messages=3)}, NotImplementedError),
-        ({"population": _remote(start_timeout_s=10.0)}, NotImplementedError),
-        ({"population": _remote(pipelines=(Pipeline("default", model={"model_name": "m"}),))}, NotImplementedError),
-        ({"population": _remote(pipelines=(Pipeline("default", hardware={"num_gpus": 1}),))}, NotImplementedError),
+        ({"population": _remote(max_history_messages=3)}, ValueError),
+        ({"population": _remote(start_timeout_s=10.0)}, ValueError),
+        ({"population": _remote(pipelines=(Pipeline("default", model={"model_name": "m"}),))}, ValueError),
+        ({"population": _remote(pipelines=(Pipeline("default", hardware={"num_gpus": 1}),))}, ValueError),
+        (
+            {"population": _remote(pipelines=(Pipeline("default", chat_template_kwargs={"enable_thinking": False}),))},
+            ValueError,
+        ),
+        ({"population": _remote(batch={"num_nodes": 1})}, ValueError),
         (
             {"population": PopulationConfig(backend="dragon", remote=RemoteAgents(engine=ECHO))},
             ValueError,
         ),
     ],
     ids=[
-        "dragon-engine",
+        "dragon-engine-on-dragon-runtime",
         "dragon-runtime",
         "simulation-gpus",
         "pipelines-per-population",
@@ -343,6 +397,8 @@ def test_an_agent_with_tools_needs_the_tool_runtime_and_the_bridge(tmp_path, mon
         "start-timeout",
         "pipeline-model",
         "pipeline-hardware",
+        "pipeline-chat-template-kwargs",
+        "batch",
         "dragon-backend",
     ],
 )
@@ -420,9 +476,12 @@ def test_without_flowgentic_s_owner_a_campaign_says_what_is_missing(tmp_path, mo
         ({"pipelines": (Pipeline("a"),), "pipeline": "b"}, "no Pipeline defines"),
         ({"pipeline": ()}, "give a pipeline's name"),
         ({"turn_timeout_s": 0}, "positive"),
+        ({"turn_timeout_s": float("inf")}, "finite"),
         ({"start_timeout_s": True}, "positive"),
+        ({"start_timeout_s": float("nan")}, "finite"),
         ({"stop_timeout_s": -1}, "zero or more"),
         ({"stop_timeout_s": "5"}, "zero or more"),
+        ({"stop_timeout_s": float("inf")}, "finite"),
         ({"max_history_messages": 0}, "at least 1"),
         *(
             ({"bridge_host": host}, "bridge_host")
@@ -431,6 +490,9 @@ def test_without_flowgentic_s_owner_a_campaign_says_what_is_missing(tmp_path, mo
         ({"bridge_host": " 127.0.0.1"}, "bridge_host"),
         ({"bridge_host": "127.0.0.1\n"}, "bridge_host"),
         ({"bridge_host": None}, "bridge_host"),
+        ({"engine": "dragon"}, "give pipelines"),
+        ({"engine": "dragon", "pipelines": (Pipeline("default"),)}, "model_name"),
+        ({"engine": "dragon", "pipelines": PIPELINES[:1], "pipeline": "a", "stop_timeout_s": 0}, "more than zero"),
         *(
             ({"bridge_host": host}, "bridge_host")
             for host in ("0.0.0.0:8080", "[::]:80", "127.0.0.1 x", "[127.0.0.1]", "localhost:80", "[::1", "node]")
@@ -440,6 +502,21 @@ def test_without_flowgentic_s_owner_a_campaign_says_what_is_missing(tmp_path, mo
 def test_remote_agents_refuse_settings_that_cannot_hold(settings, match):
     with pytest.raises(ValueError, match=match):
         RemoteAgents(**{"engine": ECHO, **settings})
+
+
+@pytest.mark.parametrize(
+    "settings, match",
+    [
+        ({"name": ""}, "non-empty"),
+        ({"name": "a", "model": {"model_name": "m", "hf_token": "x"}}, "HF_TOKEN"),
+        ({"name": "a", "model": "Qwen/Qwen3-8B"}, "model as a dict"),
+        ({"name": "a", "model": {"model_name": "m"}, "hardware": None}, "hardware as a dict"),
+        ({"name": "a", "chat_template_kwargs": [("enable_thinking", False)]}, "chat_template_kwargs as a dict"),
+    ],
+)
+def test_a_pipeline_refuses_no_name_settings_not_in_a_dict_and_a_token(settings, match):
+    with pytest.raises(ValueError, match=match):
+        Pipeline(**settings)
 
 
 @pytest.mark.parametrize(
@@ -564,6 +641,28 @@ def test_an_engine_factory_must_give_an_agent_backend(tmp_path):
     service = AgentService(RemoteAgents(engine="remote_toys:not_an_engine"), tmp_path)
     with pytest.raises(TypeError, match="not an AgentBackend"):
         asyncio.run(service.start())
+    assert service.session is None and service.backends == []
+
+
+@pytest.mark.parametrize("sync", [False, True], ids=["async", "sync"])
+@pytest.mark.parametrize("fails", [False, True], ids=["shuts-down", "shutdown-fails"])
+@pytest.mark.parametrize("awaited", [False, True], ids=["given", "awaited"])
+def test_what_an_engine_factory_gives_that_is_no_agent_backend_is_shut_down(
+    tmp_path, monkeypatch, caplog, sync, fails, awaited
+):
+    """The factory may have started it, and nothing else would stop it: it is shut down, then refused."""
+    given = remote_toys.Started(sync=sync, fails=fails)
+
+    async def made():
+        return given
+
+    monkeypatch.setattr(remote_toys, "not_an_engine", made if awaited else lambda: given)
+    service = AgentService(RemoteAgents(engine="remote_toys:not_an_engine"), tmp_path)
+    with caplog.at_level(logging.ERROR, logger="autonmi.remote"), pytest.raises(TypeError, match="not an AgentBackend"):
+        asyncio.run(service.start())
+    assert given.shutdowns == 1
+    assert service.session is None and service.backends == []
+    assert ("Started did not shut down once refused" in caplog.text) == fails
 
 
 class _Server:
@@ -659,26 +758,6 @@ def test_a_turn_reported_twice_is_found(tmp_path):
     }
 
 
-def test_the_engine_shuts_down_when_its_session_cannot_be_made(tmp_path, monkeypatch):
-    import rhapsody.api.session
-    from rhapsody.testing.echo_agent import EchoAgentBackend
-
-    shut = []
-
-    async def shutdown(self):
-        shut.append(self.name)
-
-    def no_session(*args, **kwargs):
-        raise RuntimeError("no session")
-
-    monkeypatch.setattr(EchoAgentBackend, "shutdown", shutdown)
-    monkeypatch.setattr(rhapsody.api.session, "Session", no_session)
-    service = AgentService(RemoteAgents(engine=ECHO), tmp_path)
-    with pytest.raises(RuntimeError, match="no session"):
-        asyncio.run(service.start())
-    assert len(shut) == 1 and service.session is None
-
-
 def test_the_service_stops_once(tmp_path):
     async def main():
         service = AgentService(RemoteAgents(engine=ECHO), tmp_path)
@@ -688,6 +767,376 @@ def test_the_service_stops_once(tmp_path):
 
     asyncio.run(main())
     assert json.loads((tmp_path / "service.json").read_text())["agents"] == {}
+
+
+# --- Dragon's engine --------------------------------------------------------------------------------
+
+
+def test_dragon_s_engine_starts_a_batch_runtime_a_pipeline_each_and_the_agents(
+    local_campaign, tmp_path, fake_dragon, monkeypatch
+):
+    """On a stand-in for RHAPSODY's Dragon backends: what the campaign starts, with what, the specs'
+    Dragon options, and the order of the stops."""
+    from rhapsody.backends.agents.dragon import DragonAgentOptions
+
+    monkeypatch.setenv("HF_TOKEN", "hf-secret")
+    fake = fake_dragon()
+    population = _dragon(
+        batch={"num_nodes": 1, "workers_per_node": 4}, max_history_messages=6, start_timeout_s=120.0, stop_timeout_s=5.0
+    )
+    campaign = local_campaign(Echoes(4, nudge=("a1",)), tmp_path, check=True, populations=2, population=population)
+    assert all(c.ok for c in campaign.checks), [c for c in campaign.checks if not c.ok]
+    rows = _rows(campaign)
+    assert {a: r["pipeline"] for a, r in rows.items()} == {"a0": "a", "a1": "a", "a2": "b", "a3": "b"}
+    assert rows["a1"]["answers"] == ["a1 re: task 1", "a1 re: Report now."] and rows["a1"]["turns"] == 2
+
+    batch, pa, pb, agents = fake.made
+    assert batch.name == "batch" and batch.batch_kwargs == {"num_nodes": 1, "workers_per_node": 4}
+    assert pa.name == "pipeline-a" and pa.use_service is False and pa.hardware is None
+    assert vars(pa.model) == {
+        "model_name": "model-a",
+        "use_async_streaming": True,
+        "tp_size": 1,
+        "hf_token": "hf-secret",
+    }
+    assert vars(pa.batching) == {"enabled": False}  # async streaming, which cancels a call a timeout ends
+    assert vars(pb.batching) == {"enabled": True, "batch_type": "dynamic"} and vars(pb.hardware) == {"num_gpus": 1}
+    assert agents.name == "agents" and agents.kwargs == {
+        "execution_backend": batch,
+        "inference_backend": pa,
+        "io_bound": True,
+        "start_timeout": 120.0,
+        "stop_timeout": 5.0,
+    }
+    options = {s.agent_id: s.options for s in fake.specs}
+    assert options["a0"] is options["a1"]  # one per pipeline, which its agents share
+    assert options["a0"] == DragonAgentOptions(
+        inference_queues={"node-0": "queue of pipeline-a"}, pipeline="a", max_history_messages=6
+    )
+    assert options["a2"] == DragonAgentOptions(
+        inference_queues={"node-0": "queue of pipeline-b"}, pipeline="b", max_history_messages=6
+    )
+    assert fake.shutdowns[:4] == ["agents", "pipeline-a", "pipeline-b", "batch"]  # the agents first, the Batch last
+    service = json.loads((campaign.run_dir / "remote" / "service.json").read_text())
+    assert service == {
+        "engine": "dragon",
+        "backend": "agents",
+        "hosts": ["node-0"],
+        "pipelines": ["a", "b"],
+        "agents": {"STOPPED": 4},
+    }
+    models = [{"model_name": "model-a"}, {"model_name": "model-b", "use_async_streaming": False}]
+    assert [p.model for p in PIPELINES] == models  # the start took a copy of each
+    for path in campaign.run_dir.rglob("*"):  # the token is in no file of the run
+        assert not path.is_file() or b"hf-secret" not in path.read_bytes(), path
+
+
+def test_a_pipeline_s_chat_template_kwargs_go_into_its_agents_dragon_options(tmp_path, fake_dragon):
+    fake_dragon(chat_template_kwargs=("options", "spec"))
+    off = {"enable_thinking": False}
+    a = Pipeline("a", {"model_name": "model-a"}, chat_template_kwargs=off)
+    service = AgentService(_dragon(pipelines=(a, PIPELINES[1])).remote, tmp_path)
+
+    async def main():
+        await service.start()
+        try:
+            return service.options("a"), service.options("b")
+        finally:
+            await service.stop()
+
+    options_a, options_b = asyncio.run(main())
+    assert options_a.chat_template_kwargs == off and options_a.chat_template_kwargs is not off  # a copy
+    assert options_b.chat_template_kwargs is None  # none given: none passed, as a RHAPSODY without the field needs
+
+
+@pytest.mark.parametrize(
+    ("parts", "lacking"),
+    [
+        (("options", "spec"), None),
+        (("spec",), "RHAPSODY's DragonAgentOptions do not"),
+        (("options",), "Dragon's AgentSpec do not"),
+        ((), "RHAPSODY's DragonAgentOptions and Dragon's AgentSpec do not"),
+    ],
+)
+def test_chat_template_kwargs_need_a_dragon_and_a_rhapsody_that_take_them(tmp_path, fake_dragon, parts, lacking):
+    from autonmi import Campaign, CampaignConfig
+
+    @dataclasses.dataclass(frozen=True)
+    class Options:  # RHAPSODY's Dragon agent options before they took chat_template_kwargs
+        inference_queues: dict | None = None
+        pipeline: str = "default"
+        max_history_messages: int | None = None
+
+    fake = fake_dragon(chat_template_kwargs=parts)
+    if "options" not in parts:
+        fake.ns.DragonAgentOptions = Options
+    a = Pipeline("a", {"model_name": "m"}, chat_template_kwargs={"enable_thinking": False})
+    population = _dragon(pipelines=(a,), pipeline="a")
+    config = CampaignConfig(run_dir=str(tmp_path / "run"), telemetry=None, populations=2, population=population)
+    if lacking is None:
+        Campaign(None, Echoes(2), config)  # both take them: the campaign is made
+        return
+    with pytest.raises(ImportError, match=rf"pipelines \['a'\] give chat_template_kwargs, which {lacking} take"):
+        Campaign(None, Echoes(2), config)
+    assert not (tmp_path / "run").exists()
+    b = Pipeline("a", {"model_name": "m"})  # none given: nothing to take, the campaign is made
+    Campaign(None, Echoes(2), dataclasses.replace(config, population=_dragon(pipelines=(b,), pipeline="a")))
+
+
+def test_a_dragon_start_that_fails_shuts_down_what_started(tmp_path, fake_dragon):
+    fake = fake_dragon(fail_pipeline="b")
+    service = AgentService(_dragon().remote, tmp_path)
+    with pytest.raises(RuntimeError, match="pipeline-b did not start"):
+        asyncio.run(service.start())
+    assert fake.shutdowns == ["pipeline-a", "batch"] and service.session is None
+
+
+def test_a_dragon_start_whose_shutdowns_are_cancelled_raises_the_cancellation(tmp_path, fake_dragon):
+    fake = fake_dragon(fail_pipeline="b", cancel_shutdown=("pipeline-a",))
+    service = AgentService(_dragon().remote, tmp_path)
+    with pytest.raises(asyncio.CancelledError) as raised:
+        asyncio.run(service.start())
+    assert isinstance(raised.value.__cause__, RuntimeError)  # from what the start raised
+    assert fake.shutdowns == ["pipeline-a", "batch"] and service.session is None
+
+
+@pytest.mark.parametrize("engine", ["dragon", ECHO])
+def test_a_session_that_cannot_be_made_shuts_down_every_backend(tmp_path, fake_dragon, monkeypatch, engine):
+    import rhapsody.api.session
+    from rhapsody.testing.echo_agent import EchoAgentBackend
+
+    def refuse(*args, **kwargs):
+        raise OSError("no session")
+
+    echoes_shut = []
+
+    async def shutdown(self):
+        echoes_shut.append(self)
+
+    fake = fake_dragon()
+    monkeypatch.setattr(rhapsody.api.session, "Session", refuse)
+    monkeypatch.setattr(EchoAgentBackend, "shutdown", shutdown)
+    remote = _dragon().remote if engine == "dragon" else RemoteAgents(engine=ECHO)
+    service = AgentService(remote, tmp_path)
+    with pytest.raises(OSError, match="no session"):
+        asyncio.run(service.start())
+    assert service.session is None and service.backends == []
+    if engine == "dragon":
+        assert fake.shutdowns == ["agents", "pipeline-a", "pipeline-b", "batch"]
+    else:
+        assert len(echoes_shut) == 1
+
+
+def test_dragon_s_stop_goes_past_a_cancelled_shutdown_and_raises_the_cancellation(tmp_path, fake_dragon):
+    fake = fake_dragon(cancel_shutdown=("agents",), fail_shutdown=("pipeline-b",))
+    service = AgentService(_dragon().remote, tmp_path)
+
+    async def main():
+        await service.start()
+        with pytest.raises(asyncio.CancelledError):
+            await service.stop()
+        await service.stop()  # does nothing
+
+    asyncio.run(main())
+    assert fake.shutdowns[:4] == ["agents", "pipeline-a", "pipeline-b", "batch"]
+    error = json.loads((tmp_path / "service.json").read_text())["stop_error"]
+    assert "CancelledError" in error and "pipeline-b did not shut down" in error
+
+
+def test_dragon_s_stop_goes_past_a_backend_that_fails(tmp_path, fake_dragon):
+    fake = fake_dragon(fail_shutdown=("pipeline-a",))
+    service = AgentService(_dragon().remote, tmp_path)
+
+    async def main():
+        await service.start()
+        with pytest.raises(RuntimeError, match="pipeline-a did not shut down"):
+            await service.stop()
+
+    asyncio.run(main())
+    assert fake.shutdowns[:4] == ["agents", "pipeline-a", "pipeline-b", "batch"]
+    assert "pipeline-a did not shut down" in json.loads((tmp_path / "service.json").read_text())["stop_error"]
+
+
+def test_tools_on_several_hosts_need_a_bridge_host_they_reach(tmp_path, fake_dragon):
+    from flowgentic.tools import ToolRuntime
+
+    from autonmi.agent import ToolAgent
+
+    def ping() -> str:
+        """Answer pong."""
+        return "pong"
+
+    fake_dragon(hosts=("node-0", "node-1"))
+    remote = _dragon().remote
+    agent = ToolAgent(system_prompt="Ping.", tools=[ping])
+
+    async def main():
+        service = AgentService(remote, tmp_path)
+        await service.start()
+        try:
+            for host in ("127.0.0.1", "localhost", "::1", "127.1", "2130706433", "localhost.", "ip6-localhost"):
+                with pytest.raises(ValueError, match="cannot reach bridge_host"):
+                    RemoteSide(service, dataclasses.replace(remote, bridge_host=host), agent, 0, None, ToolRuntime())
+            side = RemoteSide(
+                service, dataclasses.replace(remote, bridge_host="10.1.2.3"), agent, 0, None, ToolRuntime()
+            )
+            assert side.bridge is not None
+            RemoteSide(
+                service, remote, ToolAgent(system_prompt="Echo.", tools=[]), 0, None, None
+            )  # no tools, no bridge
+        finally:
+            await service.stop()
+
+    asyncio.run(main())
+
+
+def _dragon_tool_spec(tmp_path, turn_timeout_s):
+    """The spec of agent `a0`, with a tool, on Dragon's engine (a `fake_dragon`)."""
+    from flowgentic.tools import ToolRuntime
+
+    from autonmi.agent import ToolAgent
+
+    def ping() -> str:
+        """Answer pong."""
+        return "pong"
+
+    remote = _dragon(turn_timeout_s=turn_timeout_s).remote
+
+    async def main():
+        service = AgentService(remote, tmp_path)
+        await service.start()
+        try:
+            agent = ToolAgent(system_prompt="Ping.", tools=[ping])
+            side = RemoteSide(service, remote, agent, 0, None, ToolRuntime())
+            async with side.bridge:
+                return side.spec(SimpleNamespace(id="a0"))
+        finally:
+            await service.stop()
+
+    return asyncio.run(main())
+
+
+@pytest.mark.parametrize("turn_timeout_s, timeout", [(60.0, 60.0), (None, BRIDGE_TIMEOUT)])
+def test_under_dragon_the_bridge_s_server_waits_as_long_as_a_turn(tmp_path, fake_dragon, turn_timeout_s, timeout):
+    """The bridge's server has the turn's timeout; without one, the bridge's default."""
+    fake = fake_dragon()
+    spec = _dragon_tool_spec(tmp_path, turn_timeout_s)
+    (server,) = spec.mcp_servers
+    assert server.alias == "app" and server.timeout == timeout and spec.turn_timeout == turn_timeout_s
+    assert spec.options == fake.ns.DragonAgentOptions(
+        inference_queues={"node-0": "queue of pipeline-a"}, pipeline="a", max_history_messages=None
+    )
+
+
+@pytest.mark.parametrize("turn_timeout_s, timeout", [(60.0, 60.0), (None, BRIDGE_TIMEOUT)])
+def test_rhapsody_and_dragon_carry_the_timeout_to_dragon_s_mcp_client(tmp_path, fake_dragon, turn_timeout_s, timeout):
+    """RHAPSODY's backend makes Dragon's spec from AUTONMI's, and Dragon's runtime makes each agent's MCP
+    client from it (`_default_mcp_factory`): the client gets the spec's timeout."""
+    pytest.importorskip("dragon.ai.agent.batch", reason="needs Dragon's agent package (dragon.ai.agent.batch)")
+    pytest.importorskip("fastmcp", reason="needs fastmcp, Dragon's MCP client")
+    from dragon.ai.agent.batch.runtime import _default_mcp_factory
+    from rhapsody.backends.agents.dragon import DragonAgentBackend
+
+    fake = fake_dragon()
+    spec = _dragon_tool_spec(tmp_path, turn_timeout_s)
+    backend = SimpleNamespace(_hosts=fake.hosts, _default_queues=None)  # what the conversion reads of the backend
+    dragon_spec = DragonAgentBackend._to_dragon_spec(backend, spec)  # pyright: ignore[reportArgumentType]
+    (server,) = dragon_spec.mcp_servers
+    assert _default_mcp_factory(server).timeout == timeout
+    assert dragon_spec.pipeline == "a" and dragon_spec.inference_queues == {"node-0": "queue of pipeline-a"}
+
+
+@pytest.mark.parametrize("real", [False, True], ids=["a-stand-in", "dragon-s-own"])
+@pytest.mark.parametrize(
+    "pipeline, match",
+    [
+        (Pipeline("a", {"model_name": "m", "no_such_field": 1}), "no_such_field"),
+        (Pipeline("a", {"model_name": "m"}, {"gpus": 1}), "gpus"),
+    ],
+)
+def test_dragon_s_configs_refuse_fields_they_do_not_have(tmp_path, fake_dragon, real, pipeline, match):
+    from autonmi import Campaign, CampaignConfig
+
+    if real:
+        pytest.importorskip("dragon.ai.agent.batch", reason="needs Dragon's agent package (dragon.ai.agent.batch)")
+        pytest.importorskip("dragon.ai.inference.config", reason="needs Dragon's inference package")
+    else:
+        fake_dragon()
+    population = _dragon(pipelines=(pipeline,), pipeline="a")
+    config = CampaignConfig(run_dir=str(tmp_path / "run"), telemetry=None, populations=2, population=population)
+    with pytest.raises(ValueError, match=match):
+        Campaign(None, Echoes(2), config)
+    assert not (tmp_path / "run").exists()
+
+
+def test_dragon_s_engine_needs_dragon_s_agent_package(tmp_path):
+    from autonmi import Campaign, CampaignConfig
+    from autonmi.remote import _dragon as dragon_backends
+
+    try:
+        if dragon_backends().DragonAgentBackend.is_available():
+            pytest.skip("Dragon's agent package is installed")
+    except ImportError:
+        pass  # RHAPSODY's Dragon backends cannot import either
+    config = CampaignConfig(run_dir=str(tmp_path / "run"), telemetry=None, populations=2, population=_dragon())
+    with pytest.raises(ImportError, match=r"dragon\.ai\.agent\.batch|install aiohttp, not RHAPSODY's ai"):
+        Campaign(None, Echoes(2), config)
+    assert not (tmp_path / "run").exists()
+
+
+@pytest.mark.parametrize("default_timeout", [False, True], ids=["the-spec-s-timeout", "rhapsody-s-default"])
+def test_dragon_s_mcp_client_waits_as_long_as_a_turn_for_a_tool_call(local_campaign, tmp_path, default_timeout):
+    """Dragon's MCP client waits its server's `timeout` for every request, a tool call included: with
+    the spec's (`turn_timeout_s`) a call longer than 5 s ends; with RHAPSODY's default, 5 s, it fails."""
+    pytest.importorskip("dragon.ai.agent.tools.mcp_tool", reason="needs Dragon's agent package (dragon.ai.agent)")
+    pytest.importorskip("fastmcp", reason="needs fastmcp, Dragon's MCP client")
+    engine = "remote_toys:dragon_client_engine" + ("_default" if default_timeout else "")
+    campaign = local_campaign(remote_toys.Naps(1), tmp_path, population=_remote(engine=engine, turn_timeout_s=60.0))
+    row = _rows(campaign)["a0"]
+    if default_timeout:
+        assert row["status"] == "failed" and row["turns_failed"] == 1, row
+        assert "'tools/call' timed out" in row["error"], row
+    else:
+        assert row["status"] == "done" and json.loads(row["answer"]) == {"slept": remote_toys.NAP_S}, row
+
+
+@pytest.mark.dragon
+def test_under_dragon_remote_side_agents_run_on_dragon_s_engine(dragon_report, monkeypatch):
+    """Dragon's agents in a Batch runtime, on one node, with two of RHAPSODY's fake inference pipelines in
+    place of vLLM, one per population: every agent's turns end once, each pipeline answers its own
+    agents' calls, the usage adds up with the pipelines', and nothing is left on the node."""
+    pytest.importorskip("dragon.ai.agent.batch", reason="needs Dragon's agent package (dragon.ai.agent.batch)")
+    fakes = os.environ.get("AUTONMI_RHAPSODY_FAKES", "")
+    if not (Path(fakes) / "fake_agent_pipeline.py").is_file():
+        pytest.skip(
+            "needs RHAPSODY's fake inference pipeline: set AUTONMI_RHAPSODY_FAKES to RHAPSODY's tests/integration"
+        )
+    monkeypatch.setenv("PYTHONPATH", os.pathsep.join([fakes, os.environ.get("PYTHONPATH", "")]))
+    report = dragon_report("dragon_agents.py", "echoes")
+    assert all(c["ok"] for c in report["checks"]), [c for c in report["checks"] if not c["ok"]]
+    rows = {r["agent_id"]: r for r in report["rows"]}
+    per_call = report["per_call"]
+    for i in range(8):
+        r = rows[f"a{i}"]
+        answers = [f"answer:task {i}|users=1"]
+        if f"a{i}" in report["nudged"]:
+            answers.append("answer:Report now.|users=2")
+        assert r["status"] == "done" and r["answers"] == answers, r
+        calls = len(answers)  # one model call a turn
+        assert (r["turns"], r["turns_failed"], r["model_calls"], r["usage_partial"]) == (calls, 0, calls, 0), r
+        assert r["output_tokens"] == per_call["output"] * calls
+        assert r["cached_prompt_tokens"] == per_call["cached"] * calls
+    assert {a: r["pipeline"] for a, r in rows.items()} == {f"a{i}": "a" if i < 4 else "b" for i in range(8)}
+    usage = ("prompt_tokens", "output_tokens", "cached_prompt_tokens")
+    assert sorted(report["pipelines"]) == ["a", "b"]
+    for name, pipeline in report["pipelines"].items():  # each pipeline answered its own agents' calls, and no others
+        mine = [r for r in rows.values() if r["pipeline"] == name]
+        assert pipeline["rejected"] == [] and pipeline["handled"] == sum(r["model_calls"] for r in mine) > 0
+        assert pipeline["usage"] == {k: sum(r[k] for r in mine) for k in usage}  # what the pipeline counted
+    assert report["service"]["agents"] == {"STOPPED": 8} and "stop_error" not in report["service"]
+    for stats in report["populations"]:
+        assert stats["runner"]["agents_started"] == stats["runner"]["agents_stopped"] == 4
+    assert report["left"] == {"processes": {}, "shm": []}
 
 
 # --- the checks --------------------------------------------------------------------------------------
