@@ -40,11 +40,18 @@ Experimental: the API will change.
   simulations on CPUs (3,000 agents in 6 populations); with simulations on GPUs on one node, and on two
   nodes with one GPU each. The multi-node and GPU runs date from 24 Nov 2026. Calls between agents:
   under Dragon on one node and across two (8,192 agents in 16 populations, 32,768 calls), on 1 Dec 2026.
+  A single-node runtime on each node of a job, with a model server on each GPU: on up to 32 nodes of 8
+  GPUs (2,539,520 agents), on 7 Dec 2026 ([One runtime on each node](guides/dragon.md#one-runtime-on-each-node)).
 - **Dependencies:** every one is on PyPI: Flowgentic, AsyncFlow, RHAPSODY and Workflow Mini-Apps.
   [Getting started](getting-started.md) lists the versions AUTONMI is tested with. Runs under Dragon
-  also need Dragon, from PyPI, and RaDEX, from its source. Across nodes, populations with CPU workers
-  need RHAPSODY 0.8.0, whose native Dragon backend has `hosts=`. Calls between agents need a2a-hpc,
-  which is not on PyPI.
+  also need Dragon, from PyPI or your site's build, and RaDEX, from its source. Across nodes,
+  populations with CPU workers need RHAPSODY 0.8.0, whose native Dragon backend has `hosts=`.
+- **Experimental:** [calls between agents](concepts/calls.md) and
+  [remote-side agents](concepts/remote-agents.md), opt-in and outside the stability promise. Both need
+  pieces that are not on PyPI and install from git: calls need a2a-hpc, whose repository needs access;
+  remote-side agents need commits of RHAPSODY and Flowgentic, and a Dragon build with Dragon's agents,
+  and run on one node for now. [Getting started](getting-started.md#experimental-calls-and-remote-side-agents)
+  says how to install them.
 
 ## What it is not
 

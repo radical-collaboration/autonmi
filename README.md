@@ -8,9 +8,9 @@ fleet admits and routes their model calls across the model servers, and its tool
 tool calls into tasks, which AsyncFlow runs on an engine per population. RHAPSODY (L1) runs those
 tasks at scale. Dragon is the runtime underneath for distributed execution and communication. RaDEX,
 on Dragon's distributed dictionary, is the in-memory store that agents and simulations share across
-nodes: it holds the agents' state and the simulations' results. So far each agent runs on its own:
-agents that talk to each other over A2A, and agents written in frameworks such as LangGraph or
-OpenClaw, are planned.
+nodes: it holds the agents' state and the simulations' results. A campaign's agents can call each
+other over A2A, for short calls one level deep, which is experimental; agents written in frameworks
+such as LangGraph or OpenClaw are planned.
 
 AUTONMI runs populations of agents as nodes of an AsyncFlow application's graph, at HPC scale. An
 application gives an agent definition. AUTONMI runs its agents in populations on Flowgentic's agent
@@ -39,9 +39,9 @@ layer. Another tool that implements the interface can take its place, today or a
 | Runtime | Processes, queues, and placement on nodes and GPUs | Dragon; threads in one process locally | After more work: a campaign's runtime is `local` or `dragon` (`CampaignConfig.runtime`), and AUTONMI starts processes, queues and the store, and places them, with Dragon's own calls |
 
 Workflow Mini-Apps is fixed too, but a run can go without its `MiniApp` (`app=None`). Remote-side
-agents, which run as sessions of an agent runtime such as `dragon.ai.agent.batch`, are experimental
-and not in a release: they rely on an experimental version of RHAPSODY backed by a custom Dragon
-wheel.
+agents, which run as sessions of an agent runtime such as `dragon.ai.agent.batch`, are experimental:
+they need commits of RHAPSODY and Flowgentic that no release has yet, and a Dragon build with Dragon's
+agents.
 <!-- --8<-- [end:stack] -->
 
 ## Architecture
@@ -85,8 +85,9 @@ a pool of threads or processes, and the store is a dictionary.
 
 Experimental: the API will change. Tested locally, and under Dragon on one node and across nodes, on
 CPUs and GPUs. `requirements.txt` pins the versions of Flowgentic, AsyncFlow, RHAPSODY and
-Workflow Mini-Apps it is tested with. The LangGraph demo it grew from lives in the `autonmi-demo`
-repository.
+Workflow Mini-Apps it is tested with. Calls between agents and remote-side agents are experimental
+features, outside the stability promise, whose pieces install from git. The LangGraph demo it grew
+from lives in the `autonmi-demo` repository.
 
 ## Install
 
@@ -96,8 +97,9 @@ Python 3.12 or 3.13:
 pip install autonmi-py
 ```
 
-Runs under Dragon also need Dragon (`pip install dragonhpc`) and RaDEX, which installs from
-[its source](https://github.com/radical-cybertools/radex#installation): RaDEX is not on PyPI.
+Runs under Dragon also need Dragon (`pip install dragonhpc`, or your site's build) and RaDEX, which
+installs from [its source](https://github.com/radical-cybertools/radex#installation): RaDEX is not on
+PyPI.
 
 To run the examples and the tests, install from a clone of the repository with
 [uv](https://docs.astral.sh/uv/), at the versions AUTONMI is tested with:
@@ -108,7 +110,9 @@ uv pip install -r requirements.txt -e '.[test]'
 ```
 
 [Getting started](https://github.com/radical-collaboration/autonmi/blob/main/docs/getting-started.md#install) says what the requirements pin, and how to add the
-clone of `workflow-mini-apps` that the conformance kit's shape check needs.
+clone of `workflow-mini-apps` that the conformance kit's shape check needs. Its section
+[Experimental: calls and remote-side agents](https://github.com/radical-collaboration/autonmi/blob/main/docs/getting-started.md#experimental-calls-and-remote-side-agents)
+says how to install what those two need.
 
 ## Example
 

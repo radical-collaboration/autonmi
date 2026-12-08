@@ -39,25 +39,45 @@ uv pip install --no-deps -e ../workflow-mini-apps
 ```
 
 Runs under Dragon need Dragon and RaDEX, which are in neither AUTONMI's dependencies nor the
-requirements: install them where you run under Dragon. Dragon is on PyPI (`pip install dragonhpc`);
-AUTONMI was tested with Dragon 0.15. RaDEX is not on PyPI: install it from its source, as
-[its README](https://github.com/radical-cybertools/radex#installation) says.
+requirements: install them where you run under Dragon. Dragon is on PyPI (`pip install dragonhpc`), or
+use your site's own build; AUTONMI was tested with Dragon 0.15. RaDEX is not on PyPI: install it from its
+source, as [its README](https://github.com/radical-cybertools/radex#installation) says.
 
-For [calls between agents](concepts/calls.md), install a2a-hpc, which is not on PyPI either; it needs
-access to its repository:
+### Experimental: calls and remote-side agents
+
+Two features are experimental: [calls between agents](concepts/calls.md) and
+[remote-side agents](concepts/remote-agents.md). They are opt-in and outside the stability promise of
+AUTONMI's releases: their interfaces may change in any release, and a run that does not ask for them
+runs as before. Each needs pieces that are not on PyPI, which two requirements files of the repository
+pin at the commits AUTONMI is tested with. Install them from a clone at the release's tag, such as
+`git clone --branch v0.2.0 https://github.com/radical-collaboration/autonmi`.
+
+**Calls between agents** need a2a-hpc. Its repository needs access. Install it into the environment
+above:
 
 ```bash
 uv pip install -r requirements-calls.txt
 ```
 
-For [remote-side agents](concepts/remote-agents.md), experimental, install RHAPSODY's agent contract
-and Flowgentic's runner for remote agents, without their dependencies. They are commits, not releases,
-that replace the releases' code, so give them an environment of their own. RHAPSODY's commit reports
-the release's version, so force the reinstall:
+**Remote-side agents** need RHAPSODY's agent contract and Flowgentic's runner for remote agents, which
+are commits that replace the releases' code: give them an environment of their own. On Dragon's engine
+they also need `aiohttp` and a Dragon build that has Dragon's agents. From the clone's root:
 
 ```bash
-uv pip install --no-deps --reinstall -r requirements-remote.txt
+uv venv --python 3.12 .venv-remote
+source .venv-remote/bin/activate
+uv pip install -r requirements.txt -e '.[test]'
+uv pip install --no-deps --reinstall -r requirements-remote.txt  # RHAPSODY's commit reports 0.8.0: reinstall
+uv pip install aiohttp
 ```
+
+Install `aiohttp` alone, not RHAPSODY's `ai` or `dragon` extras: they would install Dragon from PyPI,
+and PyTorch and vLLM built for CUDA, over your site's own. Then add your site's Dragon build to the
+environment, one with Dragon's agents (`dragon.ai.agent.batch`), which no Dragon release has yet, and
+its inference package (`dragon.ai.inference`) with vLLM.
+[Remote-side agents](concepts/remote-agents.md#what-it-needs) says what each piece is for, and what a
+pipeline's `chat_template_kwargs` need besides. Dragon's engine runs on one node for now
+([Scale](concepts/remote-agents.md#scale)), and remote-side populations make no calls yet.
 
 ## A first run
 
