@@ -64,6 +64,34 @@ def test_tool_calling_agents_call_each_other(local_campaign, tmp_path):
     assert {m["message_id"].split("#")[1] for m in _made(campaign.run_dir)} == {"c0"}  # the model's tool call id
 
 
+def test_runs_served_for_calls_keep_no_conversation(local_campaign, tmp_path, monkeypatch):
+    """With `conversations`, a population keeps its own agents' messages, not those of the runs it serves."""
+    from autonmi import population
+    from autonmi.population import PopulationConfig
+
+    kept = []
+
+    class Kept(population._Conversations):
+        def __init__(self, *args):
+            super().__init__(*args)
+            kept.append(self)
+
+    monkeypatch.setattr(population, "_Conversations", Kept)
+    campaign = local_campaign(
+        CallingToolToy(6),
+        tmp_path,
+        check=True,
+        populations=3,
+        calls=Calls(tls=False, token=False),
+        population=PopulationConfig(workers=2, stagger_interval_s=0.0, conversations=True),
+    )
+    assert all(c.ok for c in campaign.checks), [c for c in campaign.checks if not c.ok]
+    served = _served(campaign.run_dir)
+    assert len(served) == 6 and all(s["model_calls"] == 1 for s in served)  # through the populations' runners
+    assert len(kept) == 3
+    assert sorted(a for c in kept for a in c.messages) == sorted(r["agent_id"] for r in campaign.rows())
+
+
 def test_called_runs_get_ids_of_their_own():
     assert called("a3@" + "0" * 32) == "a3"
     assert called("x@y@" + "f" * 32) == "x@y"

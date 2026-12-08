@@ -6,7 +6,9 @@ returns a `PopulationResult`. The campaign calls it once per population.
 Every task tool of the agents runs as a task of the population's engine, every model call goes
 through the population's fleet (the application's stub, or model servers), and every MCP call
 through a tool service. Locally a population runs in the mini-app's process, on RHAPSODY's Concurrent
-backend. Under Dragon it runs in a Dragon process of its own, on RHAPSODY's native backend.
+backend. Under Dragon it runs in a Dragon process of its own, on RHAPSODY's native backend. A
+remote-side population (`PopulationConfig.remote`) runs its agents on the campaign's agent backend
+instead, which makes their model calls (`autonmi.remote`).
 """
 
 from __future__ import annotations
@@ -31,6 +33,7 @@ from autonmi import _placement, pools
 from autonmi.agent import CALL_COUNTS, TASK_COUNTS, AgentDefinition, AgentSpec, PopulationContext
 from autonmi.calls import Caller, Calls, serve
 from autonmi.models import ModelSettings, _model_recovery, _model_transports
+from autonmi.remote import RemoteAgents
 from autonmi.scripted import ScriptedAgent, _ScriptRunner
 from autonmi.store import awaited
 from autonmi.telemetry import Telemetry
@@ -110,14 +113,22 @@ class PopulationConfig:
             checkpoint keeps its tasks' events and no node resources. None: yes without a `host`,
             no with one, where the mini-app's own engine samples every node.
         max_live: Agents live at once, suspended ones included. None: all of them.
+        conversations: Tool-calling agents only. Whether the population writes the conversation of
+            every agent that did not end `done` with its result (its row's `finished`) to
+            `app/conversations-p<index>.jsonl`. It keeps every agent's messages until its agents
+            have ended; not those of the runs it serves for calls (`calls`). Not with `remote`.
         model: The model servers (`autonmi.models.wait_for_servers`). None: the application's stub.
         otel: OpenTelemetry settings: the population configures an export with them in its process,
             into `otel/p<index>/`. The campaign sets them under Dragon, where that process is the
             population's own. None: the population configures none; locally the campaign configures
             one for its process.
+        remote: Experimental. The agents run on the remote side, on the campaign's agent backend,
+            which makes their model calls (`autonmi.remote.RemoteAgents`): not with `model`, `gpus`,
+            `conversations` or scripted agents. None: on the local side, on Flowgentic's loop and
+            the population's fleet.
 
     Raises:
-        ValueError: `gpu_slots` is below 1.
+        ValueError: `gpu_slots` is below 1; or `remote` with `model`, `gpus` or `conversations`.
     """
 
     workers: int = 8
@@ -141,12 +152,23 @@ class PopulationConfig:
     rhapsody_telemetry: bool = True
     node_samplers: bool | None = None
     max_live: int | None = None
+    conversations: bool = False
     model: ModelSettings | None = None
     otel: Telemetry | None = None
+    remote: RemoteAgents | None = None
 
     def __post_init__(self) -> None:
         if self.gpu_slots < 1:
             raise ValueError(f"gpu_slots is {self.gpu_slots}: at least one simulation at a time on each GPU")
+        if self.remote is not None and self.model is not None:
+            raise ValueError("remote-side agents' model calls go to the engine's pipelines: give no model")
+        if self.remote is not None and self.gpus:
+            raise ValueError("remote-side populations take no gpus yet")
+        if self.remote is not None and self.conversations:
+            raise ValueError(
+                "remote-side agents' conversations are the engine's, and no runner here records them: "
+                "give conversations=False"
+            )
 
 
 @dataclass
@@ -185,6 +207,7 @@ async def run_population(
     service: Any = None,
     part: Any = None,
     calls: Calls | None = None,
+    agents: Any = None,
 ) -> PopulationResult:
     """Run one population's agents to their end; write its rows and stats; return them.
 
@@ -200,6 +223,10 @@ async def run_population(
     an a2a-hpc endpoint, until every population's agents have ended. It writes their rows into
     `app/calls-p<index>.jsonl`, a record of each call its agents made into
     `populations/p<index>/calls-made.jsonl`, and adds `CALL_COUNTS` to its agents' rows.
+
+    With `cfg.remote`, its agents run on the remote side (`autonmi.remote`): Flowgentic's owner of
+    remote agents runs each one on the campaign's agent backend, `agents`, in place of the fleet and
+    the loop. It adds `REMOTE_ROW_FIELDS` to its agents' rows, and a `remote` section to its stats.
 
     Whatever fails, it shuts down what it started, in order: the calls' client, endpoint and serving
     host, the fleet's transports, the engine (with its telemetry and its `MiniApp`), the
@@ -225,20 +252,34 @@ async def run_population(
             workflow-mini-apps' `verify_checkpoint` when it is installed.
         calls: How the campaign's agents call each other, set by the campaign from
             `CampaignConfig.calls`, which meets the populations through the store. None: they don't.
+        agents: With `cfg.remote`, the campaign's agent backend, an `autonmi.remote.AgentService`
+            that has started.
 
     Raises:
         ValueError: A setting the population cannot run with, among them: an unknown `backend`;
             locally, an `executor` with `gpus`, or one that is not `"module:function"`; a `part`
             without `rhapsody_telemetry`; for scripted agents, a negative `retries` or
             `max_retries`, or an unknown `task_errors`; under Dragon, a GPU that is not on the
-            population's node, or several GPUs for tool-calling agents. Flowgentic's fleet and host
+            population's node, or several GPUs for tool-calling agents; with `cfg.remote`, no
+            `agents`, a `backend` other than `"concurrent"`, `calls`, or tools Flowgentic's tool bridge
+            refuses (an agent tool, an MCP tool without tool services). Flowgentic's fleet and host
             check `share`, the caps, `stub_replicas`, `reply_reserve`, `stagger_batch` and
             `gc_threshold` too.
-        TypeError: `reuse_event_loop` on a RHAPSODY whose Concurrent backend does not take it.
+        TypeError: `reuse_event_loop` on a RHAPSODY whose Concurrent backend does not take it; with
+            `cfg.remote`, scripted agents.
+        ImportError: With `cfg.remote`, agents with tools, and a Flowgentic without its tool bridge.
+        OSError: With `cfg.remote` and agents with tools, the tool bridge cannot listen on
+            `bridge_host`.
         RuntimeError: Under Dragon, the population runs on another node than its `host`, or with
-            CPU workers on a RHAPSODY whose native backend cannot keep them to one node.
+            CPU workers on a RHAPSODY whose native backend cannot keep them to one node; with
+            `cfg.remote` and agents with tools, the tool bridge's server ended as it started.
     """
     run_dir = Path(run_dir)
+    if cfg.remote is not None:
+        if agents is None:
+            raise ValueError("a remote-side population needs the campaign's agent backend (agents)")
+        if cfg.backend != "concurrent" or calls is not None:
+            raise ValueError("a remote-side population runs in the campaign's process, and makes no calls")
     pdir = run_dir / "populations" / f"p{index:03d}"
     pdir.mkdir(parents=True, exist_ok=True)
     async with contextlib.AsyncExitStack() as stack:
@@ -298,69 +339,82 @@ async def run_population(
             runtime.add_listener(on_task)
             if agent.on_task is not None:
                 runtime.add_listener(agent.on_task)
-            if cfg.model:  # the model job's servers, waited out when one goes away
-                replicas = _model_transports(cfg.model)
-                recovery = _model_recovery(cfg.model, replicas)
-            else:
-                replicas, recovery = [definition.stub(r) for r in range(cfg.stub_replicas)], None
-            stack.push_async_callback(_close_transports, replicas, recovery)
-            fleet = Fleet(
-                replicas,
-                admission=TokenAdmission(cfg.cap_tokens, cfg.cap_requests)
-                if cfg.cap_tokens
-                else RequestAdmission(cfg.cap_requests),
-                share=cfg.share,
-                reply_reserve=cfg.reply_reserve,
-                recovery=recovery,
-                name=f"p{index:03d}",
-            )
             calls_of: dict[str, list] = {}  # agent -> [model calls, admission wait s, service s]
+            fleet = recovery = side = conversations = None
+            if cfg.remote is not None:  # the engine makes the model calls: no fleet
+                from autonmi.remote import RemoteSide
 
-            def on_call(rec: CallRecord, reply: Reply) -> None:
-                c = calls_of.setdefault(rec.agent_id, [0, 0.0, 0.0])
-                c[0] += 1
-                c[1] += rec.wait_s
-                c[2] += rec.service_s
-                if agent.on_call is not None:
-                    agent.on_call(rec, reply)
-
-            fleet.add_listener(on_call)
-            if isinstance(agent, ScriptedAgent):
-                runner = _ScriptRunner(
-                    fleet,
-                    agent,
-                    runtime,
-                    store,
-                    key_prefix=f"script/p{index:03d}/",
-                    retries=cfg.retries,
-                    max_retries=cfg.max_retries,
-                    variants=variants,
-                    caller=caller,
-                )
+                side = RemoteSide(agents, cfg.remote, agent, index, store, runtime)
+                if side.bridge is not None:  # serves the agents' tools until they have stopped
+                    await stack.enter_async_context(side.bridge)
+                stack.push_async_callback(side.aclose)  # before the bridge closes and the engine stops
+                runner = side.runner
             else:
-                if cfg.max_retries is not None:
-                    log.warning(
-                        "population p%03d: max_retries=%s is for scripted agents; a tool-calling agent's "
-                        "model reads a lost simulation's failure, and may call again",
-                        index,
-                        cfg.max_retries,
-                    )
-                runner = LoopRunner(
-                    fleet,
-                    agent.tools,
-                    runtime=runtime,
-                    store=store,
-                    system_prompt=agent.system_prompt,
-                    max_model_calls=agent.max_model_calls,
-                    model_kwargs=agent.model_kwargs,
-                    key_prefix=f"loop/p{index:03d}/",
+                if cfg.model:  # the model job's servers, waited out when one goes away
+                    replicas = _model_transports(cfg.model)
+                    recovery = _model_recovery(cfg.model, replicas)
+                else:
+                    replicas, recovery = [definition.stub(r) for r in range(cfg.stub_replicas)], None
+                stack.push_async_callback(_close_transports, replicas, recovery)
+                fleet = Fleet(
+                    replicas,
+                    admission=TokenAdmission(cfg.cap_tokens, cfg.cap_requests)
+                    if cfg.cap_tokens
+                    else RequestAdmission(cfg.cap_requests),
+                    share=cfg.share,
+                    reply_reserve=cfg.reply_reserve,
+                    recovery=recovery,
+                    name=f"p{index:03d}",
                 )
-                if agent.nudge is not None:
-                    runner = _Nudged(runner, agent.nudge)
+
+                def on_call(rec: CallRecord, reply: Reply) -> None:
+                    c = calls_of.setdefault(rec.agent_id, [0, 0.0, 0.0])
+                    c[0] += 1
+                    c[1] += rec.wait_s
+                    c[2] += rec.service_s
+                    if agent.on_call is not None:
+                        agent.on_call(rec, reply)
+
+                fleet.add_listener(on_call)
+                if isinstance(agent, ScriptedAgent):
+                    runner = _ScriptRunner(
+                        fleet,
+                        agent,
+                        runtime,
+                        store,
+                        key_prefix=f"script/p{index:03d}/",
+                        retries=cfg.retries,
+                        max_retries=cfg.max_retries,
+                        variants=variants,
+                        caller=caller,
+                    )
+                else:
+                    if cfg.max_retries is not None:
+                        log.warning(
+                            "population p%03d: max_retries=%s is for scripted agents; a tool-calling agent's "
+                            "model reads a lost simulation's failure, and may call again",
+                            index,
+                            cfg.max_retries,
+                        )
+                    if cfg.conversations:
+                        conversations = _Conversations(agent.model_kwargs, pop.agent_ids)
+                    runner = LoopRunner(
+                        fleet,
+                        agent.tools,
+                        runtime=runtime,
+                        store=store,
+                        system_prompt=agent.system_prompt,
+                        max_model_calls=agent.max_model_calls,
+                        model_kwargs=agent.model_kwargs if conversations is None else conversations.model_kwargs,
+                        key_prefix=f"loop/p{index:03d}/",
+                    )
+                    if agent.nudge is not None:
+                        runner = _Nudged(runner, agent.nudge)
             outcomes: dict[str, dict] = {}
 
             def on_done(result: AgentResult, output: Any) -> None:
-                fleet.agent_done(result.id)
+                if fleet is not None:
+                    fleet.agent_done(result.id)
                 outcomes[result.id] = {
                     "status": result.status,
                     "error": result.error,
@@ -368,6 +422,8 @@ async def run_population(
                     "t_end": result.t_end,
                     "suspensions": result.suspensions,
                 }
+                if conversations is not None and result.status == "done":
+                    conversations.messages[result.id] = output.messages  # all of them, a nudge's included
                 if agent.on_done is not None:
                     agent.on_done(result, output)
 
@@ -381,13 +437,15 @@ async def run_population(
             served = None
             if caller is None:
                 report = await host.run(Agent(s.id, s.input) for s in specs)
+                if side is not None:  # every agent has ended: wait for their stops, for the stats
+                    await side.aclose()
             else:
                 serving = AgentHost(  # called runs: never behind the population's agents, nor staggered
                     runner,
                     max_live_agents=caller.calls.serving,
                     stagger=None,
                     collector=Collector(threshold=cfg.gc_threshold),
-                    on_done=lambda result, _output: fleet.agent_done(result.id),
+                    on_done=lambda result, _output: fleet.agent_done(result.id) if fleet is not None else None,
                 )
                 async with serve(index, run_dir, store, serving, definition, caller) as served:
                     report = await host.run(Agent(s.id, s.input) for s in specs)
@@ -396,12 +454,12 @@ async def run_population(
             def ours(run_id: str) -> dict:  # what AUTONMI adds to a run's row: its model calls and tasks
                 n, wait, service_s = calls_of.get(run_id, [0, 0.0, 0.0])
                 ended = tasks.get(run_id, {})
-                return {
-                    "model_calls": n,
-                    "model_wait_s": round(wait, 6),
-                    "model_service_s": round(service_s, 6),
-                    **{name: ended.get(outcome, 0) for name, outcome in TASK_COUNTS.items()},
-                }
+                model = (
+                    side.row(run_id)
+                    if side is not None
+                    else {"model_calls": n, "model_wait_s": round(wait, 6), "model_service_s": round(service_s, 6)}
+                )
+                return {**model, **{name: ended.get(outcome, 0) for name, outcome in TASK_COUNTS.items()}}
 
             rows = definition.rows(pop)
             for row in rows:  # what every application's rows carry: the agent's end, its model calls and tasks
@@ -431,7 +489,7 @@ async def run_population(
                 "loop_lag": report.loop_lag,
                 "runner": runner.stats(),
                 "tasks": runtime.stats(),
-                "fleet_calls": sum(c[0] for c in calls_of.values()),
+                "fleet_calls": sum(c[0] for c in calls_of.values()) if fleet is not None else None,
                 "model_outages": recovery.stats() if recovery is not None else None,
                 "lost_tasks": sum(lost_tasks.values()),
                 "lost_tasks_by_agent": dict(sorted(lost_tasks.items())),
@@ -443,6 +501,8 @@ async def run_population(
             }
             if served is not None:
                 stats["calls"] = served.stats()
+            if side is not None:
+                stats["remote"] = side.stats()
     if engine.miniapp is not None:
         stats["telemetry"] = {"checked": True, **engine.miniapp.report.to_dict()}
     elif not cfg.rhapsody_telemetry:
@@ -452,6 +512,10 @@ async def run_population(
     app = run_dir / "app"
     app.mkdir(parents=True, exist_ok=True)
     (app / f"agents-p{index:03d}.jsonl").write_text("".join(json.dumps(r, default=str) + "\n" for r in rows))
+    if conversations is not None:
+        (app / f"conversations-p{index:03d}.jsonl").write_text(
+            "".join(json.dumps(r, default=str) + "\n" for r in conversations.of_those_that_missed(rows))
+        )
     if served is not None:
         (app / f"calls-p{index:03d}.jsonl").write_text("".join(json.dumps(r, default=str) + "\n" for r in called_rows))
         (pdir / "calls-made.jsonl").write_text(
@@ -545,6 +609,44 @@ async def _close_transports(replicas: list, recovery: Any) -> None:
         seen.add(id(t))
         with contextlib.suppress(Exception):
             await close()
+
+
+class _Conversations:
+    """The messages of a population's tool-calling agents, for those that end without their result.
+
+    An agent that ends `done` gives its messages with its output. One that fails gives none: for it,
+    these are the messages of its last model call, which the runner passes to `model_kwargs`, and
+    what the runner added to that list since (the model's reply, and its tools' results unless the
+    agent suspended on them: the runner then goes on with the copy it saved in the store).
+
+    Only the population's own agents are kept. The runs it serves for calls go through the same
+    runner, under ids of their own (`<agent>@<uuid>`), and have no row to write them with.
+    """
+
+    def __init__(self, model_kwargs: Any, agent_ids: Iterable[str]) -> None:
+        self._kwargs = model_kwargs
+        self._ours = frozenset(agent_ids)
+        self.messages: dict[str, list[dict]] = {}
+
+    def model_kwargs(self, agent_id: str, messages: list[dict]) -> Any:
+        """Keep the messages of the population's own agent; return the agent's `model_kwargs` for the call."""
+        if agent_id in self._ours:
+            self.messages[agent_id] = messages
+        return self._kwargs(agent_id, messages) if callable(self._kwargs) else (self._kwargs or {})
+
+    def of_those_that_missed(self, rows: list[dict]) -> list[dict]:
+        """Return a record for each row's agent that did not end `done` with its result."""
+        return [
+            {
+                "agent_id": r["agent_id"],
+                "status": r.get("status"),
+                "finished": bool(r.get("finished")),
+                "error": r.get("error"),
+                "messages": self.messages.get(r["agent_id"], []),
+            }
+            for r in rows
+            if r.get("status") != "done" or not r.get("finished")
+        ]
 
 
 class _Nudged:

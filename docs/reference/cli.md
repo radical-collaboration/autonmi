@@ -23,15 +23,18 @@ telemetry is complete.
 | `--mcp-servers` | 4 | the application's MCP servers, if it has any |
 | `--toolservices` | 8 | tool services, at most one per population |
 | `--stagger-batch`, `--stagger-interval` | 100, 0.5 s | agents started per batch, and between batches |
+| `--conversations` | off | write the conversation of every tool-calling agent that ends without its result (`app/conversations-p<index>.jsonl`) |
 | `--model` | `stub` | `stub`, or `openai` for model servers |
 | `--endpoints-file`, `--api-key-file` | | the model servers' files; `--endpoints-file` is required with `--model openai` |
-| `--model-name`, `--max-tokens` | `Qwen3-8B`, 512 | the served model, and tokens per reply |
+| `--model-name`, `--max-tokens` | `Qwen3-8B`, 4096 | the served model, and tokens per reply, a model's reasoning included |
+| `--chat-template-args` | `{"enable_thinking": false}` | chat-template arguments sent with every call, as a JSON object: `ModelSettings.thinking_off` |
 | `--cap-tokens`, `--cap-requests` | 235,000, 96 | admission caps per replica |
 | `--model-wait` | 1,800 s | how long to wait for the model servers to answer |
 | `--vllm-interval` | 2 s | between samples of the servers' counters |
 | `--span-ratio` | 0.1 | share of the agents whose spans are exported; 1: every span |
 | `--metrics-interval` | 10 s | between metric exports |
 | `--timeout` | none | seconds the populations may run, all together |
+| `--agents-may-miss` | 0 | share of the agents that a check of the agents one by one may find at fault and still pass: `CampaignConfig.agents_may_miss` |
 | `--no-rhapsody-telemetry` | | populations without RHAPSODY's telemetry |
 | `--node-samplers` | `auto` | under Dragon, whether the populations' telemetry samples the nodes: `on`, `off`, or `auto`: on one node yes, across nodes no |
 | `--reuse-event-loop` | | one event loop per worker thread (needs an unmerged RHAPSODY change) |

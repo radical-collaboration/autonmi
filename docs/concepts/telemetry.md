@@ -34,12 +34,22 @@ process, as the example mini-app does, for each run to have its export.
 |---|---|
 | `telemetry_complete` | every part (the mini-app's engine, each population's) and every component (Flowgentic's export, the rows, the servers' counters) is complete. For the export, also Flowgentic's own check: metrics from every process, no file cut short, each fleet's `chat` spans against its calls (with sampled spans, never more spans than calls) |
 | `simulation_tasks_match_the_application` | per population, the tasks its engine completed and failed against those recorded for its agents; and the application's own `simulations`, where its rows give them, agent by agent |
-| `fleet_calls_match_the_rows` | the fleets' successful calls in Flowgentic's export against the model calls in the rows; a call sent again after an outage counts once |
-| `tokens_match_the_servers` | with model servers: the prompt and generated tokens and the successful calls the fleets counted, against the servers' own counters; not compared when a server restarted or the model job moved during the run |
+| `fleet_calls_match_the_rows` | the fleets' successful calls in Flowgentic's export against the model calls in the rows; a call sent again after an outage counts once; not with remote-side agents |
+| `tokens_match_the_servers` | not with remote-side agents; with model servers: the prompt and generated tokens and the successful calls the fleets counted, against the servers' own counters; not compared when a server restarted or the model job moved during the run |
 | `every_agent_has_a_row` | one row per agent, no row for an id that is not an agent |
 | `every_done_agent_has_its_result` | no agent ended done without its result; the detail names the failed, cancelled and interrupted ones |
 | `every_population_ran` | recorded, as failed, only when a population failed or the run timed out ([Failures](failures.md)) |
+| `remote_agents_stopped`, `remote_turns_reported_once`, `remote_usage_complete`, `remote_tools_served` | with remote-side agents, in place of the fleet and server checks: the runners' starts and stops, their turns against the rows, the engine's usage, and the tool bridges ([Remote-side agents](remote-agents.md)) |
 | the application's | from `definition.verify`: for the toys, every agent's sum; the tool-calling toy's, as it went through the store |
+
+`every_done_agent_has_its_result` and the toys' checks count the agents they find at fault
+(`Check.missed`). With `CampaignConfig.agents_may_miss`, a share of the agents, such a check passes
+when it finds at most that share at fault; its detail then gives `missed`, `allowed` and, as `found`,
+what it found. `app/checks.json` gives every such check's `missed` and `allowed`, passed or failed.
+The default, 0, fails the run on one agent. A model server's agents are not all right:
+some reach their limit of model calls, end without their result, or deliver a wrong one. An
+application's check takes part by giving its `Check` the count. A failed check that gives 0 failed
+for another reason, and fails the run at any share.
 
 The rows' verifier also counts the agents by how they ended (finished, done without a result, failed,
 cancelled, interrupted) into the report and the summary.

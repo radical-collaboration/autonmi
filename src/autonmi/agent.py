@@ -66,6 +66,7 @@ from typing import Any, Protocol
 
 __all__ = [
     "CALL_COUNTS",
+    "REMOTE_ROW_FIELDS",
     "ROW_FIELDS",
     "TASK_COUNTS",
     "AgentDefinition",
@@ -92,6 +93,21 @@ CALL_COUNTS: dict[str, str] = {
 """The call counts AUTONMI adds to every row when the agents call each other: each field, and the
 outcome it counts among the calls the row's agent made (`autonmi.calls.CALL_OUTCOMES`)."""
 
+REMOTE_ROW_FIELDS: tuple[str, ...] = (
+    "turns",
+    "turns_failed",
+    "prompt_tokens",
+    "output_tokens",
+    "cached_prompt_tokens",
+    "usage_partial",
+    "session_ended",
+    "pipeline",
+)
+"""The fields AUTONMI adds to every row of a remote-side agent (`autonmi.remote`): its turns that ended
+and that failed, the engine's token counts summed over its turns, its turns whose usage was missing or
+partial, whether its session ended, and its inference pipeline. Not in `ROW_FIELDS`: a local-side
+application may name a field of its own `turns` or `pipeline`."""
+
 ROW_FIELDS: tuple[str, ...] = (
     "status",
     "error",
@@ -104,8 +120,8 @@ ROW_FIELDS: tuple[str, ...] = (
     *TASK_COUNTS,
     *CALL_COUNTS,
 )
-"""The fields AUTONMI adds to every row, `CALL_COUNTS` when the agents call each other; an
-application's rows set none of them."""
+"""The fields AUTONMI adds to every row, `CALL_COUNTS` when the agents call each other; an application's
+rows set none of them. Remote-side agents' rows also get `REMOTE_ROW_FIELDS`."""
 
 
 @dataclass(frozen=True)
@@ -118,11 +134,17 @@ class AgentSpec:
 
 @dataclass(frozen=True)
 class Check:
-    """One of the application's checks on the run's result."""
+    """One of the application's checks on the run's result.
+
+    `missed` is for a check of the agents one by one: how many agents it found at fault. A campaign
+    passes such a check when it found at least one and `CampaignConfig.agents_may_miss` allows that
+    many. None, or 0 on a failed check: the check passes or fails as `ok` says.
+    """
 
     name: str
     ok: bool
     detail: Any = None
+    missed: int | None = None
 
 
 @dataclass

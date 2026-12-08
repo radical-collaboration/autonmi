@@ -25,6 +25,7 @@ from typing import TYPE_CHECKING, Any
 
 from autonmi import _placement
 from autonmi import calls as _calls
+from autonmi import remote as _remote
 from autonmi._runtime import STORE_TIMEOUT_S
 from autonmi.agent import AgentDefinition, AgentSpec, Check
 from autonmi.calls import Calls
@@ -91,6 +92,10 @@ class CampaignConfig:
         calls: How the agents call each other (`autonmi.calls`): each population then answers calls
             through an a2a-hpc endpoint and makes its agents' calls through an a2a-hpc client, and
             the definition must have `can_be_called`. None: the agents do not call each other.
+        agents_may_miss: The share of the agents, from 0 to 1, that a check of the agents one by one
+            may find at fault and still pass (`Check.missed`): `every_done_agent_has_its_result`,
+            and those of the application's checks that count their agents. 0: every agent must
+            pass. With a model server, some agents end without their result or with a wrong one.
     """
 
     run_dir: str
@@ -110,6 +115,7 @@ class CampaignConfig:
     store_timeout_s: float | None = STORE_TIMEOUT_S
     simulation_gpus: list[int] | str | dict[str, list[int] | str] | None = None
     calls: Calls | None = None
+    agents_may_miss: float = 0.0
 
 
 class Campaign:
@@ -154,9 +160,14 @@ class Campaign:
     Raises:
         ValueError: `run_dir` already holds a run (`campaign.json`, `app/`, `populations/` or
             `otel/`); `runtime` is neither `"local"` nor `"dragon"`; with `calls`, the definition
-            has no `can_be_called`; or, under Dragon, `store_manager_gib` is over 2, or
-            `store_timeout_s` is neither None nor a positive number.
-        ImportError: With `calls`, a2a-hpc is missing, or not a version AUTONMI supports.
+            has no `can_be_called`; under Dragon, `store_manager_gib` is over 2, or
+            `store_timeout_s` is neither None nor a positive number; or, with remote-side
+            populations (`population.remote`), a setting they cannot run with
+            (`autonmi.remote.check_campaign`).
+        NotImplementedError: Remote-side populations on Dragon, which are not wired in yet.
+        ImportError: With `calls`, a2a-hpc is missing, or not a version AUTONMI supports; with
+            remote-side populations, RHAPSODY's agent contract or Flowgentic's owner of remote
+            agents is missing.
 
     Attributes:
         flow: The mini-app's engine.
@@ -192,12 +203,18 @@ class Campaign:
             raise ValueError(f"{self.run_dir} already holds a run ({', '.join(held)}): give a new run directory")
         if config.runtime not in ("local", "dragon"):
             raise ValueError(f"unknown runtime {config.runtime!r}")
+        if not 0 <= config.agents_may_miss <= 1:
+            raise ValueError(f"agents_may_miss is a share, from 0 to 1, not {config.agents_may_miss!r}")
+        if config.population.remote is not None:
+            _remote.check_campaign(config.population.remote, config)
         if config.calls is not None:
             if not callable(getattr(definition, "can_be_called", None)):
                 raise ValueError(
                     "with calls, the definition needs can_be_called(agent_id): which ids other agents may call"
                 )
             _calls.require_a2a_hpc()
+        if config.population.remote is not None:
+            _remote.require(config.population.remote)
         self.run_dir.mkdir(parents=True, exist_ok=True)
         self.results: list[PopulationResult] = []
         self.checks: list[Check] = []
@@ -205,6 +222,7 @@ class Campaign:
         self._hosts: list[str | None] | None = None  # each population's node, once asked (placement)
         self._mcp_procs: list = []
         self._services: tuple | None = None  # (request queues, reply queues, control, count)
+        self._agents: _remote.AgentService | None = None  # remote-side populations' agent backend
         self._otel_shutdown = None
         from autonmi._runtime import DragonRuntime, LocalRuntime
 
@@ -247,11 +265,13 @@ class Campaign:
     # --- services --------------------------------------------------------------------------------
 
     async def start_services(self) -> None:
-        """Start the store under Dragon, the application's MCP servers and the tool services.
+        """Start the store under Dragon, the agent backend, the application's MCP servers and the tool services.
 
         First refuse the node and GPU settings that cannot run, so that nothing has started when
-        that raises. Then, under Dragon, start RaDEX, which becomes `store` and `store_spec`. Start
-        the application's MCP servers (`definition.services(run_dir / "services", mcp_servers)`)
+        that raises. Then, under Dragon, start RaDEX, which becomes `store` and `store_spec`. With
+        remote-side populations, start their agent backend in this process
+        (`autonmi.remote.AgentService`, which writes into `run_dir/remote/`). Start the
+        application's MCP servers (`definition.services(run_dir / "services", mcp_servers)`)
         and, when they have URLs, the tool services: one per population, up to `toolservices`. Wait
         for each tool service to report that it is ready. An application without MCP servers gets no
         tool service. What `definition.services` raises, this raises. Once it has returned, a failure
@@ -276,6 +296,9 @@ class Campaign:
 
             self._store_spec = await self.runtime.start_store()
             self.store = open_store(self._store_spec)
+        if self.config.population.remote is not None:
+            self._agents = _remote.AgentService(self.config.population.remote, self.run_dir / "remote")
+            await self._agents.start()
         sdir = self.run_dir / "services"
         procs, urls = await asyncio.to_thread(self.definition.services, sdir, self.config.mcp_servers)
         self._mcp_procs = procs
@@ -308,32 +331,40 @@ class Campaign:
         await control.expect("service-ready", services, self.config.service_timeout_s)
 
     async def stop_services(self) -> None:
-        """Stop the tool services, then the application's MCP servers, even when the first fails.
+        """Stop the agent backend, the tool services, then the application's MCP servers.
 
-        Call it once `run` has returned or raised. Each tool service reports its stats as it stops,
-        and writes its calls' times into `run_dir/services/toolservice-<k>-times.npy`. Once every
-        one has reported, write each one's stats into `run_dir/services/toolservice-<k>.json`; on a
-        timeout or a failure, none is written. A second call does nothing: what did not stop is left
-        to `close`.
+        The tool services stop even when the agent backend's stop fails, and the MCP servers even
+        when what comes before fails. With remote-side populations, the agent backend stops first,
+        with every agent still live. Call it once `run` has returned or raised. Each tool service
+        reports its stats as it stops, and writes its calls' times into
+        `run_dir/services/toolservice-<k>-times.npy`. Once every one has reported, write each one's
+        stats into `run_dir/services/toolservice-<k>.json`; on a timeout or a failure, none is
+        written. A second call does nothing: what did not stop is left to `close`.
 
         Raises:
             TimeoutError: The tool services did not all report done within `service_timeout_s`.
             RuntimeError: A tool service failed.
+            Exception: What closing the agent backend's session raised (`AgentService.stop`).
         """
         try:
-            if self._services is not None:
-                from autonmi._toolservice import pack
+            try:
+                if self._agents is not None:
+                    agents, self._agents = self._agents, None
+                    await agents.stop()
+            finally:
+                if self._services is not None:
+                    from autonmi._toolservice import pack
 
-                req_qs, _, control, services = self._services
-                self._services = None
-                for q in req_qs:
-                    q.put(pack(None))
-                done = await control.expect("service-done", services, self.config.service_timeout_s)
-                for msg in done:
-                    k = msg[1].get("index", done.index(msg)) if isinstance(msg[1], dict) else done.index(msg)
-                    (self.run_dir / "services" / f"toolservice-{k}.json").write_text(
-                        json.dumps(msg[1], indent=1, default=str) + "\n"
-                    )
+                    req_qs, _, control, services = self._services
+                    self._services = None
+                    for q in req_qs:
+                        q.put(pack(None))
+                    done = await control.expect("service-done", services, self.config.service_timeout_s)
+                    for msg in done:
+                        k = msg[1].get("index", done.index(msg)) if isinstance(msg[1], dict) else done.index(msg)
+                        (self.run_dir / "services" / f"toolservice-{k}.json").write_text(
+                            json.dumps(msg[1], indent=1, default=str) + "\n"
+                        )
         finally:
             if self._mcp_procs:
                 from autonmi.mcp import stop_servers
@@ -352,7 +383,7 @@ class Campaign:
         raises, `close` raises, once the store and the export are released.
         """
         try:
-            if self._services is not None or self._mcp_procs:
+            if self._agents is not None or self._services is not None or self._mcp_procs:
                 try:
                     await self.stop_services()
                 except Exception:  # the runtime's stop below ends what is left
@@ -584,6 +615,7 @@ class Campaign:
                     client,
                     part=refs[index],
                     calls=self.config.calls,
+                    agents=self._agents,
                 )
             finally:
                 if client is not None:
@@ -653,11 +685,15 @@ class Campaign:
 
         The application's are `definition.verify(rows, store)`. The campaign's are
         `every_agent_has_a_row`, `every_done_agent_has_its_result`, without `app`
-        `population_telemetry_complete`, and with `calls` the checks of the calls
-        (`autonmi.calls.checks`). Write them all into `app/checks.json`, keep them in
-        `checks`, and emit each as an `autonmi.Check` event on the engine's telemetry, when it has
-        one. With `app`, register the run's components and checks with it, so that the run's
-        `app.verify()` checks the whole run.
+        `population_telemetry_complete`, with `calls` the checks of the calls
+        (`autonmi.calls.checks`), and with remote-side populations their checks
+        (`autonmi.remote.checks`). A check that counts the agents it found at fault (`Check.missed`)
+        passes when it found at least one and `config.agents_may_miss` allows that many; its detail
+        then gives the count, the allowance and what it found. Write them all into
+        `app/checks.json`, with `missed` and `allowed` for the checks that count their agents,
+        passed or failed, keep them in `checks`, and emit each as an `autonmi.Check` event on the
+        engine's telemetry, when it has one. With `app`, register the run's components and checks
+        with it, so that the run's `app.verify()` checks the whole run.
 
         Returns:
             Whether every check passed.
@@ -677,6 +713,8 @@ class Campaign:
         checks.append(_every_done_agent_has_its_result(rows))
         if self.config.calls is not None:
             checks += _calls.checks(self.run_dir)
+        if self.config.population.remote is not None:
+            checks += _remote.checks(self.results)
         if self.app is None:  # with a MiniApp, the run's verify() checks every population's part
             checks.append(
                 Check(  # a population without RHAPSODY's telemetry has no checkpoint to check
@@ -685,8 +723,13 @@ class Campaign:
                     {r.index: r.telemetry.get("reasons", []) for r in self.results},
                 )
             )
-        self.checks = checks
-        out = [{"name": c.name, "ok": c.ok, "detail": c.detail} for c in checks]
+        allowed = int(self.config.agents_may_miss * len(expected))
+        self.checks = checks = [_within(c, allowed) for c in checks]
+        out = [
+            {"name": c.name, "ok": c.ok, "detail": c.detail}
+            | ({} if c.missed is None else {"missed": c.missed, "allowed": allowed})
+            for c in checks
+        ]
         (self.run_dir / "app").mkdir(parents=True, exist_ok=True)
         (self.run_dir / "app" / "checks.json").write_text(json.dumps(out, indent=1, default=str) + "\n")
         _emit_checks(self.flow, checks)
@@ -707,11 +750,15 @@ class Campaign:
             exported = telemetry is not None
         app.component("application", self.run_dir / "app", verify="autonmi.assemble:verify_rows")
         app.check("simulation_tasks_match_the_application", verify="autonmi.assemble:simulations_match")
+        # remote-side agents' model calls are the engine's: no fleet counts them, and the rows' come
+        # from the engine's usage, so neither the fleets' calls nor the servers' tokens are compared
+        fleets = self.config.population.remote is None
         if exported:
             verifier = "verify_sampled_export" if telemetry is not None and telemetry.sampled else "verify_export"
             app.component("flowgentic", self.run_dir / "otel", verify=f"autonmi.telemetry:{verifier}")
-            app.check("fleet_calls_match_the_rows", verify="autonmi.assemble:fleet_calls_match")
-        if exported and (self.run_dir / "vllm" / "vllm.json").exists():  # the mini-app sampled the servers
+            if fleets:
+                app.check("fleet_calls_match_the_rows", verify="autonmi.assemble:fleet_calls_match")
+        if exported and fleets and (self.run_dir / "vllm" / "vllm.json").exists():  # the mini-app sampled the servers
             app.component("vllm", self.run_dir / "vllm", verify="autonmi.assemble:verify_vllm")
             app.check("tokens_match_the_servers", verify="autonmi.assemble:tokens_match_the_servers")
         for c in checks:  # the application's own, computed in the run
@@ -790,7 +837,18 @@ def _every_done_agent_has_its_result(rows: list[dict]) -> Check:
         "cancelled": ended("cancelled")[:20],
         "interrupted": ended("interrupted")[:20],
     }
-    return Check("every_done_agent_has_its_result", not done_without, detail)
+    return Check("every_done_agent_has_its_result", not done_without, detail, len(done_without))
+
+
+def _within(check: Check, allowed: int) -> Check:
+    """Return `check`, passed when it failed on at least one agent and at most `allowed` (`Check.missed`).
+
+    A failed check that found no agent at fault (`missed` 0 or None) failed for another reason, and
+    stays failed whatever the share.
+    """
+    if check.ok or check.missed is None or not 0 < check.missed <= allowed:
+        return check
+    return Check(check.name, True, {"missed": check.missed, "allowed": allowed, "found": check.detail}, check.missed)
 
 
 def _split(items: list, populations: int) -> list[list]:

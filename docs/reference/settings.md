@@ -24,6 +24,7 @@ configure the job scripts, the tests and debugging.
 | `store_timeout_s` | 10 | under Dragon, the store's timeout (Dragon's DDict `timeout`): how long each of a manager's sends and receives may wait, and how long the store's start may take. Below the clients' own 30 s, which it does not change. None: no limit, Dragon's default ([Run under Dragon](../guides/dragon.md#the-stores-timeout)) |
 | `simulation_gpus` | None | the simulations' GPUs on each node: None, `"all"`, a list, or a dict per node ([Placement](../concepts/placement.md)) |
 | `calls` | None | how the agents call each other (below); None: they do not ([Calls between agents](../concepts/calls.md)) |
+| `agents_may_miss` | 0.0 | the share of the agents, from 0 to 1, that a check of the agents one by one may find at fault and still pass ([The run's checks](../concepts/telemetry.md#the-runs-checks)) |
 
 ## `PopulationConfig`
 
@@ -38,6 +39,7 @@ configure the job scripts, the tests and debugging.
 | `gpus` | None | this population's GPUs; give the campaign's `simulation_gpus` instead |
 | `gpu_slots` | 1 | simulations at once on each GPU |
 | `max_live` | None | agents live at once, suspended ones included; None: all |
+| `conversations` | False | tool-calling agents on the local side: write the conversation of every agent that did not end `done` with its result to `app/conversations-p<index>.jsonl`; not with `remote` |
 | `stagger_batch`, `stagger_interval_s` | 100, 0.5 | agents started per batch, and seconds between batches |
 | `gc_threshold` | 100,000 | the collector's first threshold |
 | `cap_tokens`, `cap_requests` | 235,000, 96 | admission per model replica, across every population; `cap_tokens=0` counts requests only |
@@ -49,6 +51,7 @@ configure the job scripts, the tests and debugging.
 | `rhapsody_telemetry` | True | RHAPSODY's telemetry, checkpoint and `MiniApp` part for the population's engine |
 | `node_samplers` | None | under Dragon, whether that telemetry samples the nodes; None: on one node yes, across nodes no |
 | `resource_poll_interval` | 1.0 | seconds between RHAPSODY's samples of resources |
+| `remote` | None | experimental: the agents run on the remote side, on an agent backend of RHAPSODY's (below); None: on the local side ([Remote-side agents](../concepts/remote-agents.md)) |
 
 ## `Calls`
 
@@ -63,6 +66,24 @@ with `can_be_called` ([Calls between agents](../concepts/calls.md)).
 | `tls`, `token` | True, True | TLS between the populations, and a token every call carries, both minted for the run |
 | `ready_timeout_s` | 300.0 | how long the campaign waits for every population's endpoint; past it the run fails |
 | `a2a` | `{}` | a2a-hpc's own settings, by section (`"endpoint"`, `"client"`), for tuning; AUTONMI sets the endpoint's name, address and port, and the client's address |
+
+## `RemoteAgents`
+
+`autonmi.remote.RemoteAgents`, how the populations run their agents on the remote side. Experimental;
+it needs RHAPSODY's agent contract and Flowgentic's owner of remote agents and tool bridge, which no
+release has yet ([Remote-side agents](../concepts/remote-agents.md)).
+
+| Field | Default | What it sets |
+|---|---|---|
+| `engine` | required | the agent backend: `"module:factory"` of one of RHAPSODY's `AgentBackend`s, such as `"rhapsody.testing.echo_agent:EchoAgentBackend"`; `"dragon"`, Dragon's agents, is not wired in yet |
+| `pipelines` | `()` | the inference pipelines, each an `autonmi.remote.Pipeline`: `name`, and under Dragon the `model` and `hardware` fields of RHAPSODY's `ModelConfig` and `HardwareConfig`; with another engine, leave `model` and `hardware` empty |
+| `pipeline` | `"default"` | the pipeline of every population's agents, or a tuple of one per population; not used with `assign` |
+| `assign` | None | `"module:function"` of an agent's id that returns its pipeline's name, in place of `pipeline` |
+| `turn_timeout_s` | 600.0 | how long one turn may take in the engine; None: no limit |
+| `max_history_messages` | None | under Dragon, the messages an agent keeps in its context, at least 1; None: all. Another engine refuses any other value |
+| `start_timeout_s` | 300.0 | under Dragon, how long an agent's start may take. Another engine refuses any other value |
+| `stop_timeout_s` | 30.0 | how long each agent's stop may take, and how long a population waits, once its agents have ended, for the stops of those that were cancelled |
+| `bridge_host` | `"127.0.0.1"` | the address each population's tool bridge listens on, which the engine's workers must reach; the bridge serves plain HTTP with a bearer token, so an address on a network only they reach, never one for every interface (`0.0.0.0`, `::`) |
 
 ## `Telemetry`
 

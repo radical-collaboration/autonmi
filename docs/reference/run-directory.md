@@ -22,6 +22,7 @@ RUN/
 │       └── <session>/            AsyncFlow's working files
 ├── app/
 │   ├── agents-p000.jsonl         one row per agent of population p000
+│   ├── conversations-p000.jsonl  with `conversations`: the agents that ended without their result
 │   └── checks.json               the application's checks and the campaign's
 ├── otel/                         Flowgentic's export: metrics.jsonl, spans.jsonl
 ├── services/                     the MCP servers' logs; each tool service's stats and call times
@@ -42,6 +43,18 @@ With `CampaignConfig.calls`, a run also writes ([Calls between agents](../concep
 | `populations/p<index>/calls-made.jsonl` | one record per call the population's agents made |
 | `populations/p<index>/population.json` | a `calls` section |
 | `calls/sec/` | the run's TLS and token material, while the populations run; deleted once they have ended |
+
+## With remote-side agents
+
+With `PopulationConfig.remote`, a run also writes ([Remote-side agents](../concepts/remote-agents.md)):
+
+| File | What it holds |
+|---|---|
+| `remote/` | the files of the engine's RHAPSODY `Session` |
+| `remote/service.json` | the engine, its name, its agents by state as its stop began, and what the stop raised |
+| `populations/p<index>/population.json` | a `remote` section, with its tool bridge's counts in `bridge` (None when its agents have no tools), and `fleet_calls` None |
+
+The agents' rows gain `REMOTE_ROW_FIELDS`.
 
 ## Files written only when something goes wrong
 
@@ -83,8 +96,10 @@ still verifies.
 Each line of `app/agents-p<index>.jsonl` is one agent: the application's fields (`agent_id`,
 `finished`, optionally `simulations`, and its own), then AUTONMI's: `status`, `error`, `t_start`,
 `t_end`, `suspensions`, `model_calls`, `model_wait_s`, `model_service_s`, `tasks_ok`,
-`tasks_failed`, `tasks_cancelled`, `tasks_refused`, and with calls `calls_answered`, `calls_failed`,
-`calls_refused`. See [Agent definitions](../concepts/agents.md).
+`tasks_failed`, `tasks_cancelled`, `tasks_refused`, with calls `calls_answered`, `calls_failed`,
+`calls_refused`, and with remote-side agents `REMOTE_ROW_FIELDS` (`turns`, `turns_failed`, the token
+counts, `usage_partial`, `session_ended`, `pipeline`). See [Agent definitions](../concepts/agents.md) and
+[Remote-side agents](../concepts/remote-agents.md).
 
 A called run's row, in `app/calls-p<index>.jsonl`, has `run_id`, `agent_id` (the id called),
 `message_id` and `task_id`, then the same fields of AUTONMI's.

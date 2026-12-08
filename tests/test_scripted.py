@@ -9,6 +9,7 @@ Each agent asks the model how many simulations to run (the stub answers 3 or 4, 
 from __future__ import annotations
 
 import asyncio
+import json
 import multiprocessing
 import os
 import time
@@ -459,6 +460,45 @@ def test_an_agent_done_without_its_result_fails_the_run(tmp_path, local_campaign
     campaign = local_campaign(Toy(4, True, False, first=-2), tmp_path / "failed", check=True, populations=2)
     check = {c.name: c for c in campaign.checks}["every_done_agent_has_its_result"]
     assert check.ok and check.detail["failed"] == ["a-1", "a-2"]
+
+
+def test_a_share_of_the_agents_may_miss(tmp_path, local_campaign):
+    """`agents_may_miss`: the checks that count their agents pass up to that share, and say so."""
+    toy = Toy(8, True, False, silent=4)  # a0 and a4 report nothing: 2 of 8
+    campaign = local_campaign(toy, tmp_path / "allowed", check=True, populations=2, agents_may_miss=0.25)
+    checks = {c.name: c for c in campaign.checks}
+    assert all(c.ok for c in campaign.checks), campaign.checks
+    detail = checks["every_done_agent_has_its_result"].detail
+    assert (detail["missed"], detail["allowed"]) == (2, 2)
+    assert detail["found"]["done_without_result"] == ["a0", "a4"]
+
+    campaign = local_campaign(toy, tmp_path / "too-many", check=True, populations=2, agents_may_miss=0.2)
+    check = {c.name: c for c in campaign.checks}["every_done_agent_has_its_result"]
+    assert not check.ok and check.missed == 2 and check.detail["count"] == 2
+    # app/checks.json records the count and the allowance of the checks that count their agents
+    written = {c["name"]: c for c in json.loads((tmp_path / "too-many" / "run" / "app" / "checks.json").read_text())}
+    assert {k: written["every_done_agent_has_its_result"][k] for k in ("ok", "missed", "allowed")} == {
+        "ok": False,
+        "missed": 2,
+        "allowed": 1,
+    }
+    assert "missed" not in written["every_agent_has_a_row"]
+
+    with pytest.raises(ValueError, match="agents_may_miss"):
+        local_campaign(toy, tmp_path / "refused", populations=2, agents_may_miss=1.5)
+
+
+def test_a_failed_check_with_no_agent_missed_stays_failed():
+    """A failed check passes within the allowance only when it found agents at fault: one with
+    `missed` 0 or None failed for another reason, and stays failed at any share."""
+    from autonmi.agent import Check
+    from autonmi.campaign import _within
+
+    for missed in (0, None):
+        for allowed in (0, 1, 100):
+            assert not _within(Check("x", False, {}, missed), allowed).ok, (missed, allowed)
+    assert _within(Check("x", False, {}, 2), 2).ok and not _within(Check("x", False, {}, 3), 2).ok
+    assert _within(Check("x", True, {}, 0), 0).ok
 
 
 # --- the framework alone ---------------------------------------------------------------------------
