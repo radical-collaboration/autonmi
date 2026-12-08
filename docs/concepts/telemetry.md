@@ -39,7 +39,7 @@ process, as the example mini-app does, for each run to have its export.
 | `every_agent_has_a_row` | one row per agent, no row for an id that is not an agent |
 | `every_done_agent_has_its_result` | no agent ended done without its result; the detail names the failed, cancelled and interrupted ones |
 | `every_population_ran` | recorded, as failed, only when a population failed or the run timed out ([Failures](failures.md)) |
-| `remote_agents_stopped`, `remote_turns_reported_once`, `remote_usage_complete` | with remote-side agents, in place of the fleet and server checks: the runners' starts and stops, their turns against the rows, and the engine's usage ([Remote-side agents](remote-agents.md)) |
+| `remote_agents_stopped`, `remote_turns_reported_once`, `remote_usage_complete`, `remote_tools_served` | with remote-side agents, in place of the fleet and server checks: the runners' starts and stops, their turns against the rows, the engine's usage, and the tool bridges ([Remote-side agents](remote-agents.md)) |
 | the application's | from `definition.verify`: for the toys, every agent's sum; the tool-calling toy's, as it went through the store |
 
 The rows' verifier also counts the agents by how they ended (finished, done without a result, failed,

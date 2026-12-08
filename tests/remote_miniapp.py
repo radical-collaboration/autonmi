@@ -1,22 +1,14 @@
 """A mini-app whose populations are remote-side, on RHAPSODY's echo engine: `python remote_miniapp.py RUN_DIR`.
 
 As `docs/examples/toy_miniapp.py`, with the campaign's OpenTelemetry export and the run's `MiniApp`,
-so that the run's own checks and its summary (`autonmi.assemble`) see remote-side rows. Flowgentic's
-owner of remote agents is Flowgentic's own runner where it is installed, else the stand-in in
-`remote_owner.py`. It prints the run's summary as JSON, and exits 0 when the run's checks pass.
+so that the run's own checks and its summary (`autonmi.assemble`) see remote-side rows. It prints the
+run's summary as JSON, and exits 0 when the run's checks pass.
 """
 
 import asyncio
 import json
 import sys
 from concurrent.futures import ThreadPoolExecutor
-
-try:
-    import flowgentic.remote  # noqa: F401
-except ImportError:
-    import remote_owner
-
-    sys.modules["flowgentic.remote"] = remote_owner
 
 from radical.asyncflow import WorkflowEngine
 from remote_toys import Echoes

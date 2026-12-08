@@ -71,10 +71,10 @@ jobs:
           echo "Line coverage of autonmi on Python ${{ matrix.python-version }}, pytest process only: $(coverage report --format=total)%" >> "$GITHUB_STEP_SUMMARY"
 
   tests-remote:
-    # The whole suite with RHAPSODY's agent contract and Flowgentic's owner of remote agents, which no release
-    # has yet, so that the tests of remote-side agents (tests/test_remote.py) run, with Flowgentic's own runner:
-    # both at requirements-remote.txt's commits, put over their releases without their dependencies. The other
-    # tests show what those commits change.
+    # The whole suite with RHAPSODY's agent contract and Flowgentic's owner of remote agents and tool bridge,
+    # which no release has yet, so that the tests of remote-side agents (tests/test_remote.py) run, with
+    # Flowgentic's own runner: both at requirements-remote.txt's commits, put over their releases without their
+    # dependencies. The other tests show what those commits change.
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -95,8 +95,8 @@ jobs:
           pip install --no-deps -e ../workflow-mini-apps
           pip install --no-deps --force-reinstall -r requirements-remote.txt  # RHAPSODY's commit reports 0.8.0
       - name: RHAPSODY's agent contract and Flowgentic's runner import
-        # Without them the tests of remote-side agents would pass on the stand-in, or skip: fail here instead.
-        run: python -c "import rhapsody.api.session, rhapsody.testing.echo_agent, flowgentic.remote"
+        # Without them the tests of remote-side agents would skip: fail here instead.
+        run: python -c "import rhapsody.api.session, rhapsody.testing.echo_agent; from flowgentic.remote import RemoteRunner, ToolBridge"
       - name: Test
         run: pytest -q -rs
 

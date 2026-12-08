@@ -51,7 +51,7 @@ With `PopulationConfig.remote`, a run also writes ([Remote-side agents](../conce
 |---|---|
 | `remote/` | the files of the engine's RHAPSODY `Session` |
 | `remote/service.json` | the engine, its name, its agents by state as its stop began, and what the stop raised |
-| `populations/p<index>/population.json` | a `remote` section, and `fleet_calls` None |
+| `populations/p<index>/population.json` | a `remote` section, with its tool bridge's counts in `bridge` (None when its agents have no tools), and `fleet_calls` None |
 
 The agents' rows gain `REMOTE_ROW_FIELDS`.
 

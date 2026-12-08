@@ -68,8 +68,8 @@ with `can_be_called` ([Calls between agents](../concepts/calls.md)).
 ## `RemoteAgents`
 
 `autonmi.remote.RemoteAgents`, how the populations run their agents on the remote side. Experimental;
-it needs RHAPSODY's agent contract and Flowgentic's owner of remote agents, which no release has yet
-([Remote-side agents](../concepts/remote-agents.md)).
+it needs RHAPSODY's agent contract and Flowgentic's owner of remote agents and tool bridge, which no
+release has yet ([Remote-side agents](../concepts/remote-agents.md)).
 
 | Field | Default | What it sets |
 |---|---|---|
@@ -81,6 +81,7 @@ it needs RHAPSODY's agent contract and Flowgentic's owner of remote agents, whic
 | `max_history_messages` | None | under Dragon, the messages an agent keeps in its context, at least 1; None: all. Another engine refuses any other value |
 | `start_timeout_s` | 300.0 | under Dragon, how long an agent's start may take. Another engine refuses any other value |
 | `stop_timeout_s` | 30.0 | how long each agent's stop may take, and how long a population waits, once its agents have ended, for the stops of those that were cancelled |
+| `bridge_host` | `"127.0.0.1"` | the address each population's tool bridge listens on, which the engine's workers must reach; the bridge serves plain HTTP with a bearer token, so an address on a network only they reach, never one for every interface (`0.0.0.0`, `::`) |
 
 ## `Telemetry`
 

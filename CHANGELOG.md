@@ -12,17 +12,19 @@ AUTONMI's notable changes, newest first, in the format of [Keep a Changelog](htt
   its process; each population runs its agents on Flowgentic's agent host with Flowgentic's owner of remote
   agents as their runner, which starts each agent from the spec AUTONMI builds out of the application's
   `ToolAgent`, sends its input as one turn and its nudge as a second, and stops it however it ends. The engine
-  bounds the model calls per turn, so a nudged agent may make up to twice its `max_model_calls`. Each
-  population, or each agent (`assign`), gets an inference pipeline by name. Rows gain `REMOTE_ROW_FIELDS`
-  (turns, token counts, partial usage, an ended session, the pipeline), `population.json` a `remote` section,
-  and the run three checks (`remote_agents_stopped`, `remote_turns_reported_once`, `remote_usage_complete`).
-  `RemoteAgents.engine` is required. With an engine other than Dragon's, the campaign refuses Dragon's
-  settings (`max_history_messages`, `start_timeout_s`, a pipeline's `model` and `hardware`), and warns for the
-  fleet's. It needs RHAPSODY's agent contract and Flowgentic's owner, which no release has yet
-  (`requirements-remote.txt` pins both commits; where Flowgentic has no owner, the tests run a stand-in of it).
-  Not yet: Dragon's agents and their vLLM pipelines, tools for remote-side agents, calls between them, GPUs.
-  Clause C11 reserves the store's `remote/` keys; C16 leaves `REMOTE_ROW_FIELDS` out, as the conformance kit
-  runs the local side.
+  bounds the model calls per turn, so a nudged agent may make up to twice its `max_model_calls`. An agent's
+  tools are served to the engine over MCP by Flowgentic's tool bridge, one URL per agent, on `bridge_host`:
+  task tools run as tasks of the population's engine, MCP tools through the tool services, inline tools in
+  the population. Each population, or each agent (`assign`), gets an inference pipeline by name. Rows gain
+  `REMOTE_ROW_FIELDS` (turns, token counts, partial usage, an ended session, the pipeline), `population.json`
+  a `remote` section, and the run four checks (`remote_agents_stopped`, `remote_turns_reported_once`,
+  `remote_usage_complete`, `remote_tools_served`). `RemoteAgents.engine` is required. With an engine other
+  than Dragon's, the campaign refuses Dragon's settings (`max_history_messages`, `start_timeout_s`, a
+  pipeline's `model` and `hardware`), and warns for the fleet's. It needs RHAPSODY's agent contract and
+  Flowgentic's owner of remote agents and tool bridge, which no release has yet (`requirements-remote.txt`
+  pins both commits; without them, the tests of remote-side agents skip). Not yet: Dragon's agents
+  and their vLLM pipelines, calls between agents, GPUs. Clause C11 reserves the store's `remote/` keys; C16
+  leaves `REMOTE_ROW_FIELDS` out, as the conformance kit runs the local side.
 - A campaign's agents can call each other (`autonmi.calls`, `CampaignConfig.calls`), over a2a-hpc, an A2A
   transport for HPC that is not on PyPI: install it from its repository where calls are on
   (`requirements-calls.txt`). Each population answers calls through an a2a-hpc endpoint, on an agent host of
