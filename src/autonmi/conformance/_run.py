@@ -37,7 +37,7 @@ from autonmi.conformance._instrument import (
 
 __all__ = ["main"]
 
-RUNNER_PREFIXES = ("script/", "loop/")  # the store's keys the runners own (a suspended agent's state)
+RUNNER_PREFIXES = ("script/", "loop/", "remote/")  # the store's keys the runners own (an agent's state)
 
 
 def parse(argv=None) -> argparse.Namespace:
