@@ -1,9 +1,9 @@
 # What remote-side agents (autonmi.remote) need, at the commits AUTONMI is tested with. No release has them yet.
 #
 # RHAPSODY's agent contract and its echo engine. This commit has all of RHAPSODY 0.8.0 and reports that version;
-# installing it replaces the release's code in the environment. It lacks DragonAgentOptions.chat_template_kwargs,
-# which radical-cybertools/rhapsody#202 adds and which is not merged yet: with this commit, the campaign refuses a
-# Pipeline that sets chat_template_kwargs. Install RHAPSODY from that pull request for them.
+# installing it replaces the release's code in the environment. It has DragonAgentOptions.chat_template_kwargs, and
+# both Dragon engines: DragonAgentBackend (engine "dragon") and DragonBatchAgentBackend (engine "dragon-batch"),
+# which runs agents through Dragon's own agent batch API and model client, whose turns report no token counts.
 # Flowgentic's owner of remote agents and its tool bridge (flowgentic.remote), on Flowgentic's main. This commit
 # reports 0.7.1, an older version than AUTONMI requires, but it has all of 0.7.2 that AUTONMI uses: 0.7.2 is 0.7.1
 # with one fix, Flowgentic's import with opentelemetry-api 1.46.0, and this commit has that fix (main's ae2ac51): it
@@ -14,5 +14,5 @@
 # version, so pip would otherwise keep the release:
 #   pip install --no-deps --force-reinstall -r requirements-remote.txt
 # CI's optional job does (.github/workflows/tests.yml); elsewhere the tests of remote-side agents skip.
-rhapsody-py[testing] @ git+https://github.com/radical-cybertools/rhapsody@1ba6ffd61db5eb9cbbb3f1511792bceaf8ca0c3d
+rhapsody-py[testing] @ git+https://github.com/radical-cybertools/rhapsody@4b79eda1430d3ac8dfb1c1aa556aca090f5d52d4
 flowgentic[mcp] @ git+https://github.com/stride-research/flowgentic@1da567bada16b7af87fd6c11767e063ad1c55c6d

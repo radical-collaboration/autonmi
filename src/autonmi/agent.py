@@ -104,9 +104,10 @@ REMOTE_ROW_FIELDS: tuple[str, ...] = (
     "pipeline",
 )
 """The fields AUTONMI adds to every row of a remote-side agent (`autonmi.remote`): its turns that ended
-and that failed, the engine's token counts summed over its turns, its turns whose usage was missing or
-partial, whether its session ended, and its inference pipeline. Not in `ROW_FIELDS`: a local-side
-application may name a field of its own `turns` or `pipeline`."""
+and that failed, the engine's token counts summed over its turns, its turns whose usage the engine
+reported as partial or, on an engine other than `"dragon-batch"`, did not report, whether its session
+ended, and its inference pipeline. Not in `ROW_FIELDS`: a local-side application may name a field of its
+own `turns` or `pipeline`."""
 
 ROW_FIELDS: tuple[str, ...] = (
     "status",

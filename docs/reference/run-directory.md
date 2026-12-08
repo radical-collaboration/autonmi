@@ -52,7 +52,7 @@ With `PopulationConfig.remote`, a run also writes ([Remote-side agents](../conce
 |---|---|
 | `remote/` | the files of the engine's RHAPSODY `Session` |
 | `remote/service.json` | the engine, its name, its agents by state as its stop began, and what the stop raised; on Dragon's engine also the Batch runtime's hosts and the pipelines |
-| `populations/p<index>/population.json` | a `remote` section, with its tool bridge's counts in `bridge` (None when its agents have no tools), and `fleet_calls` None |
+| `populations/p<index>/population.json` | a `remote` section, with its turns without usage under `engine="dragon-batch"` (every turn there) in `usage_missing` and its tool bridge's counts in `bridge` (None when its agents have no tools), and `fleet_calls` None |
 
 The agents' rows gain `REMOTE_ROW_FIELDS`.
 
@@ -83,7 +83,7 @@ still verifies.
 |---|---|
 | `application`, `populations`, `nodes` | what ran, and where |
 | `agents`, `agents_by_end` | the agents, and how they ended: finished, done without a result, failed, cancelled, interrupted |
-| `simulations`, `model_calls` | the tasks the populations' engines completed, from their checkpoints (for a population without RHAPSODY's telemetry, its rows' `tasks_ok`); the model calls in the rows |
+| `simulations`, `model_calls` | the tasks the populations' engines completed, from their checkpoints (for a population without RHAPSODY's telemetry, its rows' `tasks_ok`); the model calls in the rows, a lower bound under `engine="dragon-batch"`, whose turns report no usage and count their assistant messages |
 | `simulations_span_s`, `simulations_per_s`, `model_calls_per_s` | over the span from the first event in the populations' RHAPSODY checkpoints to the last completed task |
 | `agent_seconds_by_state`, `agent_states_over_time` | from Flowgentic's export: agents working, waiting and making model requests |
 | `flowgentic_export`, `model_servers` | the counts the export's and the servers' verifiers found |

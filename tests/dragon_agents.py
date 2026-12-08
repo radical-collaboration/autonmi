@@ -1,10 +1,11 @@
 """The Dragon run of remote-side agents' test (`test_remote.py`), under `dragon -s`:
 
-    python -m dragon -s dragon_agents.py echoes REPORT
+    python -m dragon -s dragon_agents.py echoes REPORT [ENGINE]
 
 A campaign of eight echo agents (`remote_toys.Echoes`, two of them nudged) in two remote-side
-populations, on Dragon's engine: a Batch runtime on this node, two inference pipelines, `a` for
-the first population and `b` for the second, and Dragon's agents. RHAPSODY's fake inference
+populations, on Dragon's engine ENGINE (`"dragon"` by default, or `"dragon-batch"`): a Batch
+runtime on this node, two inference pipelines, `a` for the first population and `b` for the
+second, and Dragon's agents. RHAPSODY's fake inference
 pipeline (`fake_agent_pipeline`, from RHAPSODY's `tests/integration`, which must be on
 `PYTHONPATH`, as Dragon's processes import it by name) stands in for vLLM: `FakeInference`
 replaces Dragon's `Inference` in RHAPSODY's `DragonVllmInferenceBackend`, in async streaming, so
@@ -93,7 +94,7 @@ async def _left(procs_before: dict, shm_before: set) -> dict:
         await asyncio.sleep(0.5)
 
 
-async def main(mode: str, report: Path) -> dict:
+async def main(mode: str, report: Path, engine: str = "dragon") -> dict:
     if mode != "echoes":
         raise ValueError(f"unknown mode {mode!r}")
     from concurrent.futures import ThreadPoolExecutor
@@ -111,7 +112,7 @@ async def main(mode: str, report: Path) -> dict:
     vllm.Inference = FakeInference
     procs_before, shm_before = fake.our_processes(), fake.our_shm()
     remote = RemoteAgents(
-        engine="dragon",
+        engine=engine,
         pipelines=tuple(Pipeline(name, {"model_name": f"fake-model-{name}"}) for name in PIPELINES),
         pipeline=PIPELINES,
         batch={"num_nodes": 1, "workers_per_node": 4},
@@ -157,8 +158,9 @@ async def main(mode: str, report: Path) -> dict:
 
 if __name__ == "__main__":
     mode, report = sys.argv[1], Path(sys.argv[2])
+    engine = sys.argv[3] if len(sys.argv) > 3 else "dragon"
     try:
-        out = asyncio.run(main(mode, report))
+        out = asyncio.run(main(mode, report, engine))
     except BaseException as exc:  # noqa: BLE001 - the test reads the error from the report
         out = {"error": "".join(traceback.format_exception(exc))[-4000:]}
     report.write_text(json.dumps(out, indent=1, default=str) + "\n")
