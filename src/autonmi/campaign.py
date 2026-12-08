@@ -73,10 +73,6 @@ class CampaignConfig:
             `Campaign.run` raises `TimeoutError`. None: no limit.
         cancel_grace_s: Seconds cancelled populations get to end, after which the campaign stops
             waiting for them.
-        agents_may_miss: The share of the agents, from 0 to 1, that a check of the agents one by one
-            may find at fault and still pass (`Check.missed`): `every_done_agent_has_its_result`,
-            and those of the application's checks that count their agents. 0: every agent must
-            pass. With a model server, some agents end without their result or with a wrong one.
         store_managers: Under Dragon, RaDEX's managers on every node.
         store_manager_gib: Under Dragon, each RaDEX manager's memory in GiB, at most 2.
         store_timeout_s: Under Dragon, the store's timeout, Dragon's DDict `timeout`, in seconds. Each
@@ -95,6 +91,10 @@ class CampaignConfig:
         calls: How the agents call each other (`autonmi.calls`): each population then answers calls
             through an a2a-hpc endpoint and makes its agents' calls through an a2a-hpc client, and
             the definition must have `can_be_called`. None: the agents do not call each other.
+        agents_may_miss: The share of the agents, from 0 to 1, that a check of the agents one by one
+            may find at fault and still pass (`Check.missed`): `every_done_agent_has_its_result`,
+            and those of the application's checks that count their agents. 0: every agent must
+            pass. With a model server, some agents end without their result or with a wrong one.
     """
 
     run_dir: str
@@ -109,12 +109,12 @@ class CampaignConfig:
     telemetry: Telemetry | None = field(default_factory=Telemetry)
     timeout_s: float | None = None
     cancel_grace_s: float = 60.0
-    agents_may_miss: float = 0.0
     store_managers: int = 4
     store_manager_gib: float = 2.0
     store_timeout_s: float | None = STORE_TIMEOUT_S
     simulation_gpus: list[int] | str | dict[str, list[int] | str] | None = None
     calls: Calls | None = None
+    agents_may_miss: float = 0.0
 
 
 class Campaign:
