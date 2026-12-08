@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "autonmi-py"
-version = "0.1.1"
+version = "0.2.0"
 description = "AUTONMI: populations of agents at HPC scale on Flowgentic, AsyncFlow, RHAPSODY, RaDEX and Dragon"
 readme = "README.md"
 license = "MIT"
