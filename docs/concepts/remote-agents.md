@@ -158,11 +158,12 @@ A campaign refuses, before it writes anything, remote-side populations with:
 starts. Dragon's engine runs on one node for now ([Scale](#scale)). On more, an agent with tools
 needs a `bridge_host` that every host reaches: a population refuses a loopback address there.
 
-`PopulationConfig` refuses `remote` with `model` (the model calls are the engine's) and with `gpus`. A
-remote-side population refuses scripted agents (`TypeError`), and its tool bridge refuses agent tools
-and, without the campaign's tool services, MCP tools (`ValueError`). The campaign warns for each of the
-fleet's settings that is set (`cap_requests`, `cap_tokens`, `reply_reserve`, `stub_replicas`): no fleet
-makes remote-side agents' model calls.
+`PopulationConfig` refuses `remote` with `model` (the model calls are the engine's), with `gpus`, and
+with `conversations` (the engine holds the agents' conversations, and no runner of the population
+records them). A remote-side population refuses scripted agents (`TypeError`), and its tool bridge
+refuses agent tools and, without the campaign's tool services, MCP tools (`ValueError`). The campaign
+warns for each of the fleet's settings that is set (`cap_requests`, `cap_tokens`, `reply_reserve`,
+`stub_replicas`): no fleet makes remote-side agents' model calls.
 
 The tool bridge serves plain HTTP: the bearer token crosses the network in the clear. `bridge_host` must
 be an address on a network only the engine's workers reach. `RemoteAgents` refuses an address for
