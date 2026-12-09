@@ -30,16 +30,17 @@
 
   <rect x="80" y="316" width="600" height="80" rx="5" fill="none" stroke="#444" stroke-width="1.5"/>
   <text x="96" y="340" font-size="16" font-weight="bold" fill="#222">campaign process <tspan font-weight="normal" font-size="15" fill="#666">· on one node of the group</tspan></text>
-  <text x="96" y="364" font-size="15" fill="#444">populations and their runners; one run directory</text>
+  <text x="96" y="364" font-size="15" fill="#444">populations, their runners and task tools; one run directory</text>
   <text x="96" y="386" font-size="15" fill="#444">tool bridges, on an address every node of the group reaches</text>
 
   <rect x="80" y="444" width="600" height="246" rx="8" fill="none" stroke="#888" stroke-width="1.2"/>
-  <text x="96" y="678" font-size="15" font-weight="bold" fill="#222">Batch runtime <tspan font-weight="normal" font-size="14" fill="#666">· over the group's hosts</tspan></text>
+  <text x="96" y="678" font-size="15" font-weight="bold" fill="#222">the group's hosts <tspan font-weight="normal" font-size="14" fill="#666">· the Batch runtime spans them; the pipelines run beside it</tspan></text>
 
   <rect x="96" y="458" width="270" height="196" rx="6" fill="none" stroke="#444" stroke-width="1.3"/>
   <text x="110" y="480" font-size="16" font-weight="bold" fill="#222">Host 1</text>
   <rect x="110" y="490" width="242" height="54" rx="5" fill="none" stroke="#888" stroke-width="1.2"/>
-  <text x="124" y="522" font-size="15" font-weight="bold" fill="#222">Dragon's agents</text>
+  <text x="124" y="514" font-size="15" font-weight="bold" fill="#222">Dragon's agents</text>
+  <text x="124" y="534" font-size="14" fill="#444">in the Batch runtime</text>
   <rect x="110" y="588" width="242" height="54" rx="5" fill="none" stroke="#888" stroke-width="1.2"/>
   <text x="124" y="612" font-size="15" font-weight="bold" fill="#222">vLLM pipeline</text>
   <text x="124" y="632" font-size="14" fill="#444">its own queue, this host's GPUs</text>
@@ -49,7 +50,8 @@
   <rect x="394" y="458" width="270" height="196" rx="6" fill="none" stroke="#444" stroke-width="1.3"/>
   <text x="408" y="480" font-size="16" font-weight="bold" fill="#222">Host 2</text>
   <rect x="408" y="490" width="242" height="54" rx="5" fill="none" stroke="#888" stroke-width="1.2"/>
-  <text x="422" y="522" font-size="15" font-weight="bold" fill="#222">Dragon's agents</text>
+  <text x="422" y="514" font-size="15" font-weight="bold" fill="#222">Dragon's agents</text>
+  <text x="422" y="534" font-size="14" fill="#444">in the Batch runtime</text>
   <rect x="408" y="588" width="242" height="54" rx="5" fill="none" stroke="#888" stroke-width="1.2"/>
   <text x="422" y="612" font-size="15" font-weight="bold" fill="#222">vLLM pipeline</text>
   <text x="422" y="632" font-size="14" fill="#444">its own queue, this host's GPUs</text>
@@ -84,14 +86,14 @@
   <text x="988" y="374" font-size="15" fill="#444">as group 1</text>
 
   <!-- Run directories up to the summary -->
-  <path d="M640,270 V188" fill="none" stroke="#555" stroke-width="1.6" marker-end="url(#ag)"/>
-  <text x="650" y="216" font-size="14" fill="#555">run directory</text>
+  <path d="M680,270 V188" fill="none" stroke="#555" stroke-width="1.6" marker-end="url(#ag)"/>
+  <text x="690" y="216" font-size="14" fill="#555">run directory</text>
   <path d="M822,270 V188" fill="none" stroke="#555" stroke-width="1.6" marker-end="url(#ag)"/>
   <path d="M1055,270 V188" fill="none" stroke="#555" stroke-width="1.6" marker-end="url(#ag)"/>
 
   <!-- The two ends of the choice -->
   <path d="M200,770 H1000" fill="none" stroke="#555" stroke-width="1.6" marker-start="url(#ag)" marker-end="url(#ag)"/>
-  <text x="600" y="760" font-size="15" fill="#444" text-anchor="middle">group size, chosen per run, with a default</text>
+  <text x="600" y="760" font-size="15" fill="#444" text-anchor="middle">N, chosen per run, with a default</text>
   <text x="200" y="798" font-size="16" font-weight="bold" fill="#222" text-anchor="middle">N = 1</text>
   <text x="200" y="820" font-size="15" fill="#444" text-anchor="middle">one group: one runtime</text>
   <text x="200" y="840" font-size="15" fill="#444" text-anchor="middle">over the whole allocation</text>

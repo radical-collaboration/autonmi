@@ -55,8 +55,8 @@ A job of many nodes can also run one single-node runtime on each node, each with
 own, instead of one runtime across them. Remote-side agents run this way today, from a script of
 your own started the same way with the runtime `"local"`. This is one end of a range, from one
 runtime over the whole allocation to one per node: [Deployment on Dragon](../concepts/deployment.md)
-says when each fits. Start the
-mini-app under `dragon -s` once per node, as a task of one job step, each into its own run directory:
+says when each fits. Start the mini-app under `dragon -s` once per node, as a task of one job step,
+each into its own run directory:
 
 ```bash
 export DRAGON_DEFAULT_SEG_SZ=8589934592  # 8 GiB, in bytes: Dragon's default memory pool
@@ -107,10 +107,10 @@ srun -N "$SLURM_JOB_NUM_NODES" --ntasks-per-node=1 --cpus-per-task="$SLURM_CPUS_
   as `FLEET/endpoints` does in [Across nodes](#across-nodes). Each population's fleet has one
   transport per server the file lists, and sends each agent's calls to one of them, picked by a hash
   of the agent's id: most agents called a server on another node. These rows measure that layout,
-  not a limit of Dragon across nodes. Within one runtime, Dragon's agent batch API keeps each node's
-  agents on that node's inference pipeline. These runs used local-side agents, which do not use it.
-  Remote-side agents do, but today AUTONMI gives every host one queue: see
-  [Deployment on Dragon](../concepts/deployment.md).
+  not a limit of Dragon across nodes. Within one runtime, Dragon's agent batch API can keep each
+  node's agents on that node's inference pipeline, when given a queue per host. These runs used
+  local-side agents, which do not use it. Remote-side agents do, but today AUTONMI gives every host
+  one queue: see [Deployment on Dragon](../concepts/deployment.md).
 - One runtime across 8 nodes with 79,360 agents in 64 populations did not finish: 495 agents did.
 - On one node, 64 populations ran. A run with 128 populations failed as the campaign started, with
   an error from Dragon's managed memory.

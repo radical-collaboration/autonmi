@@ -208,9 +208,10 @@ of their own, on one node for now:
   every host of the Batch runtime that queue (`dict.fromkeys(hosts, ...)`). Every agent of a pipeline,
   on whatever host, would put its model calls on that one queue, and the pipeline's instance on any of
   its nodes may take them (Dragon spreads a pipeline over every node of the runtime by default), so
-  model calls would leave their agent's node: remote-side agents run on one node. On several nodes, run one campaign per node, each with its own Batch runtime
-  and pipelines ([Dragon](../guides/dragon.md)): each runtime has one host, whose agents call the
-  pipelines on their own node. One Batch runtime across nodes needs a pipeline per host, each host's
+  model calls would leave their agent's node: remote-side agents run on one node. On several nodes,
+  run one campaign per node, each with its own Batch runtime and pipelines
+  ([Dragon](../guides/dragon.md)): each runtime has one host, whose agents call the pipelines on their
+  own node. One Batch runtime across nodes needs a pipeline per host, each host's
   agents sending their calls to the pipeline on their own node: that is on the roadmap for AUTONMI
   0.3.0, with runtimes over groups of nodes chosen per run ([Deployment on Dragon](deployment.md)).
 - **`max_live`.** Set the populations' `max_live` at scale. Its default, None, lets every agent of a

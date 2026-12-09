@@ -63,5 +63,5 @@ Experimental: the API will change.
   application writes.
 - [Write an application](guides/write-an-application.md), checked with the conformance kit.
 - [Run under Dragon](guides/dragon.md), on one node and across nodes, and
-  [Deployment on Dragon](concepts/deployment.md): 1 to N runtimes, from one over the whole allocation to
-  one per node, chosen per run.
+  [Deployment on Dragon](concepts/deployment.md): the design, 1 to N runtimes chosen per run, and what
+  runs today.
