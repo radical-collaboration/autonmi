@@ -7,13 +7,17 @@ repo_name: radical-collaboration/autonmi
 nav:
   - Home: index.md
   - Getting started: getting-started.md
+  - Design:
+      - Principles: design/principles.md
+      - Deployment on Dragon: design/deployment.md
+      - Building blocks: design/building-blocks.md
+      - Status and roadmap: design/status.md
   - Concepts:
       - The mini-app: concepts/miniapp.md
       - Populations: concepts/populations.md
       - Agent definitions: concepts/agents.md
       - Calls between agents: concepts/calls.md
       - Remote-side agents: concepts/remote-agents.md
-      - Deployment on Dragon: concepts/deployment.md
       - Services: concepts/services.md
       - Placement: concepts/placement.md
       - Failures: concepts/failures.md

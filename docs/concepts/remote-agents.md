@@ -8,7 +8,8 @@
 A **local-side** agent runs in its population's process, on Flowgentic's loop, and every model call
 goes through the population's fleet ([Populations](populations.md)). A **remote-side** agent runs in an
 agent backend of RHAPSODY's, the *engine*. The engine holds the agent's conversation and makes its model
-calls. AUTONMI sends it turns.
+calls. AUTONMI sends it turns. The two are points on one continuum, which differ in what runs the
+agent's loop and what hosts it ([A continuum of agents](../design/principles.md#a-continuum-of-agents)).
 
 This version runs remote-side agents on Dragon's agents (`dragon.ai.agent.batch`, through RHAPSODY's
 `DragonAgentBackend`, or its `DragonBatchAgentBackend` with `engine="dragon-batch"`), with a Dragon Batch
@@ -213,7 +214,7 @@ of their own, on one node for now:
   ([Dragon](../guides/dragon.md)): each runtime has one host, whose agents call the pipelines on their
   own node. One Batch runtime across nodes needs a pipeline per host, each host's
   agents sending their calls to the pipeline on their own node: that is on the roadmap for AUTONMI
-  0.3.0, with runtimes over groups of nodes chosen per run ([Deployment on Dragon](deployment.md)).
+  0.3.0, with runtimes over groups of nodes chosen per run ([Deployment on Dragon](../design/deployment.md)).
 - **`max_live`.** Set the populations' `max_live` at scale. Its default, None, lets every agent of a
   population start at once. Under Dragon, the engine gives each agent's start `start_timeout_s`, 300 s
   by default: an agent that the Batch runtime has not started by then fails. Agents past `max_live`

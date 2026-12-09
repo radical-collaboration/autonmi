@@ -105,11 +105,15 @@ AUTONMI's notable changes, newest first, in the format of [Keep a Changelog](htt
 - `examples/miniapp.py --chat-template-args JSON`: the chat-template arguments sent with every model call
   (`ModelSettings.thinking_off`), for a model whose template takes other arguments than Qwen3's. The parser
   takes only a JSON object and refuses any other value.
-- The documentation gains a page, Deployment on Dragon (`docs/concepts/deployment.md`): the design, 1 to N
-  Dragon runtimes, each over a group of nodes, chosen per run with a default, from one runtime over the whole
-  allocation to one per node; when one runtime fits and why several help at scale; one runtime per node, as
-  remote-side agents run today, and why; the roadmap for 0.3.0; and Flowgentic's part: what it runs for each kind
-  of agent, and what it brings to 1 to N runtimes.
+- The documentation gains a Design section (`docs/design/`), between Getting started and Concepts, with three new
+  diagrams. Principles: building blocks, control of an agent's loop and ownership of its host, the continuum of
+  agents, and coupling. Deployment on Dragon, moved from Concepts: 1 to N Dragon runtimes, each over a partition
+  of nodes, sized by coupling, with partitions the default at scale; an illustrative example; choosing N; and how a
+  runtime over several nodes works. Building blocks: AsyncFlow, Flowgentic, RHAPSODY, Dragon, RaDEX, vLLM, Workflow
+  Mini-Apps and a2a-hpc, each with the interface AUTONMI uses and a link to its documentation; the stack diagram,
+  which moves here from the home page, now tags each layer with control or ownership. Status and roadmap: what runs
+  today, the 0.3.0 steps, and the measurements to make. Docs, docstrings and comments now call `flowgentic.remote`
+  Flowgentic's runner for remote agents, not its owner.
 
 ### Changed
 

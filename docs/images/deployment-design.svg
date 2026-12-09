@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1200" height="860" viewBox="0 0 1200 860" font-family="Helvetica Neue, Helvetica, Arial, sans-serif">
-  <title>The design: the allocation split into groups of nodes, one Dragon runtime and one campaign per group, a pipeline on each host, and one summary across the runtimes</title>
+  <title>Inside the design: the allocation split into partitions, one Dragon runtime and one campaign per partition, a pipeline on each host, and one summary across the runtimes</title>
   <defs>
     <marker id="ab" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" orient="auto-start-reverse">
       <path d="M0,0 L10,5 L0,10 z" fill="#1f5fbf"/>
@@ -11,30 +11,30 @@
   <rect width="1200" height="860" fill="#ffffff"/>
 
   <!-- Title -->
-  <text x="40" y="46" font-size="26" font-weight="bold" fill="#111">The design: 1 to N Dragon runtimes, chosen per run</text>
-  <text x="40" y="76" font-size="16" fill="#666">Remote-side agents, on either engine; on the roadmap for AUTONMI 0.3.0. The allocation is split into groups of nodes,</text>
+  <text x="40" y="46" font-size="26" font-weight="bold" fill="#111">Inside the design: 1 to N Dragon runtimes</text>
+  <text x="40" y="76" font-size="16" fill="#666">Remote-side agents, on either engine; on the roadmap for AUTONMI 0.3.0. The allocation is split into partitions,</text>
   <text x="40" y="98" font-size="16" fill="#666">each running one Dragon runtime and one campaign. Blue arrows are an agent's calls; grey ones are the campaign's.</text>
 
   <!-- Summary across runtimes -->
   <rect x="40" y="122" width="1120" height="62" rx="5" fill="none" stroke="#444" stroke-width="1.5"/>
   <text x="58" y="148" font-size="16" font-weight="bold" fill="#222">summary across runtimes <tspan font-weight="normal" font-size="15" fill="#666">· planned</tspan></text>
-  <text x="58" y="172" font-size="15" fill="#444">adds up the groups' run directories, so that N runtimes read as one run</text>
+  <text x="58" y="172" font-size="15" fill="#444">adds up the partitions' run directories, so that N runtimes read as one run</text>
 
   <!-- The allocation -->
   <rect x="40" y="226" width="1120" height="500" rx="10" fill="none" stroke="#111" stroke-width="2.2"/>
-  <text x="60" y="256" font-size="20" font-weight="bold" fill="#111">The allocation <tspan font-weight="normal" font-size="15" fill="#666">· split into groups of nodes; the group size is a setting of the run</tspan></text>
+  <text x="60" y="256" font-size="20" font-weight="bold" fill="#111">The allocation <tspan font-weight="normal" font-size="15" fill="#666">· split into partitions; the partition size is a setting of the run</tspan></text>
 
-  <!-- Group 1, drawn in full -->
+  <!-- Partition 1, drawn in full -->
   <rect x="60" y="272" width="640" height="434" rx="8" fill="none" stroke="#444" stroke-width="1.5"/>
-  <text x="78" y="300" font-size="18" font-weight="bold" fill="#222">Group 1 <tspan font-weight="normal" font-size="15" fill="#666">· one Dragon runtime over its nodes</tspan></text>
+  <text x="78" y="300" font-size="18" font-weight="bold" fill="#222">Partition 1 <tspan font-weight="normal" font-size="15" fill="#666">· one Dragon runtime over its nodes</tspan></text>
 
   <rect x="80" y="316" width="600" height="80" rx="5" fill="none" stroke="#444" stroke-width="1.5"/>
-  <text x="96" y="340" font-size="16" font-weight="bold" fill="#222">campaign process <tspan font-weight="normal" font-size="15" fill="#666">· on one node of the group</tspan></text>
+  <text x="96" y="340" font-size="16" font-weight="bold" fill="#222">campaign process <tspan font-weight="normal" font-size="15" fill="#666">· on one node of the partition</tspan></text>
   <text x="96" y="364" font-size="15" fill="#444">populations, their runners and task tools; one run directory</text>
-  <text x="96" y="386" font-size="15" fill="#444">tool bridges, on an address every node of the group reaches</text>
+  <text x="96" y="386" font-size="15" fill="#444">tool bridges, on an address every node of the partition reaches</text>
 
   <rect x="80" y="444" width="600" height="246" rx="8" fill="none" stroke="#888" stroke-width="1.2"/>
-  <text x="96" y="678" font-size="15" font-weight="bold" fill="#222">the group's hosts <tspan font-weight="normal" font-size="14" fill="#666">· the Batch runtime spans them; the pipelines run beside it</tspan></text>
+  <text x="96" y="678" font-size="15" font-weight="bold" fill="#222">the partition's hosts <tspan font-weight="normal" font-size="14" fill="#666">· the Batch runtime spans them; the pipelines run beside it</tspan></text>
 
   <rect x="96" y="458" width="270" height="196" rx="6" fill="none" stroke="#444" stroke-width="1.3"/>
   <text x="110" y="480" font-size="16" font-weight="bold" fill="#222">Host 1</text>
@@ -58,7 +58,7 @@
   <path d="M458,546 V584" fill="none" stroke="#1f5fbf" stroke-width="2" marker-end="url(#ab)"/>
   <text x="468" y="570" font-size="13" fill="#1f5fbf">inference_queues[host 2]</text>
 
-  <!-- Turns and tool calls within group 1 -->
+  <!-- Turns and tool calls within partition 1 -->
   <path d="M240,398 V486" fill="none" stroke="#555" stroke-width="1.6" marker-end="url(#ag)"/>
   <text x="250" y="426" font-size="14" fill="#555">turns</text>
   <path d="M320,488 V400" fill="none" stroke="#1f5fbf" stroke-width="2" marker-end="url(#ab)"/>
@@ -66,11 +66,11 @@
   <path d="M538,398 V486" fill="none" stroke="#555" stroke-width="1.6" marker-end="url(#ag)"/>
   <path d="M618,488 V400" fill="none" stroke="#1f5fbf" stroke-width="2" marker-end="url(#ab)"/>
 
-  <!-- Group 2, in short -->
+  <!-- Partition 2, in short -->
   <rect x="724" y="272" width="196" height="434" rx="8" fill="none" stroke="#444" stroke-width="1.5"/>
-  <text x="742" y="300" font-size="18" font-weight="bold" fill="#222">Group 2</text>
+  <text x="742" y="300" font-size="18" font-weight="bold" fill="#222">Partition 2</text>
   <text x="742" y="330" font-size="15" fill="#444">one runtime,</text>
-  <text x="742" y="352" font-size="15" fill="#444">laid out as group 1:</text>
+  <text x="742" y="352" font-size="15" fill="#444">laid out as partition 1:</text>
   <text x="742" y="374" font-size="15" fill="#444">its own campaign,</text>
   <text x="742" y="396" font-size="15" fill="#444">run directory,</text>
   <text x="742" y="418" font-size="15" fill="#444">and a pipeline</text>
@@ -78,12 +78,12 @@
 
   <text x="945" y="500" font-size="26" fill="#999" text-anchor="middle">···</text>
 
-  <!-- Group N, in short -->
+  <!-- Partition N, in short -->
   <rect x="970" y="272" width="170" height="434" rx="8" fill="none" stroke="#444" stroke-width="1.5"/>
-  <text x="988" y="300" font-size="18" font-weight="bold" fill="#222">Group N</text>
+  <text x="988" y="300" font-size="18" font-weight="bold" fill="#222">Partition N</text>
   <text x="988" y="330" font-size="15" fill="#444">one runtime,</text>
   <text x="988" y="352" font-size="15" fill="#444">laid out</text>
-  <text x="988" y="374" font-size="15" fill="#444">as group 1</text>
+  <text x="988" y="374" font-size="15" fill="#444">as partition 1</text>
 
   <!-- Run directories up to the summary -->
   <path d="M680,270 V188" fill="none" stroke="#555" stroke-width="1.6" marker-end="url(#ag)"/>
@@ -95,9 +95,9 @@
   <path d="M200,770 H1000" fill="none" stroke="#555" stroke-width="1.6" marker-start="url(#ag)" marker-end="url(#ag)"/>
   <text x="600" y="760" font-size="15" fill="#444" text-anchor="middle">N, chosen per run, with a default</text>
   <text x="200" y="798" font-size="16" font-weight="bold" fill="#222" text-anchor="middle">N = 1</text>
-  <text x="200" y="820" font-size="15" fill="#444" text-anchor="middle">one group: one runtime</text>
+  <text x="200" y="820" font-size="15" fill="#444" text-anchor="middle">one partition: one runtime</text>
   <text x="200" y="840" font-size="15" fill="#444" text-anchor="middle">over the whole allocation</text>
   <text x="1000" y="798" font-size="16" font-weight="bold" fill="#222" text-anchor="middle">N = the number of nodes</text>
-  <text x="1000" y="820" font-size="15" fill="#444" text-anchor="middle">one node per group: one runtime</text>
+  <text x="1000" y="820" font-size="15" fill="#444" text-anchor="middle">one node per partition: one runtime</text>
   <text x="1000" y="840" font-size="15" fill="#444" text-anchor="middle">per node, as today</text>
 </svg>

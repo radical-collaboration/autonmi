@@ -8,20 +8,20 @@ share the model servers and the store that holds the agents' state. Every simula
 mini-app checks itself across Flowgentic's telemetry, the application's records and, when it samples
 them, the model servers' counters.
 
-| Layer | What it does for AUTONMI |
-|---|---|
-| [AsyncFlow](https://github.com/radical-cybertools/radical.asyncflow) | The application's graph: each population is a node; its simulations are tasks of its own engine |
-| [Flowgentic](https://github.com/stride-research/flowgentic) | The agent host and loop, task and MCP tools, the fleet client for model servers, the OpenTelemetry records |
-| [RHAPSODY](https://github.com/radical-cybertools/rhapsody) | The engines' backends: a thread or process pool locally, a native Dragon backend on HPC |
-| RaDEX | The agents' state and the simulations' results, in Dragon's distributed dictionary |
-| [Dragon](https://github.com/DragonHPC/dragon) | The runtime on one node or several: processes, queues, placement on nodes and GPUs |
-| [Workflow Mini-Apps](https://github.com/radical-cybertools/workflow-mini-apps) | `MiniApp`: assembles and verifies a run of many engines |
+## Design
 
-## Where AUTONMI sits
+AUTONMI is assembled from building blocks: AsyncFlow, Flowgentic, RHAPSODY, Dragon, RaDEX, vLLM,
+Workflow Mini-Apps and a2a-hpc. It separates what runs an agent's loop from what hosts the agent,
+and sizes each deployment by how tightly the agents are coupled. The Design section says how, and
+why:
 
-![Where AUTONMI sits: the systems it runs on, and the seams where another tool fits](images/stack.svg)
-
---8<-- "README.md:stack"
+- [Principles](design/principles.md): building blocks, control and ownership, the continuum of
+  agents, and coupling.
+- [Deployment on Dragon](design/deployment.md): 1 to N Dragon runtimes, each over a partition of
+  nodes, sized by coupling.
+- [Building blocks](design/building-blocks.md): each block, the interface AUTONMI uses, and where
+  AUTONMI sits among them.
+- [Status and roadmap](design/status.md): what runs today, and what AUTONMI 0.3.0 adds.
 
 ## Architecture
 
@@ -29,7 +29,7 @@ them, the model servers' counters.
 
 --8<-- "README.md:architecture"
 
-How a campaign runs, step by step and process by process, is the third diagram, in
+How a campaign runs, step by step and process by process, is drawn in
 [The mini-app](concepts/miniapp.md#how-a-campaign-runs).
 
 ## Status
@@ -63,5 +63,4 @@ Experimental: the API will change.
   application writes.
 - [Write an application](guides/write-an-application.md), checked with the conformance kit.
 - [Run under Dragon](guides/dragon.md), on one node and across nodes, and
-  [Deployment on Dragon](concepts/deployment.md): the design, 1 to N runtimes chosen per run, and what
-  runs today.
+  [Deployment on Dragon](design/deployment.md): 1 to N runtimes, sized by coupling.
