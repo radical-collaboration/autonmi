@@ -52,8 +52,10 @@ you start:
 ## One runtime on each node
 
 A job of many nodes can also run one single-node runtime on each node, each with a campaign of its
-own, instead of one runtime across them. Start the mini-app under `dragon -s` once per node, as a
-task of one job step, each into its own run directory:
+own, instead of one runtime across them. Remote-side agents run this way today; one runtime across
+the allocation is the target, and [Deployment on Dragon](../concepts/deployment.md) says when each
+fits. Start the mini-app under `dragon -s` once per node, as a task of one job step, each into its
+own run directory:
 
 ```bash
 export DRAGON_DEFAULT_SEG_SZ=8589934592  # 8 GiB, in bytes: Dragon's default memory pool
@@ -105,7 +107,8 @@ srun -N "$SLURM_JOB_NUM_NODES" --ntasks-per-node=1 --cpus-per-task="$SLURM_CPUS_
   transport per server the file lists, and sends each agent's calls to one of them, picked by a hash
   of the agent's id: most agents called a server on another node. These rows measure that layout,
   not a limit of Dragon across nodes. Within one runtime, Dragon's agent batch API keeps each node's
-  agents on that node's inference pipeline; AUTONMI's campaigns do not use it.
+  agents on that node's inference pipeline. These runs used local-side agents, which do not use it;
+  for remote-side agents, which do, see [Deployment on Dragon](../concepts/deployment.md).
 - One runtime across 8 nodes with 79,360 agents in 64 populations did not finish: 495 agents did.
 - On one node, 64 populations ran. A run with 128 populations failed as the campaign started, with
   an error from Dragon's managed memory.

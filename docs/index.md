@@ -62,4 +62,6 @@ Experimental: the API will change.
 - [The mini-app](concepts/miniapp.md) and [agent definitions](concepts/agents.md): the two things an
   application writes.
 - [Write an application](guides/write-an-application.md), checked with the conformance kit.
-- [Run under Dragon](guides/dragon.md), on one node and across nodes.
+- [Run under Dragon](guides/dragon.md), on one node and across nodes, and
+  [Deployment on Dragon](concepts/deployment.md): one runtime across the allocation, the target, and one
+  runtime per node, today.
