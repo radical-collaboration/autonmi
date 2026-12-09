@@ -204,10 +204,11 @@ process, on its event loop, and so does an engine that a factory gives, such as 
 engine runs its agents in Dragon's Batch runtime and their model calls in its vLLM pipelines, in processes
 of their own, on one node for now:
 
-- **One node.** Each pipeline is one vLLM backend, and its agents' options give every host of the Batch
-  runtime the same input queue, that backend's (`dict.fromkeys(hosts, ...)`). Every agent of a pipeline,
-  on whatever host, would send its model calls to that one backend, on its one node, so remote-side
-  agents run on one node. On several nodes, run one campaign per node, each with its own Batch runtime
+- **One node.** Each pipeline is one vLLM backend with one input queue, and its agents' options give
+  every host of the Batch runtime that queue (`dict.fromkeys(hosts, ...)`). Every agent of a pipeline,
+  on whatever host, would put its model calls on that one queue, and the pipeline's instance on any of
+  its nodes may take them (Dragon spreads a pipeline over every node of the runtime by default), so
+  model calls would leave their agent's node: remote-side agents run on one node. On several nodes, run one campaign per node, each with its own Batch runtime
   and pipelines ([Dragon](../guides/dragon.md)): each runtime has one host, whose agents call the
   pipelines on their own node. One Batch runtime across nodes needs a pipeline per host, each host's
   agents sending their calls to the pipeline on their own node: that is the target, on the roadmap for

@@ -105,14 +105,14 @@ AUTONMI's notable changes, newest first, in the format of [Keep a Changelog](htt
 - `examples/miniapp.py --chat-template-args JSON`: the chat-template arguments sent with every model call
   (`ModelSettings.thinking_off`), for a model whose template takes other arguments than Qwen3's. The parser
   takes only a JSON object and refuses any other value.
+- The documentation gains a page, Deployment on Dragon (`docs/concepts/deployment.md`): one Dragon runtime
+  across the allocation as the target, on the roadmap for 0.3.0; one runtime per node, as remote-side agents
+  run today, and why; and when several runtimes stay the right choice.
 
 ### Changed
 
 - The guide to Dragon has a section on a single-node runtime on each node of a job, with measurements of
   it beside one runtime across nodes (`docs/guides/dragon.md`).
-- The documentation gains a page, Deployment on Dragon (`docs/concepts/deployment.md`): one Dragon runtime
-  across the allocation as the target, on the roadmap for 0.3.0; one runtime per node, as remote-side agents
-  run today, and why; and when several runtimes stay the right choice.
 - The tool-calling toy's agents are told their numbers: `lookup` returns them all, and without lookups the
   agent's input lists them. Before, only the stub knew how many, so a model server could not report the sum
   the checks expect. The system prompt asks for the `double` calls in one reply, and an agent that ends

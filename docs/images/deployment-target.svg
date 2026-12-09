@@ -13,7 +13,7 @@
   <!-- Title -->
   <text x="40" y="46" font-size="26" font-weight="bold" fill="#111">The target: one Dragon runtime across the allocation</text>
   <text x="40" y="76" font-size="16" fill="#666">Remote-side agents, on either engine; on the roadmap for AUTONMI 0.3.0. One campaign, one runtime, every node of the job.</text>
-  <text x="40" y="98" font-size="16" fill="#666">Blue arrows are an agent's calls; grey ones are the campaign's. Model calls stay on their node; tool calls from other nodes cross the network.</text>
+  <text x="40" y="98" font-size="16" fill="#666">Blue arrows are an agent's calls; grey ones are the campaign's. Model calls stay on their node; turns and tool calls of other nodes' agents cross the network.</text>
 
   <!-- The runtime -->
   <rect x="40" y="124" width="1120" height="588" rx="10" fill="none" stroke="#111" stroke-width="2.2"/>
@@ -21,7 +21,7 @@
 
   <!-- Campaign process -->
   <rect x="60" y="174" width="1080" height="104" rx="5" fill="none" stroke="#444" stroke-width="1.5"/>
-  <text x="78" y="200" font-size="16" font-weight="bold" fill="#222">campaign process <tspan font-weight="normal" font-size="15" fill="#666">· on the runtime's first node</tspan></text>
+  <text x="78" y="200" font-size="16" font-weight="bold" fill="#222">campaign process <tspan font-weight="normal" font-size="15" fill="#666">· on one node of the runtime</tspan></text>
   <text x="78" y="226" font-size="15" fill="#444">populations and their runners; one run directory</text>
   <text x="78" y="250" font-size="15" fill="#444">tool bridges, on an address every node reaches (on a network only the runtime's nodes reach)</text>
 
@@ -84,6 +84,6 @@
   <path d="M1060,412 V282" fill="none" stroke="#1f5fbf" stroke-width="2" marker-end="url(#ab)"/>
 
   <!-- Footer -->
-  <text x="40" y="746" font-size="16" fill="#666">Each agent's options map every host to the queue of the pipeline on that host: inference_queues = {host 1: its queue, host 2: its queue, ...}.</text>
-  <text x="40" y="770" font-size="16" fill="#666">With several named pipelines, each one has an instance on every host.</text>
+  <text x="40" y="746" font-size="16" fill="#666">Each agent's options map every host to the queue of the pipeline on that host: inference_queues = {host 1: queue 1, host 2: queue 2, ...}.</text>
+  <text x="40" y="770" font-size="16" fill="#666">With several named pipelines, each one has a pipeline, with its own queue, on every host.</text>
 </svg>

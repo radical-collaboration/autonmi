@@ -64,4 +64,4 @@ Experimental: the API will change.
 - [Write an application](guides/write-an-application.md), checked with the conformance kit.
 - [Run under Dragon](guides/dragon.md), on one node and across nodes, and
   [Deployment on Dragon](concepts/deployment.md): one runtime across the allocation, the target, and one
-  runtime per node, today.
+  runtime per node, as remote-side agents run today.
