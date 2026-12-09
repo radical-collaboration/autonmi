@@ -1,7 +1,7 @@
 # Deployment on Dragon
 
-How an AUTONMI run maps onto Dragon runtimes: the target, what runs today, and when several runtimes
-are the right choice.
+How an AUTONMI run maps onto Dragon runtimes: the design AUTONMI is heading for, what runs today, and
+how to choose.
 
 A run is a *campaign*: one script's process, the agents it splits into *populations* (groups of
 agents run together), and one run directory. Agents are of two kinds:
@@ -11,55 +11,128 @@ agents run together), and one run directory. Agents are of two kinds:
 - [Local-side agents](populations.md), the default, run in AUTONMI's population processes and call
   OpenAI-compatible model servers outside Dragon.
 
-The target is **one Dragon runtime across the whole allocation**. Today, remote-side agents run with
-**one single-node runtime on each node**, each running a campaign of its own. One runtime across the
-allocation is on the roadmap for AUTONMI 0.3.0. After it, runs with 1 to N runtimes all remain valid:
-one runtime for the allocation is the deployment to aim for, and a runtime per node, or per group of
-nodes, is a choice a run can make. The page is mostly about remote-side agents;
-[local-side agents](#local-side-agents) are at the end.
+In short:
 
-## The target: one runtime across the allocation
+- **The design.** A deployment is a set of N Dragon runtimes, each over a group of nodes, each
+  running one campaign. N is chosen per run, from 1, one runtime over the whole allocation, to the
+  number of nodes, one runtime per node. Both ends, and every size between, are supported
+  deployments. One runtime over the whole allocation is the right choice for some runs, and it is
+  the deployment Dragon's agent batch API is designed for.
+- **Today.** Remote-side agents run with one runtime per node only, and nothing adds the per-node
+  runs up.
+- **The roadmap.** AUTONMI 0.3.0 makes runtimes over several nodes work, lets a run set the group
+  size, and adds a summary across runtimes.
 
-![The target: one Dragon runtime across the allocation, a pipeline on each host, and tool bridges every node reaches](../images/deployment-target.svg)
+The page is mostly about remote-side agents; [local-side agents](#local-side-agents) are at the end.
 
-One Dragon runtime spans every node of the job, and one campaign runs in it:
+## The design: 1 to N runtimes, chosen per run
 
-- **The campaign** keeps the runtime `"local"` and runs under the Dragon launcher across the
-  allocation, as a remote-side campaign does today on one node. Its process runs on one node.
-- **The Batch runtime** that runs Dragon's agents spans every host (`RemoteAgents.batch`).
+![The design: the allocation split into groups of nodes, one Dragon runtime and one campaign per group, a pipeline on each host, and one summary across the runtimes](../images/deployment-design.svg)
+
+- **Groups.** The run splits the allocation into groups of nodes. Each group runs one Dragon runtime,
+  and one campaign in it, with its own run directory.
+- **The size of a group** is a setting of the run, with a default ([The choice](#the-choice-and-its-default)).
+  One group of every node is N = 1; groups of one node are N = the number of nodes.
+- **One summary across runtimes** adds the groups' run directories up, so that N runtimes read as one
+  run.
+
+Inside a runtime over several nodes:
+
+- **The campaign** keeps the runtime `"local"` and runs under the Dragon launcher across the group's
+  nodes, as a remote-side campaign does today on one node. Its process runs on one node of the group.
+- **The Batch runtime** that runs Dragon's agents spans every host of the group (`RemoteAgents.batch`).
 - **A pipeline on each host, with its own queue.** Each `Pipeline` the campaign names has one
   inference pipeline per host, on that host's GPUs, each with its own input queue.
 - **Each host's agents call their own host's pipeline.** Dragon's agent options take one inference
   queue per host (`inference_queues`, a dict from host to queue). AUTONMI gives each host the queue
   of the pipeline on that host, so an agent's model calls stay on the node it runs on.
-- **The tool bridges listen on an address every node reaches.** Each population with tools serves
-  them with Flowgentic's tool bridge, in the campaign's process. Agents on other nodes reach it over
-  the network. The bridge serves plain HTTP with a bearer token, so the address must be on a network
-  only the runtime's nodes reach ([Remote-side agents](remote-agents.md#what-it-does-not-run)).
+- **The tool bridges listen on an address every node of the group reaches.** Each population with
+  tools serves them with Flowgentic's tool bridge, in the campaign's process. The bridge serves plain
+  HTTP with a bearer token, so the address must be on a network only the runtime's nodes reach
+  ([Remote-side agents](remote-agents.md#what-it-does-not-run)).
 
 Turns, from the campaign's process to the agents, and tool calls, back to it, cross the network for
-agents on the other nodes. Model calls do not.
+agents on the group's other nodes. Model calls do not. Nothing crosses from one group to another.
 
-This is the deployment Dragon's agent batch API is designed for. The work for AUTONMI 0.3.0:
+## When one runtime fits
 
-1. start one pipeline per host, each with its own input queue;
-2. map each host to its own pipeline's queue in `inference_queues`;
-3. put the tool bridges on an address every node reaches;
-4. test on two nodes or more, on both engines, against one runtime per node.
+One runtime over the whole allocation (N = 1) is a supported deployment, not a fallback. It is the
+right choice when the work crosses nodes:
+
+- **Agents that call each other.** Calls between agents stay within a campaign
+  ([Calls between agents](calls.md)), so agents that must reach any other agent need one campaign,
+  and so one runtime. Calls are local-side only today: remote-side agents do not call each other yet.
+- **Shared state.** A campaign has one store; agents in different runtimes share nothing.
+- **Steering from global results.** An application that decides its next steps from the results of
+  every agent sees them all only within one campaign.
+- **Mixed resources.** When a run needs nodes of different kinds, such as GPU nodes for the models
+  and CPU nodes for simulations, one runtime can place work on any of its nodes, and separate
+  runtimes cannot share nodes. AUTONMI does not place work by kind of node yet
+  ([Placement](placement.md)).
+- **One view of the run.** One campaign has one store, one set of checks and one `summary.json`.
+
+## Why several runtimes, especially at scale
+
+Several runtimes, one per group of nodes, each with its own campaign, are the better choice for other
+runs, more so the more nodes a run has:
+
+- **How much a failure takes down.** A campaign's populations run as one: when one population fails,
+  the campaign cancels the others and the run fails ([Failures](failures.md#a-population-that-fails)).
+  The more nodes and the longer the run, the likelier a node fails during it. If losing a node ends
+  the Dragon runtime, it ends the whole run when one runtime spans the allocation, and one group's run
+  when each group has its own. Whether a runtime survives losing a node is not something AUTONMI has
+  tested. With a runtime per node started as the Dragon guide shows (`srun --kill-on-bad-exit=0`), a
+  node's campaign that ends does not end the others.
+- **Load on one process.** For remote-side agents, a campaign's process runs every population's agent
+  host, runners and tool bridges, on one event loop ([Remote-side agents](remote-agents.md#scale)).
+  Several campaigns spread that work over several processes, on several nodes. Millions of agents
+  through one campaign's process have not been tested, nor have Dragon's start and its services over
+  hundreds of nodes, in AUTONMI's runs.
+- **Scheduling.** A run of several smaller jobs, one per group, may start sooner on a busy machine
+  than one large job, as the scheduler can fit them piece by piece.
+- **Independent work.** Each runtime runs its own script, with its own settings, model, store, checks
+  and run directory. Separate experiments can share one allocation without sharing a run.
+- **Debugging.** A failure in a run of a few nodes is easier to reproduce and study than one in a run
+  of hundreds.
+
+What several runtimes cost:
+
+- Without the summary across runtimes, nothing sums the runs: each campaign writes its own
+  `summary.json`, and you add them up yourself.
+- Agents of one campaign do not call agents of another, and share no store.
+- Each runtime needs its own pipelines (remote-side), or its own model servers or share of them
+  (local-side).
+
+## The choice and its default
+
+The recommended design makes the deployment a choice of the run, with a sensible default:
+
+- **A setting for the group size**, from the whole allocation (N = 1) to one node (N = the number of
+  nodes).
+- **The default:** one runtime up to a size measured to work well, and groups of that size beyond it.
+  The size is not measured yet.
+- **One summary across runtimes**, so that a run of N runtimes reads as one run.
+
+To set the default size, measure:
+
+- the runtime's start time against the number of nodes;
+- the load on a campaign's process, in turns and tool calls per second;
+- how often nodes fail, per node-hour, on the machines AUTONMI runs on.
 
 ## Today: one runtime per node
 
 ![Today: a single-node Dragon runtime on each node, each with its own campaign, pipelines and tool bridges](../images/deployment-today.svg)
 
-A campaign of remote-side agents runs under the Dragon launcher on one node (`dragon -s`), with the
-runtime `"local"` ([Turn it on](remote-agents.md#turn-it-on)). On a job of several nodes, each node
-runs its own runtime and its own campaign, with its own Batch runtime, pipelines, tool bridges and run
-directory. To scale, add nodes. The
+Today remote-side agents run at one end of the design only: N = the number of nodes. A campaign of
+remote-side agents runs under the Dragon launcher on one node (`dragon -s`), with the runtime
+`"local"` ([Turn it on](remote-agents.md#turn-it-on)). On a job of several nodes, each node runs its
+own runtime and its own campaign, with its own Batch runtime, pipelines, tool bridges and run
+directory. To scale, add nodes. Nothing sums the runs. The
 [Dragon guide](../guides/dragon.md#one-runtime-on-each-node) shows how to start a single-node runtime
 on each node of a Slurm job, with the example mini-app, whose agents are local-side. For remote-side
 agents, start your own script the same way, once per node.
 
-Two things make one runtime across nodes not yet the way to run remote-side agents:
+Two things keep runtimes over several nodes from being a way to run remote-side agents yet:
 
 - **One queue for every host.** AUTONMI builds each pipeline's agent options with
   `inference_queues=dict.fromkeys(hosts, queue)`: every host of the Batch runtime gets the pipeline's
@@ -74,42 +147,26 @@ Two things make one runtime across nodes not yet the way to run remote-side agen
 
 Remote-side agents have not yet run in one runtime across nodes.
 
-## One to N runtimes
+## The roadmap: AUTONMI 0.3.0
 
-One runtime across the allocation is the target. Several runtimes, one per node or one per group of
-nodes, each with its own campaign, stay a valid way to run, for reasons that hold after 0.3.0 too:
+Steps 1 to 4 make runtimes over several nodes work; steps 5 to 7 make the deployment a choice of the
+run.
 
-- **Failure isolation.** A campaign's populations run as one: when one population fails, the
-  campaign cancels the others and the run fails ([Failures](failures.md#a-population-that-fails)).
-  With a runtime per node, a failure ends that node's campaign only. Started as the Dragon guide
-  shows (`srun --kill-on-bad-exit=0`), the other nodes' campaigns run on.
-- **Independent campaigns.** Each runtime runs its own script, with its own settings, store, checks
-  and run directory. Separate experiments can share one allocation without sharing a run.
-- **Less work for one process.** For remote-side agents, a campaign's process runs every
-  population's agent host, runners and tool bridges, on one event loop
-  ([Remote-side agents](remote-agents.md#scale)). Several campaigns spread that work over several
-  processes, on several nodes.
+1. start one pipeline per host, each with its own input queue;
+2. map each host to its own pipeline's queue in `inference_queues`;
+3. put the tool bridges on an address every node of the runtime reaches;
+4. test on two nodes or more, on both engines, against one runtime per node;
+5. add the group size as a setting of the run;
+6. launch one runtime per group (today a job script starts one per node);
+7. add a summary across runtimes.
 
-What several runtimes cost:
-
-- Nothing sums the runs: each campaign writes its own `summary.json`, and you add them up yourself.
-- Agents of one campaign do not call agents of another.
-- Each runtime needs its own pipelines (remote-side), or its own model servers or share of them
-  (local-side).
-
-A runtime per group of nodes is the same choice at a coarser grain: each group runs one campaign, in
-one runtime across its nodes. For remote-side agents it needs the 0.3.0 work, as one runtime across
-nodes does.
-
-| Deployment | Local-side agents | Remote-side agents |
-|---|---|---|
-| One runtime across the allocation | runs today | AUTONMI 0.3.0 |
-| One runtime per node | runs today | runs today |
-| One runtime per group of nodes | not tested | AUTONMI 0.3.0 |
+The measurements that set the default size need runtimes over several nodes, so they come after the
+steps above, with 0.3.0 if there is time and after it if not. Until they are made, the default stays
+what runs today: one runtime per node.
 
 ## Both engines
 
-Both remote-side engines follow the same deployment, today and in the target:
+Both remote-side engines follow the same deployment, today and in the design:
 
 - `engine="dragon"`: RHAPSODY's `DragonAgentBackend`.
 - `engine="dragon-batch"`: RHAPSODY's `DragonBatchAgentBackend`, on Dragon's agent batch API.
@@ -130,3 +187,10 @@ network. In the runs measured in the [Dragon guide](../guides/dragon.md#one-runt
 single-node runtime on each node kept a single node's rate of model calls on 8 and on 32 nodes, and
 one runtime across 2 to 8 nodes made fewer calls per second than one node alone. AUTONMI does not keep
 a node's model calls on that node's servers within one runtime.
+
+| Deployment | Local-side agents | Remote-side agents |
+|---|---|---|
+| One runtime over the allocation (N = 1) | runs today | AUTONMI 0.3.0 |
+| One runtime per group of nodes | not tested | AUTONMI 0.3.0 |
+| One runtime per node (N = the nodes) | runs today | runs today |
+| A summary across runtimes | AUTONMI 0.3.0 | AUTONMI 0.3.0 |

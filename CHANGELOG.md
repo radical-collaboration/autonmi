@@ -105,9 +105,10 @@ AUTONMI's notable changes, newest first, in the format of [Keep a Changelog](htt
 - `examples/miniapp.py --chat-template-args JSON`: the chat-template arguments sent with every model call
   (`ModelSettings.thinking_off`), for a model whose template takes other arguments than Qwen3's. The parser
   takes only a JSON object and refuses any other value.
-- The documentation gains a page, Deployment on Dragon (`docs/concepts/deployment.md`): one Dragon runtime
-  across the allocation as the target, on the roadmap for 0.3.0; one runtime per node, as remote-side agents
-  run today, and why; and when several runtimes stay the right choice.
+- The documentation gains a page, Deployment on Dragon (`docs/concepts/deployment.md`): the design, 1 to N
+  Dragon runtimes, each over a group of nodes, chosen per run with a default, from one runtime over the whole
+  allocation to one per node; when one runtime fits and why several help at scale; one runtime per node, as
+  remote-side agents run today, and why; and the roadmap for 0.3.0.
 
 ### Changed
 

@@ -53,8 +53,9 @@ you start:
 
 A job of many nodes can also run one single-node runtime on each node, each with a campaign of its
 own, instead of one runtime across them. Remote-side agents run this way today, from a script of
-your own started the same way with the runtime `"local"`; one runtime across the allocation is the
-target, and [Deployment on Dragon](../concepts/deployment.md) says when each fits. Start the
+your own started the same way with the runtime `"local"`. This is one end of a range, from one
+runtime over the whole allocation to one per node: [Deployment on Dragon](../concepts/deployment.md)
+says when each fits. Start the
 mini-app under `dragon -s` once per node, as a task of one job step, each into its own run directory:
 
 ```bash

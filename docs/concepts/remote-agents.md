@@ -211,8 +211,8 @@ of their own, on one node for now:
   model calls would leave their agent's node: remote-side agents run on one node. On several nodes, run one campaign per node, each with its own Batch runtime
   and pipelines ([Dragon](../guides/dragon.md)): each runtime has one host, whose agents call the
   pipelines on their own node. One Batch runtime across nodes needs a pipeline per host, each host's
-  agents sending their calls to the pipeline on their own node: that is the target, on the roadmap for
-  AUTONMI 0.3.0 ([Deployment on Dragon](deployment.md)).
+  agents sending their calls to the pipeline on their own node: that is on the roadmap for AUTONMI
+  0.3.0, with runtimes over groups of nodes chosen per run ([Deployment on Dragon](deployment.md)).
 - **`max_live`.** Set the populations' `max_live` at scale. Its default, None, lets every agent of a
   population start at once. Under Dragon, the engine gives each agent's start `start_timeout_s`, 300 s
   by default: an agent that the Batch runtime has not started by then fails. Agents past `max_live`
