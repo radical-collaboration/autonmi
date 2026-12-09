@@ -21,7 +21,7 @@ Four pieces share the work:
   into the rows, the population's stats and the run's checks.
 
 Remote-side populations run in the campaign's process, as AsyncFlow blocks, as local ones do.
-RHAPSODY's agent contract and Flowgentic's owner are not in a release of either yet: without them
+RHAPSODY's agent contract and Flowgentic's runner for remote agents are not in a release of either yet: without them
 the campaign raises `ImportError` as it is made. The engine is Dragon's agents
 (`dragon.ai.agent.batch`, through RHAPSODY's `DragonAgentBackend`, or its `DragonBatchAgentBackend`,
 which runs them through Dragon's own agent batch API), with a Batch runtime and one vLLM

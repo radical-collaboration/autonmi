@@ -9,8 +9,8 @@ documentation is.
 |---|---|---|
 | [AsyncFlow](#asyncflow) | The application's graph: each population is a node; its simulations are tasks of its own engine | control |
 | [Flowgentic](#flowgentic) | The agent host and loop, task and MCP tools, the fleet client for model servers, the OpenTelemetry records | control |
-| [RHAPSODY](#rhapsody) | The backends: tasks on a thread pool or on Dragon; agents on Dragon's agent engines | the interface between |
-| [Dragon](#dragon) | The runtime on one node or several: processes, queues, placement, a distributed dictionary, inference pipelines and agents | ownership |
+| [RHAPSODY](#rhapsody) | The backends: tasks on a thread or process pool, or on Dragon; agents on Dragon's agent engines | the interface between |
+| [Dragon](#dragon) | The runtime on one node or several: processes, queues, placement, a distributed dictionary, inference pipelines and agents | ownership; control too, for its own agents |
 | [RaDEX](#radex) | The agents' state and the simulations' results, in Dragon's distributed dictionary | ownership |
 | [vLLM](#vllm) | The model servers | ownership |
 | [Workflow Mini-Apps](#workflow-mini-apps) | `MiniApp`: assembles and verifies a run of many engines | neither: checks |
@@ -104,8 +104,8 @@ one interface, and records what they did.
   remote-side agents: `DragonAgentBackend` (`engine="dragon"`) and `DragonBatchAgentBackend`
   (`engine="dragon-batch"`, on Dragon's agent batch API). A RHAPSODY `Session` holds the engine.
 - **Other backends:** `DragonVllmInferenceBackend` starts the vLLM inference pipelines of
-  remote-side agents; `DragonDataBackend` starts the distributed dictionary under RaDEX
-  (`autonmi._runtime`).
+  remote-side agents (`autonmi.remote`); `DragonDataBackend` starts the distributed dictionary under
+  RaDEX (`autonmi._runtime`).
 
 The agent contract and both Dragon agent backends are in no RHAPSODY release yet
 ([Remote-side agents](../concepts/remote-agents.md#what-it-needs)).
@@ -121,9 +121,11 @@ Python across nodes. AUTONMI uses these parts of it:
   objects, placed on nodes by hostname (`autonmi._runtime`, `autonmi._placement`).
 - **[Batch](https://dragonhpc.github.io/dragon/doc/_build/html/uses/batch.html):** the Batch runtime
   that runs Dragon's agents, through RHAPSODY's `DragonExecutionBackend`.
-- **[Agents](https://dragonhpc.github.io/dragon/doc/_build/html/uses/agent.html):** remote-side
-  agents are Dragon's agents, on its agent batch API (`dragon.ai.agent.batch`), through RHAPSODY's
-  agent backends.
+- **Agents:** remote-side agents are Dragon's agents, on its agent batch API
+  (`dragon.ai.agent.batch`), through RHAPSODY's agent backends. The agent batch API is in no Dragon
+  release yet ([Remote-side agents](../concepts/remote-agents.md#what-it-needs)); Dragon's
+  [agent framework guide](https://dragonhpc.github.io/dragon/doc/_build/html/uses/agent.html)
+  describes its released agent framework.
 - **[Inference pipelines](https://dragonhpc.github.io/dragon/doc/_build/html/uses/inference.html):**
   vLLM served across a runtime's GPUs, for remote-side agents.
 - **[The distributed dictionary](https://dragonhpc.github.io/dragon/doc/_build/html/ref/data/index.html):**

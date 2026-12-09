@@ -12,7 +12,7 @@ them, the model servers' counters.
 
 AUTONMI is assembled from building blocks: AsyncFlow, Flowgentic, RHAPSODY, Dragon, RaDEX, vLLM,
 Workflow Mini-Apps and a2a-hpc. It separates what runs an agent's loop from what hosts the agent,
-and sizes each deployment by how tightly the agents are coupled. The Design section says how, and
+and, in its design, sizes each deployment by how tightly the agents are coupled. The Design section says how, and
 why:
 
 - [Principles](design/principles.md): building blocks, control and ownership, the continuum of

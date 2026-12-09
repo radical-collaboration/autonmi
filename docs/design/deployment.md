@@ -10,7 +10,8 @@ agents run together), and one run directory. Its agents are local-side or remote
 - [Local-side agents](../concepts/populations.md) run their loop in AUTONMI's populations (under
   Dragon, each a Dragon process) and call OpenAI-compatible model servers.
 - [Remote-side agents](../concepts/remote-agents.md) run as Dragon's agents (`dragon.ai.agent.batch`),
-  in a Dragon Batch runtime, and call vLLM inference pipelines that Dragon runs.
+  in a Dragon Batch runtime, and call vLLM inference pipelines that Dragon runs. (For tests, the
+  engine can also be a factory's, such as RHAPSODY's echo engine.)
 
 In the design, a deployment is a set of N Dragon runtimes, each over a *partition* (a group of
 nodes), each running one campaign. N is chosen per run, from 1, one runtime over the whole
@@ -31,7 +32,8 @@ are the default at scale, even within one job:
   ([Failures](../concepts/failures.md#a-population-that-fails)).
 - **The control plane is sharded.** Each runtime's central services, and each campaign's process,
   handle a share of the machine's agents instead of all of them. For remote-side agents, a campaign's
-  process runs every population's runners, tool bridges and task tools on one event loop
+  process runs every population's runners and tool bridges on one event loop, and their task tools
+  beside it
   ([Remote-side agents](../concepts/remote-agents.md#scale)). AUTONMI has not measured how a Dragon
   runtime's own services scale to hundreds of nodes, nor millions of agents through one campaign's
   process.
@@ -43,9 +45,11 @@ are the default at scale, even within one job:
   across 2 to 8 nodes made fewer model calls per second than one node alone. Each agent's calls went
   to one server picked by a hash of its id, from the servers of every node, so most crossed the
   network. A single-node runtime on each node, with its own node's servers, kept a single node's rate
-  on 8 and on 32 nodes. This measures where the calls went, not a limit of Dragon. Within one runtime,
-  keeping calls on their node takes work: a queue per host for remote-side agents (AUTONMI 0.3.0),
-  and, for local-side agents, a fleet of each node's own servers, which AUTONMI does not build yet.
+  on 8 and on 32 nodes. These runs measure that layout, in which most model calls and the tool
+  services' traffic crossed nodes; they do not isolate a cost of Dragon across nodes. Within one
+  runtime, keeping calls on their node takes work: a queue per host for remote-side agents
+  (AUTONMI 0.3.0), and, for local-side agents, a fleet of each node's own servers, which AUTONMI does
+  not build yet.
 - **Partitions can differ:** in models, in vLLM or Dragon settings, in size and in lifetime.
 - **Beyond one job,** each piece needs a runtime of its own anyway: work at several facilities,
   allocations over time, and independent experiments that share an allocation.
@@ -58,12 +62,13 @@ are tightly coupled across it:
 - **Agents that call each other.** Calls between agents stay within a campaign
   ([Calls between agents](../concepts/calls.md)), so agents that must reach any other agent need one
   campaign, and so one runtime. Calls are local-side only today.
-- **Shared state.** A campaign has one store; agents in different runtimes share nothing.
+- **Shared state.** A campaign has one store; agents in different runtimes share no store.
 - **Steering from global results.** An application that decides its next steps from the results of
   every agent sees them all within one campaign, or, across partitions, only through a summary.
 - **Mixed resources.** A run that needs nodes of different kinds, such as GPU nodes for the models
-  and CPU nodes for simulations, uses them together only within one runtime, as partitions do not
-  share nodes. AUTONMI does not place work by kind of node yet ([Placement](../concepts/placement.md)).
+  and CPU nodes for simulations, uses them together within one runtime only for the work that
+  runtime places: populations, simulations and remote-side pipelines. Partitions do not share
+  nodes. Local-side agents' model servers run in a job of their own, outside any runtime. AUTONMI does not place work by kind of node yet ([Placement](../concepts/placement.md)).
 - **One view of the run.** One campaign has one store, one set of checks and one `summary.json`.
 
 ### What partitions cost
@@ -79,7 +84,8 @@ are tightly coupled across it:
 !!! note "Illustrative"
     This example shows how the principles combine. Parts of it do not exist yet: in-situ swarms of
     agents, model servers that Dragon places for local-side agents, remote-side runtimes over several
-    nodes, one workflow with agents of several kinds, and resuming a partition.
+    nodes, one workflow with agents of several kinds, a steering agent that works across runtimes,
+    and resuming a partition.
 
 ![An example deployment: one allocation with screening partitions, each a Dragon runtime, and one runtime per MD run with its in-situ swarm, all under a steering agent that reads the results across runtimes](../images/deployment-example.svg)
 
@@ -132,8 +138,8 @@ For remote-side agents, this is the plan for AUTONMI 0.3.0 ([Status and roadmap]
   plain HTTP with a bearer token, so the address must be on a network only the runtime's nodes reach
   ([Remote-side agents](../concepts/remote-agents.md#what-it-does-not-run)).
 - **Task tools stay on the campaign's node.** A remote-side population runs its task tools, such as
-  simulations, on RHAPSODY's Concurrent backend, in the campaign's process. Spreading them over the
-  partition is not part of this plan.
+  simulations, on RHAPSODY's Concurrent backend, from the campaign's process, on its node. Spreading
+  them over the partition is not part of this plan.
 
 Turns, from the campaign's process to the agents, and tool calls, back to it, cross the network for
 agents on the partition's other nodes. Model calls do not. Nothing crosses from one partition to

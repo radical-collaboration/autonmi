@@ -18,8 +18,8 @@ AUTONMI is assembled from building blocks, each with one capability and one inte
 - vLLM serves the models.
 
 AUTONMI composes them into a campaign, and adds what none of them has alone: populations of agents,
-their placement on nodes and GPUs, the run's records and its checks. A block can give way to another
-with the same interface. [Building blocks](building-blocks.md) describes each one, the interface
+their placement on nodes and GPUs, the run's records and its checks. Some blocks are seams: another
+tool with the same interface can take their place, today or after some work. [Building blocks](building-blocks.md) describes each one, the interface
 AUTONMI uses, and which blocks another tool can replace.
 
 ## Control and ownership
@@ -29,12 +29,12 @@ Two questions about an agent have different answers:
 - **Control:** what runs the agent's loop. When it calls the model, which server, and under what
   limits; which tool it calls and where that runs; when it suspends, resumes or retries; whether its
   output is accepted.
-- **Ownership:** which runtime or process hosts the agent and its state.
+- **Ownership:** which runtime or process hosts the agent, its state, and the resources it calls.
 
 Control needs to know the application: its graph, and how the graph changes at run time. Ownership
 needs to know the resources. So the design places control near the application (AUTONMI, Flowgentic,
-AsyncFlow) and ownership near the resources (Dragon, RaDEX, the model servers). Each layer does one
-of the two, and the layers meet at an interface.
+AsyncFlow) and ownership near the resources (Dragon, RaDEX, the model servers). A layer does
+control, ownership, or both, and the layers meet at an interface.
 
 A layer near the application can act on what it knows of the workflow:
 
@@ -66,16 +66,22 @@ is a point on that continuum:
 
 At every point, AUTONMI keeps the agents' lifecycle and their place in the campaign: it starts and
 stops them through Flowgentic's agent host, records each one, and checks the run. Each point suits
-different work. Local-side agents bring the application's own loop, tools and limits. Dragon's agents
-run beside Dragon's inference pipelines and memory, which can suit agents coupled tightly to each
-other and to data in that memory. In the design, one workflow can have agents at several points.
+different work. Local-side agents bring the application's own loop, tools and limits, as above.
+Dragon's agents keep their loop beside the resources:
+
+- each agent's options take one inference queue per host (`inference_queues`), so that its model
+  calls can stay on its node;
+- the agents run in Dragon's Batch runtime, on the same nodes as Dragon's inference pipelines, which
+  can suit agents coupled tightly to each other and to data in Dragon's memory.
+
+In the design, one workflow can have agents at several points.
 Today a campaign's populations are all of one kind.
 
 ## Coupling decides the deployment
 
-With control above the runtime, the number of Dragon runtimes is a choice of the deployment, and
-coupling makes it. Where agents are tightly coupled across the allocation, one runtime is the right
-unit. AUTONMI's design assumes that at scale most workflows are loosely coupled: an agent works with
+Because AUTONMI keeps every agent's lifecycle and place in the campaign, the number of Dragon
+runtimes is a choice of the deployment, and coupling makes it. Where agents are tightly coupled
+across the allocation, one runtime is the right unit. AUTONMI's design assumes that at scale most workflows are loosely coupled: an agent works with
 its own node's model and simulations, and only steering and results cross between nodes. So
 partitions, each a runtime of its own, are the default at scale, even within one job.
 [Deployment on Dragon](deployment.md) develops this, and [Status and roadmap](status.md) says what

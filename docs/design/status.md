@@ -58,8 +58,8 @@ deployment a choice of the run.
 7. add a summary across runtimes.
 
 The measurements that set the default size come after steps 1 to 4, which they need, and 0.3.0 does
-not wait for them. In 0.3.0 the default partition size will be one node, what runs today, until the
-measurements set it.
+not wait for them. Until they set the default size, remote-side agents keep one node per partition
+by default, and local-side agents one runtime across the allocation, as today.
 
 ## Measurements
 

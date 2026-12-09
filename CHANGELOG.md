@@ -107,7 +107,7 @@ AUTONMI's notable changes, newest first, in the format of [Keep a Changelog](htt
   takes only a JSON object and refuses any other value.
 - The documentation gains a Design section (`docs/design/`), between Getting started and Concepts, with three new
   diagrams. Principles: building blocks, control of an agent's loop and ownership of its host, the continuum of
-  agents, and coupling. Deployment on Dragon, moved from Concepts: 1 to N Dragon runtimes, each over a partition
+  agents, and coupling. Deployment on Dragon: 1 to N Dragon runtimes, each over a partition
   of nodes, sized by coupling, with partitions the default at scale; an illustrative example; choosing N; and how a
   runtime over several nodes works. Building blocks: AsyncFlow, Flowgentic, RHAPSODY, Dragon, RaDEX, vLLM, Workflow
   Mini-Apps and a2a-hpc, each with the interface AUTONMI uses and a link to its documentation; the stack diagram,
