@@ -224,7 +224,7 @@ async def run_population(
     `app/calls-p<index>.jsonl`, a record of each call its agents made into
     `populations/p<index>/calls-made.jsonl`, and adds `CALL_COUNTS` to its agents' rows.
 
-    With `cfg.remote`, its agents run on the remote side (`autonmi.remote`): Flowgentic's owner of
+    With `cfg.remote`, its agents run on the remote side (`autonmi.remote`): Flowgentic's runner for
     remote agents runs each one on the campaign's agent backend, `agents`, in place of the fleet and
     the loop. It adds `REMOTE_ROW_FIELDS` to its agents' rows, and a `remote` section to its stats.
 

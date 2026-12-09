@@ -70,7 +70,7 @@ with `can_be_called` ([Calls between agents](../concepts/calls.md)).
 ## `RemoteAgents`
 
 `autonmi.remote.RemoteAgents`, how the populations run their agents on the remote side. Experimental;
-it needs RHAPSODY's agent contract and Flowgentic's owner of remote agents and tool bridge, which no
+it needs RHAPSODY's agent contract and Flowgentic's runner for remote agents and its tool bridge, which no
 release has yet ([Remote-side agents](../concepts/remote-agents.md)).
 
 | Field | Default | What it sets |

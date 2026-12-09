@@ -31,7 +31,7 @@ Two pieces that no release has yet:
   uv pip install --no-deps --reinstall -r requirements-remote.txt
   ```
 
-- **Flowgentic's owner of remote agents** (`flowgentic.remote`): `RemoteRunner`, the runner that
+- **Flowgentic's runner for remote agents** (`flowgentic.remote`): `RemoteRunner`, which
   Flowgentic's agent host drives for each remote-side agent, and `ToolBridge`, which serves an agent's
   tools to the engine over MCP. `requirements-remote.txt` pins the Flowgentic commit AUTONMI is tested
   with. That commit reports an older version than AUTONMI requires, but it has all of the release that
