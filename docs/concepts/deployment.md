@@ -23,7 +23,8 @@ In short:
 - **The roadmap.** AUTONMI 0.3.0 makes runtimes over several nodes work for remote-side agents, lets
   a run set the group size, and adds a summary across runtimes.
 
-The page is mostly about remote-side agents; [local-side agents](#local-side-agents) are at the end.
+The page is mostly about remote-side agents; [local-side agents](#local-side-agents) and
+[Flowgentic's part](#flowgentics-part) are at the end.
 
 ## The design: 1 to N runtimes, chosen per run
 
@@ -207,3 +208,59 @@ a node's model calls on that node's servers within one runtime.
 | One runtime per group of nodes | not tested | AUTONMI 0.3.0 |
 | One runtime per node (N = the number of nodes) | runs today | runs today |
 | A summary across runtimes | AUTONMI 0.3.0 | AUTONMI 0.3.0 |
+
+## Flowgentic's part
+
+Two things decide how an agent runs: what runs its loop (its model calls, tool calls, suspensions
+and retries), and which runtime or process hosts it. AUTONMI builds its agents on
+[Flowgentic](https://github.com/stride-research/flowgentic/blob/main/docs/architecture.md), which
+holds an agent's clients and, for local-side agents, runs its loop. Under Dragon, Dragon hosts the
+processes.
+
+- **The model servers.** Flowgentic's fleet (`flowgentic.fleet.Fleet`) sends an agent's model calls
+  to model server replicas: it keeps each agent on one replica, admits calls under each replica's
+  caps, and waits out a replica that goes away.
+- **The tools.** Its tool runtime (`ToolRuntime`) runs task tools as RHAPSODY tasks and calls MCP
+  tools, in the agent's process or through the
+  [tool service](https://github.com/stride-research/flowgentic/blob/main/docs/features/tool-service.md),
+  one process that calls MCP tools for many agent processes.
+- **State.** A key-value store keeps a suspended agent's state.
+
+The application makes these clients and passes them in, so the same agent code runs on a laptop
+and on an allocation under Dragon.
+
+- **Local-side agents.** Flowgentic's agent loop (`LoopRunner`) runs each agent, in its
+  population's process. Under Dragon (`runtime="dragon"`), Dragon places those processes over the
+  nodes ([Placement](placement.md)). The model servers run outside Dragon today.
+- **Remote-side agents**
+  ([`flowgentic.remote`](https://github.com/stride-research/flowgentic/blob/main/docs/features/remote-agents.md),
+  experimental). Dragon's agents run each turn's model calls and tool calls, and keep the agent's
+  conversation while it lives. Flowgentic's `RemoteRunner` starts and stops each agent, sends its
+  turns, and keeps them in a store; its `ToolBridge` serves the population's tools to the agents
+  over MCP.
+
+What Flowgentic brings to 1 to N runtimes:
+
+- **Model servers shared by several runtimes.** For local-side agents,
+  `Fleet(process=(index, processes))` splits each replica's caps exactly among agent processes, which agree on their parts
+  without talking to each other
+  ([Many agent processes](https://github.com/stride-research/flowgentic/blob/main/docs/features/fleet.md#many-agent-processes)).
+  With the processes numbered across every runtime, several runtimes could share the same model
+  servers within their caps. AUTONMI does not do this yet: it gives each population a share of the
+  caps within one campaign (`share`), and has not tested processes numbered across runtimes.
+- **Records that outlive a runtime.** Flowgentic's `Campaign` (`flowgentic.campaign`) keeps a
+  durable record of a campaign's agents, in a store that outlives the process, the job and the
+  allocation ([Campaigns](https://github.com/stride-research/flowgentic/blob/main/docs/features/campaigns.md)).
+  One process holds a Flowgentic campaign at a time: a later one that opens it makes the earlier
+  one stale. So each runtime would hold a campaign of its own. Their records can share one store, on
+  a filesystem every job sees or behind Flowgentic's store service, for a summary across runtimes to
+  read. AUTONMI's campaigns do not use Flowgentic's `Campaign` yet, and several runtimes writing one
+  store has not been tested.
+- **Tool bridges that other nodes reach.** `ToolBridge` takes the address it listens on (`host`)
+  and the one it names in the agents' URLs (`advertise`), which a bridge reached from other nodes
+  needs ([step 3 of the roadmap](#the-roadmap-autonmi-030)). AUTONMI passes it `host` today
+  (`RemoteAgents.bridge_host`).
+
+An idea, not planned: the fleet calls each model server through a transport
+(`flowgentic.fleet.Transport`). A transport over Dragon's inference queues would let local-side
+agents call Dragon's inference pipelines without HTTP.
