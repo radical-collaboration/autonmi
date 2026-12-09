@@ -17,7 +17,7 @@ AUTONMI's notable changes, newest first, in the format of [Keep a Changelog](htt
 - Remote-side agents, experimental (`autonmi.remote`, `PopulationConfig.remote`): a campaign's populations can
   run their agents on an agent backend of RHAPSODY's, the engine, which holds each agent's conversation and
   makes its model calls. The campaign starts one engine, from a `"module:factory"`, in a RHAPSODY `Session` in
-  its process; each population runs its agents on Flowgentic's agent host with Flowgentic's owner of remote
+  its process; each population runs its agents on Flowgentic's agent host with Flowgentic's runner for remote
   agents as their runner, which starts each agent from the spec AUTONMI builds out of the application's
   `ToolAgent`, sends its input as one turn and its nudge as a second, and stops it however it ends. The engine
   bounds the model calls per turn, so a nudged agent may make up to twice its `max_model_calls`. An agent's
@@ -27,8 +27,8 @@ AUTONMI's notable changes, newest first, in the format of [Keep a Changelog](htt
   `REMOTE_ROW_FIELDS` (turns, token counts, partial usage, an ended session, the pipeline), `population.json`
   a `remote` section (with the turns without usage under `"dragon-batch"`, `usage_missing`), and the run four checks
   (`remote_agents_stopped`, `remote_turns_reported_once`,
-  `remote_usage_complete`, `remote_tools_served`). It needs RHAPSODY's agent contract and Flowgentic's owner
-  of remote agents and tool bridge, which no release has yet (`requirements-remote.txt` pins both commits;
+  `remote_usage_complete`, `remote_tools_served`). It needs RHAPSODY's agent contract and Flowgentic's runner
+  for remote agents and tool bridge, which no release has yet (`requirements-remote.txt` pins both commits;
   without them, the tests of remote-side agents skip).
   On Dragon's engine (`engine="dragon"`) the campaign starts a Dragon Batch runtime (`batch`), a vLLM
   inference pipeline per `Pipeline` (RHAPSODY's `DragonVllmInferenceBackend`, in async streaming by default),
@@ -105,6 +105,15 @@ AUTONMI's notable changes, newest first, in the format of [Keep a Changelog](htt
 - `examples/miniapp.py --chat-template-args JSON`: the chat-template arguments sent with every model call
   (`ModelSettings.thinking_off`), for a model whose template takes other arguments than Qwen3's. The parser
   takes only a JSON object and refuses any other value.
+- The documentation gains a Design section (`docs/design/`), between Getting started and Concepts, with three new
+  diagrams. Principles: building blocks, control of an agent's loop and ownership of its host, the continuum of
+  agents, and coupling. Deployment on Dragon: 1 to N Dragon runtimes, each over a partition
+  of nodes, sized by coupling, with partitions the default at scale; an illustrative example; choosing N; and how a
+  runtime over several nodes works. Building blocks: AsyncFlow, Flowgentic, RHAPSODY, Dragon, RaDEX, vLLM, Workflow
+  Mini-Apps and a2a-hpc, each with the interface AUTONMI uses and a link to its documentation; the stack diagram,
+  which moves here from the home page, now tags each layer with control or ownership. Status and roadmap: what runs
+  today, the 0.3.0 steps, and the measurements to make. Docs, docstrings and comments now call `flowgentic.remote`
+  Flowgentic's runner for remote agents, not its owner.
 
 ### Changed
 

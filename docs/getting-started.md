@@ -51,7 +51,7 @@ uv pip install -r requirements-calls.txt
 ```
 
 For [remote-side agents](concepts/remote-agents.md), experimental, install RHAPSODY's agent contract
-and Flowgentic's owner of remote agents, without their dependencies. They are commits, not releases,
+and Flowgentic's runner for remote agents, without their dependencies. They are commits, not releases,
 that replace the releases' code, so give them an environment of their own. RHAPSODY's commit reports
 the release's version, so force the reinstall:
 

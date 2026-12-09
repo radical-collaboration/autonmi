@@ -1,7 +1,7 @@
 """Remote-side agents (`autonmi.remote`), on RHAPSODY's echo engine, in campaigns in this process; and on
 a stand-in for RHAPSODY's Dragon backends, and on Dragon itself under `AUTONMI_DRAGON_TEST=1`.
 
-They need RHAPSODY's agent contract and its echo engine, and Flowgentic's owner of remote agents and
+They need RHAPSODY's agent contract and its echo engine, and Flowgentic's runner for remote agents and
 its tool bridge (`flowgentic.remote`), which no release of either has yet: without them they skip
 (requirements-remote.txt installs them).
 """
@@ -25,7 +25,7 @@ import pytest
 
 pytest.importorskip("rhapsody.backends.agents", reason="needs RHAPSODY's agent contract: requirements-remote.txt")
 pytest.importorskip("rhapsody.testing.echo_agent", reason="needs RHAPSODY's echo engine: requirements-remote.txt")
-pytest.importorskip("flowgentic.remote", reason="needs Flowgentic's owner of remote agents: requirements-remote.txt")
+pytest.importorskip("flowgentic.remote", reason="needs Flowgentic's runner for remote agents: requirements-remote.txt")
 
 import flowgentic.remote as _owner
 import remote_toys

@@ -71,7 +71,7 @@ jobs:
           echo "Line coverage of autonmi on Python ${{ matrix.python-version }}, pytest process only: $(coverage report --format=total)%" >> "$GITHUB_STEP_SUMMARY"
 
   tests-remote:
-    # The whole suite with RHAPSODY's agent contract and Flowgentic's owner of remote agents and tool bridge,
+    # The whole suite with RHAPSODY's agent contract and Flowgentic's runner for remote agents and its tool bridge,
     # which no release has yet, so that the tests of remote-side agents (tests/test_remote.py) run, with
     # Flowgentic's own runner: both at requirements-remote.txt's commits, put over their releases without their
     # dependencies. The other tests show what those commits change.

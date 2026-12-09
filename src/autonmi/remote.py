@@ -9,7 +9,7 @@ Four pieces share the work:
 
 - **The campaign** holds one engine for all its populations, in a RHAPSODY `Session` of its own, in
   the campaign's process (`AgentService`), from `Campaign.start_services` until `stop_services`.
-- **Flowgentic's owner of remote agents**, `flowgentic.remote.RemoteRunner`, is the population's
+- **Flowgentic's runner for remote agents**, `flowgentic.remote.RemoteRunner`, is the population's
   runner on Flowgentic's agent host: for each agent it builds the agent's spec with AUTONMI's factory,
   starts the agent, sends its turns, and stops it when it ends, however it ends.
 - **Flowgentic's tool bridge**, `flowgentic.remote.ToolBridge`, serves the agent's tools to the engine
@@ -21,7 +21,7 @@ Four pieces share the work:
   into the rows, the population's stats and the run's checks.
 
 Remote-side populations run in the campaign's process, as AsyncFlow blocks, as local ones do.
-RHAPSODY's agent contract and Flowgentic's owner are not in a release of either yet: without them
+RHAPSODY's agent contract and Flowgentic's runner for remote agents are not in a release of either yet: without them
 the campaign raises `ImportError` as it is made. The engine is Dragon's agents
 (`dragon.ai.agent.batch`, through RHAPSODY's `DragonAgentBackend`, or its `DragonBatchAgentBackend`,
 which runs them through Dragon's own agent batch API), with a Batch runtime and one vLLM
@@ -294,7 +294,7 @@ def require(remote: RemoteAgents | None = None) -> None:
     """Raise `ImportError`, saying what to install, unless RHAPSODY's and Flowgentic's pieces are there.
 
     Remote-side agents need RHAPSODY's agent contract (`rhapsody.backends.agents`) and Flowgentic's
-    owner of remote agents (`flowgentic.remote`). Neither is in a release yet. With `remote`, also
+    runner for remote agents (`flowgentic.remote`). Neither is in a release yet. With `remote`, also
     import what its `engine` and `assign` name, so that a name that is wrong fails here, before
     anything starts; Dragon's engine needs RHAPSODY's Dragon backends, with `aiohttp`, which they
     import (not RHAPSODY's `ai` or `dragon` extras, which install Dragon from PyPI over the site's
@@ -319,7 +319,7 @@ def require(remote: RemoteAgents | None = None) -> None:
         import flowgentic.remote  # noqa: F401
     except ImportError as exc:
         raise ImportError(
-            "remote-side agents need Flowgentic's owner of remote agents (flowgentic.remote), which no "
+            "remote-side agents need Flowgentic's runner for remote agents (flowgentic.remote), which no "
             "Flowgentic release has yet: install Flowgentic at the commit requirements-remote.txt pins"
         ) from exc
     if remote is not None:

@@ -1,17 +1,19 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="950" viewBox="0 0 1200 950" font-family="Helvetica Neue, Helvetica, Arial, sans-serif">
-  <title>Where AUTONMI sits: the systems it runs on, and which of them another tool can replace</title>
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="976" viewBox="0 0 1200 976" font-family="Helvetica Neue, Helvetica, Arial, sans-serif">
+  <title>Where AUTONMI sits: the systems it runs on, which hold control and which ownership, and which of them another tool can replace</title>
   <defs>
     <marker id="ag" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" orient="auto-start-reverse">
       <path d="M0,0 L10,5 L0,10 z" fill="#555"/>
     </marker>
   </defs>
-  <rect width="1200" height="950" fill="#ffffff"/>
+  <rect width="1200" height="976" fill="#ffffff"/>
 
   <!-- Title and key -->
   <text x="40" y="46" font-size="26" font-weight="bold" fill="#111">Where AUTONMI sits</text>
-  <text x="40" y="76" font-size="16" fill="#666">The systems AUTONMI 0.1.0 runs on. Each box is a whole system; each arrow means "uses". A blue box is a seam,</text>
+  <text x="40" y="76" font-size="16" fill="#666">The systems AUTONMI runs on. Each box is a whole system; each arrow means "uses". A blue box is a seam,</text>
   <text x="40" y="98" font-size="16" fill="#666">named by its interface: the tool in it is the one AUTONMI ships, an example of the layer.</text>
 
+  <text x="40" y="120" font-size="16" fill="#666">A grey tag says whether a layer runs the agents' loop (control) or hosts the agents and their state (ownership).</text>
+  <g transform="translate(0,26)">
   <rect x="40" y="118" width="30" height="18" rx="3" fill="none" stroke="#111" stroke-width="2"/>
   <text x="80" y="132" font-size="15" fill="#444">fixed: AUTONMI is built on it</text>
   <rect x="310" y="118" width="30" height="18" rx="3" fill="none" stroke="#1f5fbf" stroke-width="2"/>
@@ -35,12 +37,12 @@
   <text x="90" y="337" font-size="15" fill="#444">the run's rows, records and checks</text>
 
   <!-- Workflow Mini-Apps -->
-  <rect x="760" y="260" width="400" height="90" rx="8" fill="none" stroke="#111" stroke-width="2"/>
-  <text x="780" y="290" font-size="18" font-weight="bold" fill="#111">Workflow Mini-Apps <tspan font-weight="normal" font-size="15" fill="#666">· optional per run</tspan></text>
-  <text x="780" y="316" font-size="15" fill="#444">MiniApp: assembles a run of many engines,</text>
-  <text x="780" y="337" font-size="15" fill="#444">and verifies it</text>
-  <path d="M622,305 H756" fill="none" stroke="#555" stroke-width="1.6" marker-end="url(#ag)"/>
-  <text x="689" y="297" font-size="14" fill="#555" text-anchor="middle">checks</text>
+  <rect x="720" y="260" width="440" height="90" rx="8" fill="none" stroke="#111" stroke-width="2"/>
+  <text x="740" y="290" font-size="18" font-weight="bold" fill="#111">Workflow Mini-Apps <tspan font-weight="normal" font-size="15" fill="#666">· optional per run</tspan></text>
+  <text x="740" y="316" font-size="15" fill="#444">MiniApp: assembles a run of many engines,</text>
+  <text x="740" y="337" font-size="15" fill="#444">and verifies it</text>
+  <path d="M622,305 H716" fill="none" stroke="#555" stroke-width="1.6" marker-end="url(#ag)"/>
+  <text x="669" y="297" font-size="14" fill="#555" text-anchor="middle">checks</text>
 
   <!-- AUTONMI uses the runtime directly: processes, queues, placement -->
   <path d="M68,305 H48 V884 H66" fill="none" stroke="#555" stroke-width="1.6" marker-end="url(#ag)"/>
@@ -58,28 +60,28 @@
   <text x="90" y="537" font-size="15" fill="#444">task tools as AsyncFlow tasks</text>
 
   <!-- Model servers -->
-  <rect x="760" y="371" width="400" height="72" rx="8" fill="none" stroke="#1f5fbf" stroke-width="2"/>
-  <text x="780" y="394" font-size="17" font-weight="bold" fill="#1f5fbf">Model servers <tspan font-weight="normal" font-size="15">· OpenAI-compatible HTTP</tspan></text>
-  <text x="780" y="416" font-size="15" fill="#444">e.g. vLLM, in a job of its own</text>
-  <text x="780" y="435" font-size="14" fill="#777">or the application's stub, for tests</text>
-  <path d="M622,459 H666 V407 H756" fill="none" stroke="#555" stroke-width="1.6" marker-end="url(#ag)"/>
-  <text x="709" y="400" font-size="13" fill="#555" text-anchor="middle">model calls</text>
+  <rect x="720" y="371" width="440" height="72" rx="8" fill="none" stroke="#1f5fbf" stroke-width="2"/>
+  <text x="740" y="394" font-size="17" font-weight="bold" fill="#1f5fbf">Model servers <tspan font-weight="normal" font-size="15">· OpenAI-compatible</tspan></text>
+  <text x="740" y="416" font-size="15" fill="#444">e.g. vLLM over HTTP, in a job of its own</text>
+  <text x="740" y="435" font-size="14" fill="#777">or the application's stub, for tests</text>
+  <path d="M622,459 H650 V407 H716" fill="none" stroke="#555" stroke-width="1.6" marker-end="url(#ag)"/>
+  <text x="683" y="400" font-size="13" fill="#555" text-anchor="middle">model calls</text>
 
   <!-- Store -->
-  <rect x="760" y="449" width="400" height="72" rx="8" fill="none" stroke="#1f5fbf" stroke-width="2" stroke-dasharray="6 4"/>
-  <text x="780" y="472" font-size="17" font-weight="bold" fill="#1f5fbf">Store <tspan font-weight="normal" font-size="15">· Flowgentic's KeyValueStore</tspan></text>
-  <text x="780" y="494" font-size="15" fill="#444">e.g. RaDEX, on Dragon's distributed dictionary</text>
-  <text x="780" y="513" font-size="14" fill="#777">AUTONMI opens RaDEX, or a dictionary locally</text>
-  <path d="M622,485 H756" fill="none" stroke="#555" stroke-width="1.6" marker-end="url(#ag)"/>
-  <text x="709" y="478" font-size="13" fill="#555" text-anchor="middle">state</text>
+  <rect x="720" y="449" width="440" height="72" rx="8" fill="none" stroke="#1f5fbf" stroke-width="2" stroke-dasharray="6 4"/>
+  <text x="740" y="472" font-size="17" font-weight="bold" fill="#1f5fbf">Store <tspan font-weight="normal" font-size="15">· Flowgentic's KeyValueStore</tspan></text>
+  <text x="740" y="494" font-size="15" fill="#444">e.g. RaDEX, on Dragon's distributed dictionary</text>
+  <text x="740" y="513" font-size="14" fill="#777">AUTONMI opens RaDEX, or a dictionary locally</text>
+  <path d="M622,485 H716" fill="none" stroke="#555" stroke-width="1.6" marker-end="url(#ag)"/>
+  <text x="683" y="478" font-size="13" fill="#555" text-anchor="middle">state</text>
 
   <!-- MCP servers -->
-  <rect x="760" y="527" width="400" height="72" rx="8" fill="none" stroke="#1f5fbf" stroke-width="2"/>
-  <text x="780" y="550" font-size="17" font-weight="bold" fill="#1f5fbf">MCP servers <tspan font-weight="normal" font-size="15">· MCP, by URL</tspan></text>
-  <text x="780" y="572" font-size="15" fill="#444">the application's own</text>
-  <text x="780" y="591" font-size="14" fill="#777">called through AUTONMI's tool services</text>
-  <path d="M622,511 H666 V563 H756" fill="none" stroke="#555" stroke-width="1.6" marker-end="url(#ag)"/>
-  <text x="709" y="556" font-size="13" fill="#555" text-anchor="middle">MCP calls</text>
+  <rect x="720" y="527" width="440" height="72" rx="8" fill="none" stroke="#1f5fbf" stroke-width="2"/>
+  <text x="740" y="550" font-size="17" font-weight="bold" fill="#1f5fbf">MCP servers <tspan font-weight="normal" font-size="15">· MCP, by URL</tspan></text>
+  <text x="740" y="572" font-size="15" fill="#444">the application's own</text>
+  <text x="740" y="591" font-size="14" fill="#777">called through AUTONMI's tool services</text>
+  <path d="M622,511 H650 V563 H716" fill="none" stroke="#555" stroke-width="1.6" marker-end="url(#ag)"/>
+  <text x="683" y="556" font-size="13" fill="#555" text-anchor="middle">MCP calls</text>
 
   <path d="M230,558 V586" fill="none" stroke="#555" stroke-width="1.6" marker-end="url(#ag)"/>
   <text x="242" y="578" font-size="14" fill="#555">task tools</text>
@@ -109,8 +111,24 @@
   <text x="90" y="912" font-size="14" fill="#777">a campaign's runtime is one of these two</text>
 
   <!-- Remote-side agents: not in this release -->
-  <rect x="760" y="836" width="400" height="96" rx="8" fill="none" stroke="#999" stroke-width="1.4" stroke-dasharray="5 4"/>
-  <text x="780" y="864" font-size="17" font-weight="bold" fill="#666">Remote-side agents <tspan font-weight="normal" font-size="15" fill="#777">· not in 0.1.0</tspan></text>
-  <text x="780" y="889" font-size="15" fill="#777">experimental: agents as sessions of an agent</text>
-  <text x="780" y="912" font-size="15" fill="#777">runtime, such as <tspan font-family="Menlo, monospace" font-size="14">dragon.ai.agent.batch</tspan></text>
+  <rect x="720" y="836" width="440" height="96" rx="8" fill="none" stroke="#999" stroke-width="1.4" stroke-dasharray="5 4"/>
+  <text x="740" y="864" font-size="17" font-weight="bold" fill="#666">Remote-side agents</text>
+  <text x="740" y="889" font-size="15" fill="#777">experimental: agents as sessions of an agent</text>
+  <text x="740" y="912" font-size="15" fill="#777">runtime, such as <tspan font-family="Menlo, monospace" font-size="14">dragon.ai.agent.batch</tspan></text>
+  <!-- Control and ownership -->
+  <rect x="530" y="272" width="76" height="22" rx="11" fill="none" stroke="#888" stroke-width="1.2"/>
+  <text x="568.0" y="288" font-size="13" fill="#555" text-anchor="middle">control</text>
+  <rect x="530" y="392" width="76" height="22" rx="11" fill="none" stroke="#888" stroke-width="1.2"/>
+  <text x="568.0" y="408" font-size="13" fill="#555" text-anchor="middle">control</text>
+  <rect x="530" y="602" width="76" height="22" rx="11" fill="none" stroke="#888" stroke-width="1.2"/>
+  <text x="568.0" y="618" font-size="13" fill="#555" text-anchor="middle">control</text>
+  <rect x="514" y="848" width="92" height="22" rx="11" fill="none" stroke="#888" stroke-width="1.2"/>
+  <text x="560.0" y="864" font-size="13" fill="#555" text-anchor="middle">ownership</text>
+  <rect x="1058" y="379" width="92" height="22" rx="11" fill="none" stroke="#888" stroke-width="1.2"/>
+  <text x="1104" y="395" font-size="13" fill="#555" text-anchor="middle">ownership</text>
+  <rect x="1058" y="457" width="92" height="22" rx="11" fill="none" stroke="#888" stroke-width="1.2"/>
+  <text x="1104" y="473" font-size="13" fill="#555" text-anchor="middle">ownership</text>
+  <rect x="998" y="846" width="152" height="22" rx="11" fill="none" stroke="#888" stroke-width="1.2"/>
+  <text x="1074" y="862" font-size="13" fill="#555" text-anchor="middle">control and ownership</text>
+  </g>
 </svg>

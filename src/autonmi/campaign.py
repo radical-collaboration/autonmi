@@ -167,7 +167,7 @@ class Campaign:
         NotImplementedError: Remote-side populations with the runtime `"dragon"`, which is not wired in
             yet (Dragon's engine runs with the runtime `"local"`, under the Dragon launcher).
         ImportError: With `calls`, a2a-hpc is missing, or not a version AUTONMI supports; with
-            remote-side populations, RHAPSODY's agent contract or Flowgentic's owner of remote
+            remote-side populations, RHAPSODY's agent contract or Flowgentic's runner for remote
             agents is missing.
 
     Attributes:

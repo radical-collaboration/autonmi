@@ -1,0 +1,75 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="640" viewBox="0 0 1200 640" font-family="Helvetica Neue, Helvetica, Arial, sans-serif">
+  <title>The continuum of agents: for each kind, what runs its loop and what hosts it, with AUTONMI keeping every agent's lifecycle and place in the campaign</title>
+  <defs>
+    <marker id="ag" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#555"/>
+    </marker>
+  </defs>
+  <rect width="1200" height="640" fill="#ffffff"/>
+
+  <!-- Title -->
+  <text x="40" y="46" font-size="26" font-weight="bold" fill="#111">A continuum of agents</text>
+  <text x="40" y="76" font-size="16" fill="#666">For each kind of agent: what runs its loop (control), and what hosts it (ownership).</text>
+  <text x="40" y="98" font-size="16" fill="#666">Every box names the layer that does it. The kinds are points of one design space, not a ranking.</text>
+
+  <!-- AUTONMI, across every kind -->
+  <rect x="200" y="122" width="970" height="70" rx="8" fill="none" stroke="#111" stroke-width="2"/>
+  <text x="220" y="150" font-size="18" font-weight="bold" fill="#111">AUTONMI <tspan font-weight="normal" font-size="15" fill="#666">· for every kind of agent</tspan></text>
+  <text x="220" y="176" font-size="15" fill="#444">starts and stops the agents through Flowgentic's agent host, records each one, and checks the run</text>
+  <path d="M355,194 V224" fill="none" stroke="#555" stroke-width="1.6" marker-end="url(#ag)"/>
+  <path d="M685,194 V224" fill="none" stroke="#555" stroke-width="1.6" marker-end="url(#ag)"/>
+  <path d="M1015,194 V224" fill="none" stroke="#555" stroke-width="1.6" marker-end="url(#ag)"/>
+
+  <!-- Column heads -->
+  <text x="355" y="250" font-size="17" font-weight="bold" fill="#222" text-anchor="middle">Local-side, local runtime</text>
+  <text x="685" y="250" font-size="17" font-weight="bold" fill="#222" text-anchor="middle">Local-side, under Dragon</text>
+  <text x="1015" y="250" font-size="17" font-weight="bold" fill="#222" text-anchor="middle">Remote-side</text>
+
+  <!-- Row labels -->
+  <text x="40" y="306" font-size="17" font-weight="bold" fill="#222">runs the loop</text>
+  <text x="40" y="330" font-size="15" fill="#666">control</text>
+  <text x="40" y="446" font-size="17" font-weight="bold" fill="#222">hosts the agent</text>
+  <text x="40" y="470" font-size="15" fill="#666">ownership</text>
+  <line x1="40" y1="372" x2="1170" y2="372" stroke="#ccc" stroke-width="1" stroke-dasharray="4 4"/>
+
+  <!-- Control row -->
+  <rect x="200" y="270" width="310" height="86" rx="6" fill="none" stroke="#444" stroke-width="1.5"/>
+  <text x="218" y="300" font-size="16" font-weight="bold" fill="#222">Flowgentic</text>
+  <text x="218" y="324" font-size="15" fill="#444">its loop, in the population;</text>
+  <text x="218" y="344" font-size="15" fill="#444">the fleet calls the model servers</text>
+
+  <rect x="530" y="270" width="310" height="86" rx="6" fill="none" stroke="#444" stroke-width="1.5"/>
+  <text x="548" y="300" font-size="16" font-weight="bold" fill="#222">Flowgentic</text>
+  <text x="548" y="324" font-size="15" fill="#444">its loop, in the population;</text>
+  <text x="548" y="344" font-size="15" fill="#444">the fleet calls the model servers</text>
+
+  <rect x="860" y="270" width="310" height="86" rx="6" fill="none" stroke="#444" stroke-width="1.5"/>
+  <text x="878" y="300" font-size="16" font-weight="bold" fill="#222">Dragon</text>
+  <text x="878" y="324" font-size="15" fill="#444">its agents make the model and</text>
+  <text x="878" y="344" font-size="15" fill="#444">tool calls; Flowgentic sends turns</text>
+
+  <!-- Ownership row -->
+  <rect x="200" y="410" width="310" height="86" rx="6" fill="none" stroke="#444" stroke-width="1.5"/>
+  <text x="218" y="440" font-size="16" font-weight="bold" fill="#222">AUTONMI</text>
+  <text x="218" y="464" font-size="15" fill="#444">its own process, populations</text>
+  <text x="218" y="484" font-size="15" fill="#444">as threads, on one node</text>
+
+  <rect x="530" y="410" width="310" height="86" rx="6" fill="none" stroke="#444" stroke-width="1.5"/>
+  <text x="548" y="440" font-size="16" font-weight="bold" fill="#222">Dragon</text>
+  <text x="548" y="464" font-size="15" fill="#444">a Dragon process per population,</text>
+  <text x="548" y="484" font-size="15" fill="#444">on the node AUTONMI picks</text>
+
+  <rect x="860" y="410" width="310" height="86" rx="6" fill="none" stroke="#444" stroke-width="1.5"/>
+  <text x="878" y="440" font-size="16" font-weight="bold" fill="#222">Dragon</text>
+  <text x="878" y="464" font-size="15" fill="#444">a Batch runtime, beside Dragon's</text>
+  <text x="878" y="484" font-size="15" fill="#444">inference pipelines</text>
+
+  <!-- Status -->
+  <text x="355" y="532" font-size="15" fill="#666" text-anchor="middle">runs today, for development and tests</text>
+  <text x="685" y="532" font-size="15" fill="#666" text-anchor="middle">runs today</text>
+  <text x="1015" y="532" font-size="15" fill="#666" text-anchor="middle">experimental</text>
+
+  <!-- Footer -->
+  <text x="40" y="590" font-size="15" fill="#666">Control near the application can use what it knows of the workflow: suspend, admit, route, place tools.</text>
+  <text x="40" y="612" font-size="15" fill="#666">Control near the resources can keep tightly coupled agents beside Dragon's pipelines and memory.</text>
+</svg>

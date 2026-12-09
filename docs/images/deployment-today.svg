@@ -1,0 +1,101 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="700" viewBox="0 0 1200 700" font-family="Helvetica Neue, Helvetica, Arial, sans-serif">
+  <title>Today: a single-node Dragon runtime on each node, each with its own campaign, pipelines and tool bridges</title>
+  <defs>
+    <marker id="ab" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#1f5fbf"/>
+    </marker>
+    <marker id="ag" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#555"/>
+    </marker>
+  </defs>
+  <rect width="1200" height="700" fill="#ffffff"/>
+
+  <!-- Title -->
+  <text x="40" y="46" font-size="26" font-weight="bold" fill="#111">Today: a Dragon runtime on each node</text>
+  <text x="40" y="76" font-size="16" fill="#666">Remote-side agents, on either engine. Each node runs a campaign of its own under dragon -s; more nodes, more campaigns.</text>
+  <text x="40" y="98" font-size="16" fill="#666">Blue arrows are an agent's calls; grey ones are the campaign's. No call crosses from one node to another.</text>
+
+  <!-- Node 1 -->
+  <g transform="translate(40,0)">
+    <rect x="0" y="130" width="340" height="480" rx="10" fill="none" stroke="#111" stroke-width="2.2"/>
+    <text x="20" y="162" font-size="20" font-weight="bold" fill="#111">Node 1 <tspan font-weight="normal" font-size="15" fill="#666">· a runtime of its own</tspan></text>
+
+    <rect x="20" y="180" width="300" height="128" rx="5" fill="none" stroke="#444" stroke-width="1.5"/>
+    <text x="38" y="206" font-size="16" font-weight="bold" fill="#222">campaign process</text>
+    <text x="38" y="232" font-size="15" fill="#444">populations and their runners</text>
+    <text x="38" y="256" font-size="15" fill="#444">tool bridges, on 127.0.0.1</text>
+    <text x="38" y="280" font-size="15" fill="#444">its own run directory</text>
+
+    <rect x="20" y="364" width="300" height="92" rx="5" fill="none" stroke="#888" stroke-width="1.2"/>
+    <text x="38" y="390" font-size="16" font-weight="bold" fill="#222">Batch runtime <tspan font-weight="normal" font-size="15" fill="#666">· one host</tspan></text>
+    <text x="38" y="414" font-size="15" fill="#444">Dragon's agents</text>
+    <text x="38" y="436" font-size="15" fill="#444">their conversations and turns</text>
+
+    <rect x="20" y="508" width="300" height="80" rx="5" fill="none" stroke="#888" stroke-width="1.2"/>
+    <text x="38" y="534" font-size="16" font-weight="bold" fill="#222">vLLM pipeline</text>
+    <text x="38" y="558" font-size="15" fill="#444">on this node's GPUs</text>
+
+    <path d="M80,310 V360" fill="none" stroke="#555" stroke-width="1.6" marker-end="url(#ag)"/>
+    <text x="90" y="340" font-size="14" fill="#555">turns</text>
+    <path d="M220,362 V312" fill="none" stroke="#1f5fbf" stroke-width="2" marker-end="url(#ab)"/>
+    <text x="230" y="340" font-size="14" fill="#1f5fbf">tools</text>
+    <path d="M170,458 V504" fill="none" stroke="#1f5fbf" stroke-width="2" marker-end="url(#ab)"/>
+    <text x="180" y="486" font-size="14" fill="#1f5fbf">model calls</text>
+  </g>
+
+  <!-- Node 2 -->
+  <g transform="translate(430,0)">
+    <rect x="0" y="130" width="340" height="480" rx="10" fill="none" stroke="#111" stroke-width="2.2"/>
+    <text x="20" y="162" font-size="20" font-weight="bold" fill="#111">Node 2 <tspan font-weight="normal" font-size="15" fill="#666">· a runtime of its own</tspan></text>
+
+    <rect x="20" y="180" width="300" height="128" rx="5" fill="none" stroke="#444" stroke-width="1.5"/>
+    <text x="38" y="206" font-size="16" font-weight="bold" fill="#222">campaign process</text>
+    <text x="38" y="232" font-size="15" fill="#444">populations and their runners</text>
+    <text x="38" y="256" font-size="15" fill="#444">tool bridges, on 127.0.0.1</text>
+    <text x="38" y="280" font-size="15" fill="#444">its own run directory</text>
+
+    <rect x="20" y="364" width="300" height="92" rx="5" fill="none" stroke="#888" stroke-width="1.2"/>
+    <text x="38" y="390" font-size="16" font-weight="bold" fill="#222">Batch runtime <tspan font-weight="normal" font-size="15" fill="#666">· one host</tspan></text>
+    <text x="38" y="414" font-size="15" fill="#444">Dragon's agents</text>
+    <text x="38" y="436" font-size="15" fill="#444">their conversations and turns</text>
+
+    <rect x="20" y="508" width="300" height="80" rx="5" fill="none" stroke="#888" stroke-width="1.2"/>
+    <text x="38" y="534" font-size="16" font-weight="bold" fill="#222">vLLM pipeline</text>
+    <text x="38" y="558" font-size="15" fill="#444">on this node's GPUs</text>
+
+    <path d="M80,310 V360" fill="none" stroke="#555" stroke-width="1.6" marker-end="url(#ag)"/>
+    <path d="M220,362 V312" fill="none" stroke="#1f5fbf" stroke-width="2" marker-end="url(#ab)"/>
+    <path d="M170,458 V504" fill="none" stroke="#1f5fbf" stroke-width="2" marker-end="url(#ab)"/>
+  </g>
+
+  <text x="795" y="376" font-size="26" fill="#999" text-anchor="middle">···</text>
+
+  <!-- Node N -->
+  <g transform="translate(820,0)">
+    <rect x="0" y="130" width="340" height="480" rx="10" fill="none" stroke="#111" stroke-width="2.2"/>
+    <text x="20" y="162" font-size="20" font-weight="bold" fill="#111">Node N <tspan font-weight="normal" font-size="15" fill="#666">· a runtime of its own</tspan></text>
+
+    <rect x="20" y="180" width="300" height="128" rx="5" fill="none" stroke="#444" stroke-width="1.5"/>
+    <text x="38" y="206" font-size="16" font-weight="bold" fill="#222">campaign process</text>
+    <text x="38" y="232" font-size="15" fill="#444">populations and their runners</text>
+    <text x="38" y="256" font-size="15" fill="#444">tool bridges, on 127.0.0.1</text>
+    <text x="38" y="280" font-size="15" fill="#444">its own run directory</text>
+
+    <rect x="20" y="364" width="300" height="92" rx="5" fill="none" stroke="#888" stroke-width="1.2"/>
+    <text x="38" y="390" font-size="16" font-weight="bold" fill="#222">Batch runtime <tspan font-weight="normal" font-size="15" fill="#666">· one host</tspan></text>
+    <text x="38" y="414" font-size="15" fill="#444">Dragon's agents</text>
+    <text x="38" y="436" font-size="15" fill="#444">their conversations and turns</text>
+
+    <rect x="20" y="508" width="300" height="80" rx="5" fill="none" stroke="#888" stroke-width="1.2"/>
+    <text x="38" y="534" font-size="16" font-weight="bold" fill="#222">vLLM pipeline</text>
+    <text x="38" y="558" font-size="15" fill="#444">on this node's GPUs</text>
+
+    <path d="M80,310 V360" fill="none" stroke="#555" stroke-width="1.6" marker-end="url(#ag)"/>
+    <path d="M220,362 V312" fill="none" stroke="#1f5fbf" stroke-width="2" marker-end="url(#ab)"/>
+    <path d="M170,458 V504" fill="none" stroke="#1f5fbf" stroke-width="2" marker-end="url(#ab)"/>
+  </g>
+
+  <!-- Footer -->
+  <text x="40" y="646" font-size="16" fill="#666">Each pipeline's queue serves every host of its runtime, and each runtime has one host: the agents call the pipeline on their own node.</text>
+  <text x="40" y="670" font-size="16" fill="#666">This is one end of the design, N = the number of nodes. Nothing yet adds the runs up.</text>
+</svg>
