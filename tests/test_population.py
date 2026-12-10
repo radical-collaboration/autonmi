@@ -7,6 +7,9 @@ import asyncio
 import inspect
 import json
 import logging
+import os
+import subprocess
+import sys
 import uuid
 
 import pytest
@@ -107,3 +110,24 @@ def test_reuse_event_loop_needs_a_rhapsody_that_takes_it(population):
         pytest.skip("this RHAPSODY's Concurrent backend takes reuse_event_loop")
     with pytest.raises(TypeError, match="reuse_event_loop"):
         population(Toy(1), reuse_event_loop=True)
+
+
+def test_stacks_are_written_while_threads_run(tmp_path):
+    """With AUTONMI_STACKS the process writes its threads' stacks, and lives: 16 threads run Python meanwhile."""
+    code = (
+        "import json, sys, threading, time\n"
+        "from pathlib import Path\n"
+        "from autonmi.population import _stacks_if_stuck\n"
+        "def work():\n"
+        "    while True:\n"
+        "        json.loads(json.dumps({'a': [1, 2, {'b': 'c' * 50}]}))\n"
+        "for _ in range(16):\n"
+        "    threading.Thread(target=work, daemon=True).start()\n"
+        "_stacks_if_stuck(Path(sys.argv[1]))\n"
+        "time.sleep(3)\n"
+    )
+    stacks = tmp_path / "stacks.txt"
+    done = subprocess.run([sys.executable, "-c", code, str(stacks)], env={**os.environ, "AUTONMI_STACKS": "0.01"})
+    assert done.returncode == 0
+    text = stacks.read_text()
+    assert text.count("in work") >= 16 and "???" not in text

@@ -130,6 +130,14 @@ AUTONMI's notable changes, newest first, in the format of [Keep a Changelog](htt
   with 1.46.1, which deprecates `opentelemetry._logs`; 0.7.2 imports with both and does not warn.
   `pip install autonmi-py==0.1.1` already picks up Flowgentic 0.7.2, but 0.1.1's `requirements.txt` pins 0.7.1.
 
+### Fixed
+
+- `AUTONMI_STACKS` no longer ends the process it watches. The stacks were written by
+  `faulthandler.dump_traceback_later`, whose thread reads the frames of running threads without the
+  interpreter lock: at 300 s it ended 7 of 1,063 one-hour runs of the example mini-app with a segmentation
+  fault, each a few seconds after a multiple of 300 s, the stack file cut off inside a frame. A thread of
+  Python's now writes them, under the lock. A process that never releases the lock writes none.
+
 ## 0.1.1 - 2026-11-30
 
 AUTONMI's first release on PyPI: `pip install autonmi-py`, then `import autonmi`. PyPI refuses the name `autonmi` as too close to an existing project's, so the distribution is `autonmi-py`, as RHAPSODY's is `rhapsody-py`. Every dependency installs from PyPI, and `requirements.txt` pins the versions it is tested with: Flowgentic 0.7.1, AsyncFlow 0.8.0, RHAPSODY 0.8.0 and wfMiniAPI 0.3.0. Runs under Dragon also need Dragon, from PyPI, and RaDEX, which still installs from its source.

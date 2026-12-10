@@ -36,7 +36,6 @@ import asyncio
 import importlib
 import json
 import logging
-import os
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -48,6 +47,7 @@ from wfMiniAPI.api import MiniApp
 from autonmi import Campaign, CampaignConfig, PopulationConfig, Telemetry
 from autonmi.assemble import assemble
 from autonmi.models import api_key, read_endpoints, wait_for_servers
+from autonmi.population import _stacks_if_stuck
 from autonmi.vllm import VllmSampler
 
 # --node-samplers: the populations' `PopulationConfig.node_samplers`
@@ -277,11 +277,7 @@ def main(argv=None) -> int:
     if run_dir.is_dir() and any(run_dir.iterdir()):  # a second run's reports would join the first's
         raise SystemExit(f"{run_dir} is not empty: give a new run directory")
     run_dir.mkdir(parents=True, exist_ok=True)
-    if float(os.environ.get("AUTONMI_STACKS") or 0) > 0:  # every thread's stack, every s seconds
-        import faulthandler
-
-        stacks = open(run_dir / "launcher-stacks.txt", "w")  # noqa: SIM115
-        faulthandler.dump_traceback_later(float(os.environ["AUTONMI_STACKS"]), repeat=True, file=stacks)
+    _stacks_if_stuck(run_dir / "launcher-stacks.txt")  # with AUTONMI_STACKS: every thread's stack, every s seconds
     rc = asyncio.run(run_miniapp(cfg, run_dir))  # the campaign configures Flowgentic's export, and shuts it down
     summary = assemble(run_dir)
     print(
