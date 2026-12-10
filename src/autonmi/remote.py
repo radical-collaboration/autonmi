@@ -42,7 +42,7 @@ import math
 import os
 import socket
 from collections import Counter
-from dataclasses import MISSING, dataclass, field, fields
+from dataclasses import MISSING, dataclass, field, fields, replace
 from pathlib import Path
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, NoReturn, TypeGuard
@@ -214,6 +214,12 @@ class RemoteAgents:
             pipeline's input queue on that host. Requires one single-node pipeline per allocation
             node, contiguous node offsets, identical models/template settings, and matching Batch
             nodes. Off by default. Needs RHAPSODY's input_queue_host/allocation_hosts API.
+        native_tools: Optional importable Dragon tool registry, `module:registry`. Bypasses the
+            ToolBridge. Requires a Dragon engine and a ToolAgent with no local tools or on_task
+            callback. The application owns native tool state, task execution and result accounting.
+            The reference is resolved on workers, where the module must be importable.
+        native_tool_context: Picklable dictionary passed to native tools as Dragon's tool_context.
+            Not a live ToolRuntime. Defaults to empty. Requires native_tools when non-empty.
         bridge_host: The address each population's tool bridge listens on, which the engine's
             workers must reach. The bridge serves plain HTTP with a bearer token: give an address on
             a network only the engine's workers reach, never every address.
@@ -244,6 +250,8 @@ class RemoteAgents:
     bridge_host: str = "127.0.0.1"
     batch: dict = field(default_factory=dict)
     node_local_inference: bool = False
+    native_tools: str | None = None
+    native_tool_context: dict = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         if self.engine not in DRAGON_ENGINES:
@@ -256,6 +264,14 @@ class RemoteAgents:
                 raise ValueError(f"pipelines {nameless}: under Dragon each pipeline's model needs its model_name")
             if not (_seconds(self.stop_timeout_s) and self.stop_timeout_s > 0):
                 raise ValueError(f"stop_timeout_s is {self.stop_timeout_s!r}: under Dragon give more than zero seconds")
+        if self.native_tools is not None:
+            _split_ref(self.native_tools, "native_tools")
+            if self.engine not in DRAGON_ENGINES:
+                raise ValueError("native_tools requires a Dragon engine")
+        if not isinstance(self.native_tool_context, dict):
+            raise ValueError("native_tool_context must be a dictionary")
+        if self.native_tool_context and self.native_tools is None:
+            raise ValueError("native_tool_context requires native_tools")
         if not isinstance(self.node_local_inference, bool):
             raise ValueError("node_local_inference must be a boolean")
         if self.node_local_inference:
@@ -839,7 +855,10 @@ class RemoteSide:
     agent host, inside `bridge` when the agent has tools. Each turn that ends, or is refused, is
     recorded by agent, for the rows (`row`) and the population's stats (`stats`).
 
-    An agent with tools reaches them through `bridge`, Flowgentic's `ToolBridge` over the
+    With `native_tools`, the application instead provides an importable registry and owns
+    native tool execution and records; no bridge is made. Local tool declarations and on_task
+    callbacks are refused in that mode. Otherwise an agent with tools reaches them through
+    `bridge`, Flowgentic's `ToolBridge` over the
     population's tool runtime: its spec names the bridge's URL for it, with the bridge's token, as
     its MCP server, alias `"app"`, with `turn_timeout_s` as the server's `timeout`: Dragon's MCP
     client waits that long for each request, a tool call included, and a shorter timeout would end
@@ -879,6 +898,10 @@ class RemoteSide:
             raise TypeError(
                 f"remote-side agents are tool-calling agents (ToolAgent), not {type(agent).__name__}: "
                 "run scripted agents on the local side"
+            )
+        if remote.native_tools is not None and (agent.tools or agent.on_task is not None):
+            raise ValueError(
+                "native_tools cannot combine with ToolAgent.tools or on_task; native accounting is application-owned"
             )
         if agent.tools and runtime is None:
             raise ValueError("a remote-side agent with tools needs the population's tool runtime")
@@ -964,7 +987,12 @@ class RemoteSide:
             mcp_servers=servers,
             max_tool_call_iterations=self.agent.max_model_calls,
             turn_timeout=self.remote.turn_timeout_s,
-            options=self.service.options(name),
+            tools=self.remote.native_tools,
+            options=(
+                replace(self.service.options(name), tool_context=dict(self.remote.native_tool_context))
+                if self.remote.native_tools is not None
+                else self.service.options(name)
+            ),
         )
 
     def then(self, agent_id: str, record: Any) -> str | None:
@@ -1049,6 +1077,7 @@ class RemoteSide:
             "sends_reported_twice": twice_uids[:20],
             "sends_reported_twice_count": len(twice_uids),
             "bridge": None if self.bridge is None else self.bridge.stats(),
+            "native_tools": self.remote.native_tools,
         }
 
 

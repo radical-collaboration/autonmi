@@ -6,6 +6,11 @@ AUTONMI's notable changes, newest first, in the format of [Keep a Changelog](htt
 
 ### Added
 
+- Opt-in `RemoteAgents.native_tools="module:registry"` for Dragon agent backends,
+  with `native_tool_context` for serializable service descriptors. Native registries
+  bypass the campaign ToolBridge; applications own native task execution, state and
+  result accounting. Mixing local ToolAgent tools or on_task callbacks is rejected.
+
 - `RemoteAgents.node_local_inference`: route Dragon agents to the inference pipeline on their
   actual execution host and place each input queue's channels on that host. Requires one
   single-node pipeline per allocation node, identical models/template settings, and RHAPSODY's

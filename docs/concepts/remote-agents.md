@@ -246,6 +246,56 @@ The default is False and retains the existing selected-pipeline routing. Pipelin
 concurrent in both modes. `tests/dragon_node_local.py` checks real queue channel placement and
 agent-host routing with fake inference workers, without loading model weights.
 
+## Native tool registries (experimental)
+
+Dragon agents may execute an application's native registry instead of calling the
+population's MCP ToolBridge. This is opt-in; existing remote tool execution is unchanged.
+
+```python
+remote = RemoteAgents(
+    engine="dragon-batch",
+    pipelines=(Pipeline("model", {"model_name": "/models/example"}),),
+    pipeline="model",
+    native_tools="myapp.dragon_tools:registry",
+    native_tool_context={"store_descriptor": "application-owned descriptor"},
+)
+```
+
+The `module:registry` reference is passed to RHAPSODY's `AgentSpec.tools`. It is
+resolved by Dragon on its execution workers, not imported by the campaign process.
+The module and its dependencies must be available on every worker. Both `dragon`
+and `dragon-batch` support this; other engine factories are refused. No direct
+Dragon imports are added to AUTONMI by this mode. Application adapters may import Dragon.
+
+The application's `ToolAgent` must have `tools=[]` and no `on_task` callback.
+Mixing these with a native registry is rejected rather than silently ignoring them.
+`native_tool_context` is copied into Dragon's per-agent options; it must contain
+serializable configuration/service descriptors, not live runtimes, locks or loops.
+Use JSON-compatible descriptors for campaign provenance. Tools read it through
+Dragon's current-agent context. Do not put credentials in configuration records.
+
+No ToolBridge is constructed in this mode. `bridge_host` need not be reachable
+when there are no bridged tools. The registry executes in the agent process;
+under Batch its resources can be shared by sessions in that manager process.
+Attach resources lazily and use bounded off-loop I/O for blocking queue/store calls.
+Do not create a simulation pool per agent. A separate service layer must enforce
+any per-node simulation-worker budget and choose node-local queues.
+
+This is not a transparent adapter for Flowgentic's `task_tool` or `mcp_tool`.
+The application owns native tool state, simulation submission, admission, task
+keys, retries/deduplication, cancellation, telemetry and record collection. Native
+calls do not produce population ToolRuntime task records or invoke `on_task`.
+Existing `on_done`, row building and application checks still run; they must read
+the native adapter's records. An existing MCP-dependent application cannot enable
+this flag without providing that adapter. A registry can explicitly call external
+MCP services, but those services retain their own startup/capacity costs.
+
+The reference is reported as `native_tools` in remote population stats; a missing
+registry or invalid context fails at worker startup/tool execution rather than
+falling back to MCP. `tests/dragon_native_tools.py` exercises import, context,
+agent identity, store writes and final results through both Dragon backends with
+fake inference and real native tool execution; it is not a model performance test.
+
 ## Scale
 
 Every population's agent host and tool bridge, and the runner of each agent, run in the campaign's

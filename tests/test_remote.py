@@ -1293,6 +1293,64 @@ def test_tools_on_several_hosts_need_a_bridge_host_they_reach(tmp_path, fake_dra
     asyncio.run(main())
 
 
+@pytest.mark.parametrize("engine", ["dragon", "dragon-batch"])
+def test_native_registry_bypasses_bridge_and_keeps_context(tmp_path, fake_dragon, engine, monkeypatch):
+    import flowgentic.remote
+
+    from autonmi.agent import ToolAgent
+
+    fake_dragon()
+    remote = _dragon(
+        engine=engine, native_tools="native_fixture:registry", native_tool_context={"store": "example"}
+    ).remote
+    monkeypatch.setattr(flowgentic.remote, "ToolBridge", lambda *a, **k: pytest.fail("native mode created a bridge"))
+
+    async def main():
+        service = AgentService(remote, tmp_path)
+        await service.start()
+        try:
+            side = RemoteSide(service, remote, ToolAgent(system_prompt="Native", tools=[]), 0, None, None)
+            spec = side.spec(SimpleNamespace(id="a0"))
+            assert spec.tools == "native_fixture:registry"
+            assert spec.mcp_servers == []
+            assert spec.options.tool_context == {"store": "example"}
+            assert service.options(side.pipeline).tool_context is None
+            assert side.bridge is None
+            assert side.stats()["native_tools"] == remote.native_tools
+
+            def ping():
+                return "pong"
+
+            for agent in [
+                ToolAgent(system_prompt="Mixed", tools=[ping]),
+                ToolAgent(system_prompt="Callback", tools=[], on_task=ping),
+            ]:
+                with pytest.raises(ValueError, match="cannot combine"):
+                    RemoteSide(service, remote, agent, 0, None, None)
+        finally:
+            await service.stop()
+
+    asyncio.run(main())
+
+
+@pytest.mark.parametrize(
+    "settings,match",
+    [
+        ({"native_tools": "not-a-reference"}, "native_tools"),
+        ({"native_tool_context": {"x": 1}}, "requires native_tools"),
+        ({"native_tools": "native_fixture:registry", "native_tool_context": []}, "dictionary"),
+    ],
+)
+def test_native_registry_configuration_errors(settings, match):
+    with pytest.raises(ValueError, match=match):
+        _dragon(**settings)
+
+
+def test_native_registry_requires_dragon_engine():
+    with pytest.raises(ValueError, match="requires a Dragon engine"):
+        RemoteAgents(engine="remote_toys:held_echo", native_tools="native_fixture:registry")
+
+
 def _dragon_tool_spec(tmp_path, turn_timeout_s):
     """The spec of agent `a0`, with a tool, on Dragon's engine (a `fake_dragon`)."""
     from flowgentic.tools import ToolRuntime
