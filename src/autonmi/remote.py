@@ -210,6 +210,10 @@ class RemoteAgents:
         stop_timeout_s: Seconds each agent's stop may take (the engine's `stop_agents`), and seconds
             a population waits, once its agents have all ended, for the stops of those that were
             cancelled.
+        node_local_inference: Route every agent's model calls by its execution host and place each
+            pipeline's input queue on that host. Requires one single-node pipeline per allocation
+            node, contiguous node offsets, identical models/template settings, and matching Batch
+            nodes. Off by default. Needs RHAPSODY's input_queue_host/allocation_hosts API.
         bridge_host: The address each population's tool bridge listens on, which the engine's
             workers must reach. The bridge serves plain HTTP with a bearer token: give an address on
             a network only the engine's workers reach, never every address.
@@ -239,6 +243,7 @@ class RemoteAgents:
     stop_timeout_s: float = 30.0
     bridge_host: str = "127.0.0.1"
     batch: dict = field(default_factory=dict)
+    node_local_inference: bool = False
 
     def __post_init__(self) -> None:
         if self.engine not in DRAGON_ENGINES:
@@ -251,6 +256,27 @@ class RemoteAgents:
                 raise ValueError(f"pipelines {nameless}: under Dragon each pipeline's model needs its model_name")
             if not (_seconds(self.stop_timeout_s) and self.stop_timeout_s > 0):
                 raise ValueError(f"stop_timeout_s is {self.stop_timeout_s!r}: under Dragon give more than zero seconds")
+        if not isinstance(self.node_local_inference, bool):
+            raise ValueError("node_local_inference must be a boolean")
+        if self.node_local_inference:
+            if self.engine not in DRAGON_ENGINES:
+                raise ValueError("node_local_inference requires a Dragon engine")
+            offsets = [p.hardware.get("node_offset") for p in self.pipelines]
+            if (
+                any(p.hardware.get("num_nodes") != 1 for p in self.pipelines)
+                or any(not isinstance(i, int) or isinstance(i, bool) for i in offsets)
+                or sorted(offsets) != list(range(len(self.pipelines)))
+            ):
+                raise ValueError(
+                    "node_local_inference requires single-node pipelines with unique contiguous node_offset values"
+                )
+            if self.batch.get("num_nodes") != len(self.pipelines):
+                raise ValueError("node_local_inference requires Batch to span all pipeline nodes")
+            first = self.pipelines[0]
+            if any(
+                p.model != first.model or p.chat_template_kwargs != first.chat_template_kwargs for p in self.pipelines
+            ):
+                raise ValueError("node_local_inference requires the same model and template settings on every node")
         if self.assign is not None:
             _split_ref(self.assign, "assign")
         names = [p.name for p in self.pipelines]
@@ -348,6 +374,11 @@ def _require_dragon(remote: RemoteAgents) -> None:
             "aiohttp, not RHAPSODY's ai or dragon extras, which install Dragon (and the ai extra vLLM) from "
             f"PyPI over the site's own: {exc}"
         ) from exc
+    if remote.node_local_inference and (
+        "input_queue_host" not in inspect.signature(d.DragonVllmInferenceBackend).parameters
+        or not callable(getattr(d.DragonVllmInferenceBackend, "allocation_hosts", None))
+    ):
+        raise ImportError("node_local_inference needs RHAPSODY's input_queue_host/allocation_hosts API")
     agent_backend = _agent_backend(d, remote.engine)
     if agent_backend is None:
         why = getattr(d, "DragonBatchAgentBackendError", None)
@@ -596,6 +627,7 @@ class AgentService:
         backends: Every backend of the session, in the order `stop` stops them: the agent backend
             first.
         hosts: Under Dragon, the Batch runtime's hosts; else empty.
+        pipeline_hosts: Physical pipeline-to-host placement in node-local mode; otherwise empty.
     """
 
     def __init__(self, remote: RemoteAgents, work_dir: Path) -> None:
@@ -606,6 +638,7 @@ class AgentService:
         self.backends: list = []
         self.hosts: tuple[str, ...] = ()
         self._options: dict[str, Any] = {}  # pipeline -> its DragonAgentOptions, under Dragon
+        self.pipeline_hosts: dict[str, str] = {}  # physical pipeline placement in node-local mode
 
     @property
     def name(self) -> str:
@@ -617,7 +650,8 @@ class AgentService:
 
         Under Dragon, the agents of one pipeline share one `DragonAgentOptions`, which names the
         pipeline, maps each host to its input queue, and sets `max_history_messages` and the
-        pipeline's `chat_template_kwargs`, when it gives them.
+        pipeline's `chat_template_kwargs`, when it gives them. In node-local mode all options
+        share a host-to-local-queue map and a common per-host model-client cache key.
         """
         return self._options.get(pipeline)
 
@@ -678,6 +712,16 @@ class AgentService:
         try:
             batch = await d.DragonExecutionBackend(batch_kwargs=dict(remote.batch), name="batch")
             started.append(batch)
+            pipeline_hosts: dict[str, str] = {}
+            if remote.node_local_inference:
+                if "input_queue_host" not in inspect.signature(d.DragonVllmInferenceBackend).parameters or not callable(
+                    getattr(d.DragonVllmInferenceBackend, "allocation_hosts", None)
+                ):
+                    raise ImportError("node_local_inference needs RHAPSODY's input_queue_host/allocation_hosts API")
+                allocation_hosts = d.DragonVllmInferenceBackend.allocation_hosts()
+                if len(allocation_hosts) != len(remote.pipelines):
+                    raise ValueError("node_local_inference requires one pipeline for every allocation node")
+                pipeline_hosts = {p.name: allocation_hosts[p.hardware["node_offset"]] for p in remote.pipelines}
 
             async def start_pipeline(p: Pipeline) -> Any:
                 """Start one pipeline and register it for cleanup before returning it."""
@@ -692,6 +736,7 @@ class AgentService:
                     batching=batching,
                     use_service=False,
                     name=f"pipeline-{p.name}",
+                    **({"input_queue_host": pipeline_hosts[p.name]} if remote.node_local_inference else {}),
                 )
                 started.append(llm)
                 return llm
@@ -719,21 +764,31 @@ class AgentService:
             )
             started.append(agents)
             hosts = tuple(agents.hosts)
+            local_queues = None
+            if remote.node_local_inference:
+                if set(hosts) != set(pipeline_hosts.values()):
+                    raise ValueError("Batch agent hosts do not match the node-local inference hosts")
+                local_queues = {pipeline_hosts[p.name]: pipelines[p.name].input_queue() for p in remote.pipelines}
             for p in remote.pipelines:  # one set of options per pipeline, shared by its agents
                 # passed only when given: a RHAPSODY without the field still runs the others
                 kwargs = {"chat_template_kwargs": dict(p.chat_template_kwargs)} if p.chat_template_kwargs else {}
-                # Every host gets the pipeline's one queue. With one runtime per node, as on several nodes
-                # for now, that is the queue of the pipeline on the agents' own node.
+                # A shared host->queue map lets Dragon select the physical pipeline on the agent's
+                # current host. The common cache key shares one model client per host. Otherwise,
+                # preserve the selected logical pipeline's single queue on every host.
                 options[p.name] = d.DragonAgentOptions(
-                    inference_queues=dict.fromkeys(hosts, pipelines[p.name].input_queue()),
-                    pipeline=p.name,
+                    inference_queues=(
+                        local_queues
+                        if local_queues is not None
+                        else dict.fromkeys(hosts, pipelines[p.name].input_queue())
+                    ),
+                    pipeline="autonmi-node-local" if remote.node_local_inference else p.name,
                     max_history_messages=remote.max_history_messages,
                     **kwargs,
                 )
         except BaseException as exc:  # noqa: BLE001 - raised again, once the backends are shut down
             # A backend whose start was cancelled is not in `started`: RHAPSODY's cannot be shut down then.
             _raise_after(exc, await _shut_down(reversed(started), "after a failed start"))
-        self.hosts, self._options = hosts, options
+        self.hosts, self._options, self.pipeline_hosts = hosts, options, pipeline_hosts
         return [agents, *pipelines.values(), batch]
 
     async def stop(self) -> None:
@@ -753,6 +808,9 @@ class AgentService:
         if self.remote.engine in DRAGON_ENGINES:
             record["hosts"] = list(self.hosts)
             record["pipelines"] = [p.name for p in self.remote.pipelines]
+            if self.remote.node_local_inference:
+                record["node_local_inference"] = True
+                record["pipeline_hosts"] = dict(self.pipeline_hosts)
         try:
             record["agents"] = dict(Counter(s.value for s in self.backend.agents.values()))
         except Exception as exc:  # noqa: BLE001 - only the record misses them

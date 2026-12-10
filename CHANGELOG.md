@@ -6,6 +6,11 @@ AUTONMI's notable changes, newest first, in the format of [Keep a Changelog](htt
 
 ### Added
 
+- `RemoteAgents.node_local_inference`: route Dragon agents to the inference pipeline on their
+  actual execution host and place each input queue's channels on that host. Requires one
+  single-node pipeline per allocation node, identical models/template settings, and RHAPSODY's
+  `input_queue_host`/`allocation_hosts()` support. RHAPSODY owns Dragon topology and policies;
+  AUTONMI adds no direct Dragon imports for this mode. The default shared routing is unchanged.
 - `PopulationConfig.conversations` (the mini-app's `--conversations`): a population of tool-calling agents
   writes the conversation of every agent that did not end `done` with its result (it failed, as at its limit
   of model calls, or ended without delivering it) to `app/conversations-p<index>.jsonl`: its id, status,

@@ -198,6 +198,54 @@ every interface (`0.0.0.0` or `::`, however written), one with spaces, and brack
 anything but an IPv6 address (a port, say). The campaign also resolves a name before anything starts,
 and refuses one that does not resolve, or resolves to every interface.
 
+## Node-local inference on Dragon
+
+`RemoteAgents.node_local_inference=True` makes an agent select the inference queue on its
+actual execution host, rather than the single queue of its logical pipeline. It also creates
+that queue's internal channels on the inference host, through RHAPSODY's
+`DragonVllmInferenceBackend.input_queue_host` and `allocation_hosts()`. RHAPSODY owns the
+Dragon topology lookup and placement policy; AUTONMI passes only hostnames. Install a RHAPSODY version with that API
+first; the pinned older version runs the default mode but refuses this one.
+
+For a runtime over two nodes, define one physical pipeline at each node offset:
+
+```python
+remote = RemoteAgents(
+    engine="dragon-batch",  # also works with "dragon"
+    pipelines=tuple(
+        Pipeline(
+            f"model-{i}",
+            {"model_name": model_directory},
+            {"num_nodes": 1, "num_gpus": 8, "node_offset": i},
+        )
+        for i in range(2)
+    ),
+    pipeline="model-0",  # logical label; the agent's host selects the physical pipeline
+    batch={"num_nodes": 2, "workers_per_node": 8},
+    bridge_host=campaign_network_address,
+    node_local_inference=True,
+)
+```
+
+Requirements: one single-node pipeline for every runtime node, unique offsets from zero,
+Batch spanning the same nodes, and identical model and chat-template settings on every pipeline.
+Different models cannot silently replace an agent's selected model. Configurations that violate
+these requirements fail; no cross-node inference fallback is used.
+
+Host mapping follows `System.nodes` in the same order as Dragon inference's `node_offset`, not
+alphabetically sorted hostnames. AUTONMI gives every logical pipeline the same host-to-queue map;
+Dragon's agent runtime selects its entry using the agent's execution hostname. A common model-client
+cache key shares the client per host. `remote/service.json` records physical `pipeline_hosts`.
+
+The placement policy puts the input queue's channels in that host's default memory pool.
+RHAPSODY retains queue ownership and shutdown behavior. Tool bridges, simulation workers, and
+agent placement are unchanged; multi-node agents with tools still need a reachable bridge address.
+This mode does not require each population's agents to stay on one node.
+
+The default is False and retains the existing selected-pipeline routing. Pipeline startup remains
+concurrent in both modes. `tests/dragon_node_local.py` checks real queue channel placement and
+agent-host routing with fake inference workers, without loading model weights.
+
 ## Scale
 
 Every population's agent host and tool bridge, and the runner of each agent, run in the campaign's

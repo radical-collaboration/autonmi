@@ -969,6 +969,95 @@ def test_chat_template_kwargs_need_a_dragon_and_a_rhapsody_that_take_them(tmp_pa
     Campaign(None, Echoes(2), dataclasses.replace(config, population=_dragon(pipelines=(b,), pipeline="a")))
 
 
+def _node_local_remote(engine="dragon-batch", **changes):
+    settings = {
+        "engine": engine,
+        "pipelines": (
+            Pipeline("a", {"model_name": "same-model"}, {"num_nodes": 1, "node_offset": 1}),
+            Pipeline("b", {"model_name": "same-model"}, {"num_nodes": 1, "node_offset": 0}),
+        ),
+        "pipeline": ("a", "b"),
+        "batch": {"num_nodes": 2},
+        "bridge_host": "10.1.0.1",
+        "node_local_inference": True,
+    }
+    settings.update(changes)
+    return RemoteAgents(**settings)
+
+
+@pytest.mark.parametrize("engine", ["dragon", "dragon-batch"])
+def test_node_local_inference_routes_by_host_and_places_each_queue(tmp_path, fake_dragon, monkeypatch, engine):
+    from types import SimpleNamespace
+
+    fake = fake_dragon(hosts=("node-a", "node-z"))
+    original = fake.ns.DragonVllmInferenceBackend
+
+    class PlacedPipeline(original):
+        def __init__(self, *args, input_queue_host=None, **kwargs):
+            self.input_queue_host = input_queue_host
+            super().__init__(*args, **kwargs)
+
+        @staticmethod
+        def allocation_hosts():
+            return ("node-z", "node-a")
+
+    monkeypatch.setattr(fake.ns, "DragonVllmInferenceBackend", PlacedPipeline)
+    monkeypatch.setattr(fake.ns, "HardwareConfig", SimpleNamespace)
+    # Allocation/node_offset order deliberately differs from sorted agent hosts.
+
+    async def life():
+        service = AgentService(_node_local_remote(engine), tmp_path)
+        await service.start()
+        try:
+            assert service.pipeline_hosts == {"a": "node-a", "b": "node-z"}
+            queues = {"node-a": "queue of pipeline-a", "node-z": "queue of pipeline-b"}
+            assert service.options("a").inference_queues == queues
+            assert service.options("b").inference_queues is service.options("a").inference_queues
+            assert service.options("a").pipeline == service.options("b").pipeline == "autonmi-node-local"
+            pipelines = [b for b in fake.made if b.name.startswith("pipeline-")]
+            assert [p.input_queue_host for p in pipelines] == ["node-a", "node-z"]
+        finally:
+            await service.stop()
+
+    asyncio.run(life())
+    record = json.loads((tmp_path / "service.json").read_text())
+    assert record["node_local_inference"] is True
+    assert record["pipeline_hosts"] == {"a": "node-a", "b": "node-z"}
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"node_local_inference": "yes"},
+        {"engine": ECHO},
+        {"batch": {"num_nodes": 1}},
+        {"pipelines": (Pipeline("a", {"model_name": "same-model"}, {"num_nodes": 2, "node_offset": 0}),)},
+        {
+            "pipelines": (
+                Pipeline("a", {"model_name": "one"}, {"num_nodes": 1, "node_offset": 1}),
+                Pipeline("b", {"model_name": "two"}, {"num_nodes": 1, "node_offset": 0}),
+            )
+        },
+        {
+            "pipelines": (
+                Pipeline("a", {"model_name": "same"}, {"num_nodes": 1, "node_offset": 0}),
+                Pipeline("b", {"model_name": "same"}, {"num_nodes": 1, "node_offset": 0}),
+            )
+        },
+    ],
+)
+def test_node_local_inference_refuses_ambiguous_placement_or_models(changes):
+    with pytest.raises(ValueError, match="node_local_inference"):
+        _node_local_remote(**changes)
+
+
+def test_node_local_inference_requires_backend_queue_policy_support(tmp_path, fake_dragon):
+    fake = fake_dragon()
+    with pytest.raises(ImportError, match="input_queue_host"):
+        asyncio.run(AgentService(_node_local_remote(), tmp_path).start())
+    assert fake.shutdowns == ["batch"]
+
+
 @pytest.mark.parametrize("engine", ["dragon", "dragon-batch"])
 def test_pipeline_starts_overlap_and_agents_wait_for_every_pipeline(tmp_path, fake_dragon, monkeypatch, engine):
     """Both starts must enter before either can finish; keep configured pipeline order."""
