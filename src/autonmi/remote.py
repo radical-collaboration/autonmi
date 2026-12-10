@@ -32,6 +32,7 @@ that a `"module:factory"` names, such as RHAPSODY's echo engine for tests. The d
 
 from __future__ import annotations
 
+import asyncio
 import importlib
 import inspect
 import ipaddress
@@ -623,8 +624,9 @@ class AgentService:
     async def start(self) -> None:
         """Start the engine, and a `Session` that holds it.
 
-        Under Dragon, start the Batch runtime, then each pipeline, then the agent backend; when one
-        fails, shut down those that started, the latest first. Else make the engine with its
+        Under Dragon, start the Batch runtime, then the pipelines concurrently, then the agent
+        backend. When one fails, cancel and await the other starts before shutting down those
+        that started, the latest first. Else make the engine with its
         factory; when it gives no `AgentBackend`, shut down what it gave, if that has a `shutdown`,
         and refuse it. When the session cannot be made, shut down every backend, in stop order.
 
@@ -664,7 +666,11 @@ class AgentService:
         self.backend, self.backends, self.session = backends[0], backends, session
 
     async def _start_dragon(self) -> list:
-        """Start the Batch runtime, the pipelines and the agent backend; return them in stop order."""
+        """Start Batch, start pipelines concurrently, then start agents; return them in stop order.
+
+        Wait for every pipeline before starting agents. On failure or cancellation, cancel and
+        await sibling starts so all completed backends can be shut down before Batch.
+        """
         d = _dragon()
         remote = self.remote
         started: list = []
@@ -672,8 +678,9 @@ class AgentService:
         try:
             batch = await d.DragonExecutionBackend(batch_kwargs=dict(remote.batch), name="batch")
             started.append(batch)
-            pipelines: dict[str, Any] = {}
-            for p in remote.pipelines:
+
+            async def start_pipeline(p: Pipeline) -> Any:
+                """Start one pipeline and register it for cleanup before returning it."""
                 model = _model_fields(p, hf_token=os.environ.get("HF_TOKEN", ""))
                 if model["use_async_streaming"]:  # Dragon's async streaming runs without its batching
                     batching = d.BatchingConfig(enabled=False)
@@ -687,7 +694,18 @@ class AgentService:
                     name=f"pipeline-{p.name}",
                 )
                 started.append(llm)
-                pipelines[p.name] = llm
+                return llm
+
+            starts = [asyncio.create_task(start_pipeline(p)) for p in remote.pipelines]
+            try:
+                ready = await asyncio.gather(*starts)
+            except BaseException:  # Settle sibling starts before the outer cleanup.
+                for task in starts:
+                    task.cancel()
+                await asyncio.gather(*starts, return_exceptions=True)
+                raise
+            # Keep configured order even when pipelines finish in another order.
+            pipelines = {p.name: backend for p, backend in zip(remote.pipelines, ready, strict=True)}
             agent_backend = _agent_backend(d, remote.engine)
             if agent_backend is None:  # `require` refuses it first, in a campaign
                 raise ImportError(f"engine {remote.engine!r}: RHAPSODY has no DragonBatchAgentBackend")

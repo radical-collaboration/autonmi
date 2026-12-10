@@ -117,6 +117,9 @@ AUTONMI's notable changes, newest first, in the format of [Keep a Changelog](htt
 
 ### Changed
 
+- Remote-side Dragon inference pipelines start concurrently after Batch is ready, rather than one
+  after another. Agents start only after every pipeline is ready. A failed or cancelled start
+  cancels and awaits its siblings, then shuts down completed backends before Batch.
 - The guide to Dragon has a section on a single-node runtime on each node of a job, with measurements of
   it beside one runtime across nodes (`docs/guides/dragon.md`).
 - The tool-calling toy's agents are told their numbers: `lookup` returns them all, and without lookups the

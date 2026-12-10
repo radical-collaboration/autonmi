@@ -969,6 +969,134 @@ def test_chat_template_kwargs_need_a_dragon_and_a_rhapsody_that_take_them(tmp_pa
     Campaign(None, Echoes(2), dataclasses.replace(config, population=_dragon(pipelines=(b,), pipeline="a")))
 
 
+@pytest.mark.parametrize("engine", ["dragon", "dragon-batch"])
+def test_pipeline_starts_overlap_and_agents_wait_for_every_pipeline(tmp_path, fake_dragon, monkeypatch, engine):
+    """Both starts must enter before either can finish; keep configured pipeline order."""
+    fake = fake_dragon()
+    original = fake.ns.DragonVllmInferenceBackend
+    entered, finished = [], []
+
+    async def life():
+        both_entered = asyncio.Event()
+        b_finished = asyncio.Event()
+
+        class ConcurrentPipeline(original):
+            async def _init(self):
+                entered.append(self.name)
+                if len(entered) == 2:
+                    both_entered.set()
+                await both_entered.wait()
+                if self.name == "pipeline-a":
+                    await b_finished.wait()
+                result = await super()._init()
+                finished.append(self.name)
+                if self.name == "pipeline-b":
+                    b_finished.set()
+                return result
+
+        original_agents = getattr(
+            fake.ns, "DragonBatchAgentBackend" if engine == "dragon-batch" else "DragonAgentBackend"
+        )
+
+        class AgentsAfterPipelines(original_agents):
+            def __init__(self, *args, **kwargs):
+                assert finished == ["pipeline-b", "pipeline-a"]
+                super().__init__(*args, **kwargs)
+
+        monkeypatch.setattr(fake.ns, "DragonVllmInferenceBackend", ConcurrentPipeline)
+        monkeypatch.setattr(
+            fake.ns,
+            "DragonBatchAgentBackend" if engine == "dragon-batch" else "DragonAgentBackend",
+            AgentsAfterPipelines,
+        )
+        service = AgentService(_dragon(engine=engine).remote, tmp_path)
+        await asyncio.wait_for(service.start(), timeout=2)
+        try:
+            assert [b.name for b in service.backends] == ["agents", "pipeline-a", "pipeline-b", "batch"]
+            assert service.options("a").inference_queues == {"node-0": "queue of pipeline-a"}
+            assert service.options("b").inference_queues == {"node-0": "queue of pipeline-b"}
+        finally:
+            await service.stop()
+
+    asyncio.run(life())
+    assert entered == ["pipeline-a", "pipeline-b"]
+
+
+@pytest.mark.parametrize("finishes_on_cancel", [False, True])
+def test_failed_pipeline_start_settles_siblings_before_shutting_down_batch(
+    tmp_path, fake_dragon, monkeypatch, finishes_on_cancel
+):
+    """A sibling that finishes during cancellation must also be cleaned up."""
+    fake = fake_dragon()
+    original = fake.ns.DragonVllmInferenceBackend
+    cancelled = []
+
+    async def life():
+        c_entered = asyncio.Event()
+        never = asyncio.Event()
+
+        class FailingPipeline(original):
+            async def _init(self):
+                if self.name == "pipeline-b":
+                    await c_entered.wait()
+                    raise RuntimeError("pipeline-b did not start")
+                if self.name == "pipeline-c":
+                    c_entered.set()
+                    try:
+                        await never.wait()
+                    except asyncio.CancelledError:
+                        cancelled.append(self.name)
+                        if not finishes_on_cancel:
+                            raise
+                return await super()._init()
+
+        monkeypatch.setattr(fake.ns, "DragonVllmInferenceBackend", FailingPipeline)
+        remote = _dragon(pipelines=(*PIPELINES, Pipeline("c", {"model_name": "model-c"}))).remote
+        service = AgentService(remote, tmp_path)
+        with pytest.raises(RuntimeError, match="pipeline-b did not start"):
+            await asyncio.wait_for(service.start(), timeout=2)
+        assert cancelled == ["pipeline-c"]
+        expected = ["pipeline-c", "pipeline-a", "batch"] if finishes_on_cancel else ["pipeline-a", "batch"]
+        assert fake.shutdowns == expected
+        assert not any(b.name == "agents" for b in fake.made)
+        assert service.session is None
+
+    asyncio.run(life())
+
+
+def test_cancelled_service_start_settles_pipeline_starts_and_shuts_down_batch(tmp_path, fake_dragon, monkeypatch):
+    fake = fake_dragon()
+    original = fake.ns.DragonVllmInferenceBackend
+    cancelled = []
+
+    async def life():
+        b_entered = asyncio.Event()
+        never = asyncio.Event()
+
+        class WaitingPipeline(original):
+            async def _init(self):
+                if self.name == "pipeline-b":
+                    b_entered.set()
+                    try:
+                        await never.wait()
+                    finally:
+                        cancelled.append(self.name)
+                return await super()._init()
+
+        monkeypatch.setattr(fake.ns, "DragonVllmInferenceBackend", WaitingPipeline)
+        service = AgentService(_dragon().remote, tmp_path)
+        start = asyncio.create_task(service.start())
+        await asyncio.wait_for(b_entered.wait(), timeout=2)
+        start.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await start
+        assert cancelled == ["pipeline-b"]
+        assert fake.shutdowns == ["pipeline-a", "batch"]
+        assert service.session is None
+
+    asyncio.run(life())
+
+
 def test_a_dragon_start_that_fails_shuts_down_what_started(tmp_path, fake_dragon):
     fake = fake_dragon(fail_pipeline="b")
     service = AgentService(_dragon().remote, tmp_path)
