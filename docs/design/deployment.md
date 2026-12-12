@@ -147,8 +147,8 @@ and with limits
 
 Turns, from the campaign's process to the agents, and tool calls, back to it, cross the network for
 agents on the partition's other nodes. Model calls do not. Every agent's tool calls reach the
-campaign's one process, which can then set the pace of a partition: the measurements of the load on
-it ([Measurements](status.md#measurements)) bound the partition's size. Nothing crosses from one
+campaign's one process, which can then set the pace of a partition: measuring the load on it
+([Measurements](status.md#measurements)) is part of sizing the partitions. Nothing crosses from one
 partition to another.
 
 Both remote-side engines, `engine="dragon"` (RHAPSODY's `DragonAgentBackend`) and

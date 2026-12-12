@@ -13,9 +13,9 @@ agent's loop and what hosts it ([A continuum of agents](../design/principles.md#
 
 This version runs remote-side agents on Dragon's agents (`dragon.ai.agent.batch`, through RHAPSODY's
 `DragonAgentBackend`, or its `DragonBatchAgentBackend` with `engine="dragon-batch"`), with a Dragon Batch
-runtime and vLLM inference pipelines: one runtime on each node, or, with settings only and with limits,
-one runtime over several nodes ([Scale](#scale)); or on an engine that a factory gives, such as RHAPSODY's echo engine for tests. Flowgentic's tool bridge serves
-the agents' tools.
+runtime and vLLM inference pipelines: one runtime on each node, or, with settings only and with
+limits, one runtime over several nodes ([Scale](#scale)); or on an engine that a factory gives, such
+as RHAPSODY's echo engine for tests. Flowgentic's tool bridge serves the agents' tools.
 
 ## What it needs
 
@@ -85,7 +85,8 @@ remote = RemoteAgents(
 ```
 
 The campaign keeps the runtime `"local"`, and its script runs under the Dragon launcher, on one node:
-`dragon -s script.py`. Over several nodes, see [Scale](#scale). A model that needs a Hugging Face token reads it from `HF_TOKEN`.
+`dragon -s script.py`. Over several nodes, see [Scale](#scale). A model that needs a Hugging Face
+token reads it from `HF_TOKEN`.
 
 A pipeline's `chat_template_kwargs` go to the model's chat template on every model call of its agents:
 `Pipeline("qwen", {"model_name": "Qwen/Qwen3-8B"}, chat_template_kwargs={"enable_thinking": False})`
