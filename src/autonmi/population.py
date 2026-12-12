@@ -741,15 +741,26 @@ def _stacks_if_stuck(path: Path) -> None:
     """Write every thread's stack into `path` every `AUTONMI_STACKS` seconds, while this process lives.
 
     Nothing happens without `AUTONMI_STACKS`. A population in a process of its own should exit right
-    after it returns: the stacks show where one that does not is stuck.
+    after it returns: the stacks show where one that does not is stuck. A thread of Python's writes
+    them, so a process whose interpreter lock is never released writes none.
     """
     import os
 
     seconds = float(os.environ.get("AUTONMI_STACKS") or 0)
-    if seconds > 0:
-        import faulthandler
+    if seconds <= 0:
+        return
+    import faulthandler
+    import threading
 
-        faulthandler.dump_traceback_later(seconds, repeat=True, file=open(path, "w"))  # noqa: SIM115
+    def dump() -> None:
+        with open(path, "w") as f:
+            while True:
+                time.sleep(seconds)
+                # under the interpreter lock: faulthandler.dump_traceback_later reads the frames of
+                # running threads without it, and has ended processes with a segmentation fault
+                faulthandler.dump_traceback(f, all_threads=True)
+
+    threading.Thread(target=dump, name="stacks", daemon=True).start()
 
 
 def _verify(checkpoint_dir: Path, session_id: str) -> dict:
