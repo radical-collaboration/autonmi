@@ -74,6 +74,6 @@
 
   <!-- Footer -->
   <text x="40" y="730" font-size="15" fill="#666">Work at other facilities, or in later allocations, adds more runtimes of the same kinds.</text>
-  <text x="40" y="752" font-size="15" fill="#666">Not yet in AUTONMI: in-situ swarms, model servers Dragon places, remote-side runtimes over several nodes,</text>
+  <text x="40" y="752" font-size="15" fill="#666">Not yet in AUTONMI: in-situ swarms, model servers Dragon places, remote-side runtimes over many nodes,</text>
   <text x="40" y="774" font-size="15" fill="#666">one workflow with agents of several kinds, a steering agent that works across runtimes, resuming a partition.</text>
 </svg>

@@ -33,8 +33,9 @@ are the default at scale, even within one job:
 - **The control plane is sharded.** Each runtime's central services, and each campaign's process,
   handle a share of the machine's agents instead of all of them. For remote-side agents, a campaign's
   process runs every population's runners and tool bridges on one event loop, and their task tools
-  beside it
-  ([Remote-side agents](../concepts/remote-agents.md#scale)). AUTONMI has not measured how a Dragon
+  beside it, so every agent's tool calls go through it
+  ([Remote-side agents](../concepts/remote-agents.md#scale)). Over several nodes, that process becomes
+  a point of contention once model calls stay on their node. AUTONMI has not measured how a Dragon
   runtime's own services scale to hundreds of nodes, nor millions of agents through one campaign's
   process.
 - **What you test is what you run.** A partition validated on a few nodes scales by replication. One
@@ -83,7 +84,7 @@ are tightly coupled across it:
 
 !!! note "Illustrative"
     This example shows how the principles combine. Parts of it do not exist yet: in-situ swarms of
-    agents, model servers that Dragon places for local-side agents, remote-side runtimes over several
+    agents, model servers that Dragon places for local-side agents, remote-side runtimes over many
     nodes, one workflow with agents of several kinds, a steering agent that works across runtimes,
     and resuming a partition.
 
@@ -122,7 +123,10 @@ The design makes the deployment a choice of the run, with a default:
 
 ![Inside the design: the allocation split into partitions, one Dragon runtime and one campaign per partition, a pipeline on each host, and one summary across the runtimes](../images/deployment-design.svg)
 
-For remote-side agents, this is the plan for AUTONMI 0.3.0 ([Status and roadmap](status.md)):
+For remote-side agents, this is the plan for AUTONMI 0.3.0 ([Status and roadmap](status.md)). Today
+one runtime over several nodes runs with settings only, with one queue per pipeline for every host,
+and with limits
+([Status and roadmap](status.md#remote-side-agents-one-runtime-over-several-nodes)):
 
 - **The campaign** keeps the runtime `"local"` and runs under the Dragon launcher across the
   partition's nodes. Its process runs on one node of the partition.
@@ -142,8 +146,10 @@ For remote-side agents, this is the plan for AUTONMI 0.3.0 ([Status and roadmap]
   them over the partition is not part of this plan.
 
 Turns, from the campaign's process to the agents, and tool calls, back to it, cross the network for
-agents on the partition's other nodes. Model calls do not. Nothing crosses from one partition to
-another.
+agents on the partition's other nodes. Model calls do not. Every agent's tool calls reach the
+campaign's one process, which can then set the pace of a partition: the measurements of the load on
+it ([Measurements](status.md#measurements)) bound the partition's size. Nothing crosses from one
+partition to another.
 
 Both remote-side engines, `engine="dragon"` (RHAPSODY's `DragonAgentBackend`) and
 `engine="dragon-batch"` (RHAPSODY's `DragonBatchAgentBackend`, on Dragon's agent batch API), follow

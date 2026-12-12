@@ -50,8 +50,9 @@ Experimental: the API will change.
   [remote-side agents](concepts/remote-agents.md), opt-in and outside the stability promise. Both need
   pieces that are not on PyPI and install from git: calls need a2a-hpc, whose repository needs access;
   remote-side agents need commits of RHAPSODY and Flowgentic, and a Dragon build with Dragon's agents,
-  and run on one node for now. [Getting started](getting-started.md#experimental-calls-and-remote-side-agents)
-  says how to install them.
+  and run at scale with one Dragon runtime per node ([Scale](concepts/remote-agents.md#scale)).
+  [Getting started](getting-started.md#experimental-calls-and-remote-side-agents) says how to install
+  them.
 
 ## What it is not
 

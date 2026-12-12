@@ -52,11 +52,12 @@ you start:
 ## One runtime on each node
 
 A job of many nodes can also run one single-node runtime on each node, each with a campaign of its
-own, instead of one runtime across them. Remote-side agents run this way today, from a script of
-your own started the same way with the runtime `"local"`. This is one end of a range, from one
-runtime over the whole allocation to one per node: [Deployment on Dragon](../design/deployment.md)
-says when each fits. Start the mini-app under `dragon -s` once per node, as a task of one job step,
-each into its own run directory:
+own, instead of one runtime across them. Remote-side agents run this way at scale today, from a script
+of your own started the same way with the runtime `"local"`; one runtime over several nodes runs them
+with settings only, with limits ([Remote-side agents](../concepts/remote-agents.md#scale)). This is
+one end of a range, from one runtime over the whole allocation to one per node:
+[Deployment on Dragon](../design/deployment.md) says when each fits. Start the mini-app under
+`dragon -s` once per node, as a task of one job step, each into its own run directory:
 
 ```bash
 export DRAGON_DEFAULT_SEG_SZ=8589934592  # 8 GiB, in bytes: Dragon's default memory pool

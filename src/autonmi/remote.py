@@ -25,9 +25,9 @@ RHAPSODY's agent contract and Flowgentic's runner for remote agents are not in a
 the campaign raises `ImportError` as it is made. The engine is Dragon's agents
 (`dragon.ai.agent.batch`, through RHAPSODY's `DragonAgentBackend`, or its `DragonBatchAgentBackend`,
 which runs them through Dragon's own agent batch API), with a Batch runtime and one vLLM
-inference pipeline per `Pipeline`, in a campaign that the Dragon launcher runs, on one node; or one
-that a `"module:factory"` names, such as RHAPSODY's echo engine for tests. The documentation's page
-"Remote-side agents" describes it.
+inference pipeline per `Pipeline`, in a campaign that the Dragon launcher runs, on one node or, with
+limits, over several; or one that a `"module:factory"` names, such as RHAPSODY's echo engine for
+tests. The documentation's page "Remote-side agents" describes it.
 """
 
 from __future__ import annotations
@@ -184,10 +184,11 @@ class RemoteAgents:
     Attributes:
         engine: The agent backend, required. `"dragon"`: Dragon's agents, on RHAPSODY's
             `DragonAgentBackend`, over a Dragon Batch runtime and `pipelines`, in a campaign that the
-            Dragon launcher runs (`dragon -s` on one node). `"dragon-batch"`: the same, on RHAPSODY's
-            `DragonBatchAgentBackend`, which starts, runs and stops the agents through Dragon's own
-            agent batch API, with Dragon's own model client; its turns give no token counts, so the
-            rows count each turn's model calls from its messages (`DRAGON_ENGINES`). Else
+            Dragon launcher runs (`dragon -s` on one node, or over several). `"dragon-batch"`: the
+            same, on RHAPSODY's `DragonBatchAgentBackend`, which starts, runs and stops the agents
+            through Dragon's own agent batch API, with Dragon's own model client; its turns give no
+            token counts, so the rows count each turn's model calls from its messages
+            (`DRAGON_ENGINES`). Else
             `"module:factory"`: a callable of no arguments that returns one of RHAPSODY's
             `AgentBackend`s, or an awaitable of one, such as
             `"rhapsody.testing.echo_agent:EchoAgentBackend"`, the echo engine for tests.

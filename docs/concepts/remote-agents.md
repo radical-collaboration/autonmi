@@ -13,8 +13,8 @@ agent's loop and what hosts it ([A continuum of agents](../design/principles.md#
 
 This version runs remote-side agents on Dragon's agents (`dragon.ai.agent.batch`, through RHAPSODY's
 `DragonAgentBackend`, or its `DragonBatchAgentBackend` with `engine="dragon-batch"`), with a Dragon Batch
-runtime and vLLM inference pipelines, on one node; or on an
-engine that a factory gives, such as RHAPSODY's echo engine for tests. Flowgentic's tool bridge serves
+runtime and vLLM inference pipelines: one runtime on each node, or, with settings only and with limits,
+one runtime over several nodes ([Scale](#scale)); or on an engine that a factory gives, such as RHAPSODY's echo engine for tests. Flowgentic's tool bridge serves
 the agents' tools.
 
 ## What it needs
@@ -85,7 +85,7 @@ remote = RemoteAgents(
 ```
 
 The campaign keeps the runtime `"local"`, and its script runs under the Dragon launcher, on one node:
-`dragon -s script.py`. A model that needs a Hugging Face token reads it from `HF_TOKEN`.
+`dragon -s script.py`. Over several nodes, see [Scale](#scale). A model that needs a Hugging Face token reads it from `HF_TOKEN`.
 
 A pipeline's `chat_template_kwargs` go to the model's chat template on every model call of its agents:
 `Pipeline("qwen", {"model_name": "Qwen/Qwen3-8B"}, chat_template_kwargs={"enable_thinking": False})`
@@ -182,8 +182,8 @@ A campaign refuses, before it writes anything, remote-side populations with:
 `Pipeline` refuses a `model`, `hardware` or `chat_template_kwargs` that is not a dict, and a `model`
 with `hf_token`, which `campaign.json` would record. On Dragon's engine, the campaign refuses a field
 that Dragon's `ModelConfig` or `HardwareConfig` does not have; Dragon checks the fields' values only as
-the pipeline starts. Dragon's engine runs on one node for now ([Scale](#scale)). On more, an agent with tools
-needs a `bridge_host` that every host reaches: a population refuses a loopback address there.
+the pipeline starts. On several nodes ([Scale](#scale)), an agent with tools needs a `bridge_host` that every
+host reaches: a population refuses a loopback address there.
 
 `PopulationConfig` refuses `remote` with `model` (the model calls are the engine's), with `gpus`, and
 with `conversations` (the engine holds the agents' conversations, and no runner of the population
@@ -203,22 +203,43 @@ and refuses one that does not resolve, or resolves to every interface.
 Every population's agent host and tool bridge, and the runner of each agent, run in the campaign's
 process, on its event loop, and so does an engine that a factory gives, such as the echo engine. Dragon's
 engine runs its agents in Dragon's Batch runtime and their model calls in its vLLM pipelines, in processes
-of their own, on one node for now:
+of their own:
 
-- **One node.** Each pipeline is one vLLM backend with one input queue, and its agents' options give
-  every host of the Batch runtime that queue (`dict.fromkeys(hosts, ...)`). Every agent of a pipeline,
-  on whatever host, would put its model calls on that one queue, and the pipeline's instance on any of
-  its nodes may take them (Dragon spreads a pipeline over every node of the runtime by default), so
-  model calls would leave their agent's node: remote-side agents run on one node. On several nodes,
-  run one campaign per node, each with its own Batch runtime and pipelines
-  ([Dragon](../guides/dragon.md)): each runtime has one host, whose agents call the pipelines on their
-  own node. One Batch runtime across nodes needs a pipeline per host, each host's
-  agents sending their calls to the pipeline on their own node: that is on the roadmap for AUTONMI
-  0.3.0, with runtimes over partitions of nodes, chosen per run ([Deployment on Dragon](../design/deployment.md)).
+- **One runtime on each node: the tested way at scale.** Run one campaign per node, each under its own
+  single-node Dragon runtime, with its own Batch runtime and pipelines
+  ([Dragon](../guides/dragon.md#one-runtime-on-each-node)). Each runtime has one host, whose agents
+  call the pipelines on their own node, and each campaign's process serves its own node's agents.
+  Nothing sums the campaigns' runs.
+- **One runtime over several nodes: settings only, with limits.** A campaign under the Dragon launcher
+  over several nodes runs its agents on them all, with no change to AUTONMI. It was tested with
+  `engine="dragon-batch"`. It takes:
+    - `batch` with `num_nodes`, so that the Batch runtime, and so the agents, spans the nodes;
+    - either one pipeline over the nodes, a `Pipeline` whose `hardware` gives `num_nodes`, or one
+      pipeline per node, each with `num_nodes` 1 and a `node_offset` of its own (Dragon's
+      `HardwareConfig`), and each population naming one of them in `pipeline`;
+    - with tools, a `bridge_host` on a network the other nodes reach. Dragon runs the campaign's
+      process on a node of its choosing, so the script sets the address once it runs, from its own
+      node's interfaces: AUTONMI does not pick it yet.
+- **Its limits.**
+    - Each pipeline has one input queue, and its agents' options give every host of the Batch runtime
+      that queue (`dict.fromkeys(hosts, ...)`). With one pipeline, every agent's model calls go to that
+      one queue, made in the campaign's process, and the campaign's node serves most of them: the rate
+      of model calls per node falls as nodes are added.
+    - One pipeline per node spreads the calls evenly over the nodes on 4 nodes, though the agents still
+      run on any node and most calls cross nodes. On 8 nodes it stalled: Dragon's TCP transport on
+      the campaign's node stopped, and no call was served after that. This is under study with the
+      Dragon team.
+    - After runs with one pipeline on several nodes, Dragon's runtime can hang as it shuts down, after
+      the campaign has written its results. Give the job a time limit.
+    - Every agent's tool calls, from every node, go through the tool bridges in the campaign's one
+      process. Once model calls stay on their node, that process becomes a point of contention.
 - **`max_live`.** Set the populations' `max_live` at scale. Its default, None, lets every agent of a
   population start at once. Under Dragon, the engine gives each agent's start `start_timeout_s`, 300 s
   by default: an agent that the Batch runtime has not started by then fails. Agents past `max_live`
   wait for a place on their population's agent host.
+- **What comes next.** Each host's agents sending their calls to the pipeline on their own node, the
+  pipelines started together, and runtimes over partitions of nodes, chosen per run, are on the roadmap
+  for AUTONMI 0.3.0 ([Status and roadmap](../design/status.md)).
 
 After each turn that ends DONE,
 Flowgentic's runner also puts the agent's state in the store, its whole conversation so far included, so

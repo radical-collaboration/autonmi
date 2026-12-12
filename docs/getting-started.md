@@ -76,8 +76,9 @@ and PyTorch and vLLM built for CUDA, over your site's own. Then add your site's 
 environment, one with Dragon's agents (`dragon.ai.agent.batch`), which no Dragon release has yet, and
 its inference package (`dragon.ai.inference`) with vLLM.
 [Remote-side agents](concepts/remote-agents.md#what-it-needs) says what each piece is for, and what a
-pipeline's `chat_template_kwargs` need besides. Dragon's engine runs on one node for now
-([Scale](concepts/remote-agents.md#scale)), and remote-side populations make no calls yet.
+pipeline's `chat_template_kwargs` need besides. At scale, run one Dragon runtime per node: one runtime
+over several nodes runs with settings only, with limits ([Scale](concepts/remote-agents.md#scale)).
+Remote-side populations make no calls yet.
 
 ## A first run
 
