@@ -200,4 +200,5 @@ pytest. Its exit status is 0 when every step passes.
 `AUTONMI_STACKS=<s>` writes every thread's stack every s seconds: in the example mini-app's process, to
 `RUN/launcher-stacks.txt`, and in each population's process once the population has returned, to
 `RUN/populations/p<index>/stacks.txt`. A population's process should exit right after it returns, so a
-stack there shows what holds it.
+stack there shows what holds it. A thread of Python's writes the stacks while it holds the interpreter
+lock: a process that never releases the lock writes none.
