@@ -6,6 +6,11 @@ AUTONMI's notable changes, newest first, in the format of [Keep a Changelog](htt
 
 ### Added
 
+- `autonmi.native_tasks.native_task_pools` owns per-node native simulation queues
+  and workers through RHAPSODY, without importing Dragon. Supports direct native
+  tool submission inside one existing runtime; storage remains separately owned.
+  This experimental service does not provide AsyncFlow accounting/admission/retries.
+
 - Opt-in `RemoteAgents.native_tools="module:registry"` for Dragon agent backends,
   with `native_tool_context` for serializable service descriptors. Native registries
   bypass the campaign ToolBridge; applications own native task execution, state and

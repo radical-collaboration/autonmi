@@ -279,7 +279,9 @@ when there are no bridged tools. The registry executes in the agent process;
 under Batch its resources can be shared by sessions in that manager process.
 Attach resources lazily and use bounded off-loop I/O for blocking queue/store calls.
 Do not create a simulation pool per agent. A separate service layer must enforce
-any per-node simulation-worker budget and choose node-local queues.
+any per-node simulation-worker budget and choose node-local queues. AUTONMI's
+experimental [native task pools](native-task-pools.md) own that lifecycle through
+RHAPSODY; application simulation functions and storage remain separate.
 
 This is not a transparent adapter for Flowgentic's `task_tool` or `mcp_tool`.
 The application owns native tool state, simulation submission, admission, task
